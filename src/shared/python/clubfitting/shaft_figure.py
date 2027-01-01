@@ -109,6 +109,7 @@ class _Dock:
     def rect(
         self, x: float, y: float, w: float, h: float, color: str, alpha: float = 1
     ) -> None:
+        """Add a rectangle positioned and sized in full-frame fractions."""
         self.fig.add_artist(
             Rectangle(
                 (x, y),
@@ -123,6 +124,7 @@ class _Dock:
         )
 
     def divider(self, x: float) -> None:
+        """Draw a vertical rule within the measurement dock at frame fraction x."""
         self.rect(x, 0.024, 0.0008, 0.232, self.ink.rule)
 
     def label(
@@ -136,6 +138,7 @@ class _Dock:
         right: bool = False,
         bold: bool = False,
     ) -> None:
+        """Place styled text at full-frame coordinates with optional right alignment."""
         self.fig.text(
             x,
             y,
@@ -149,6 +152,7 @@ class _Dock:
         )
 
     def profile(self, record: ShaftFitRecord, cpm: float | None) -> None:
+        """Show the flex class, supplied CPM, and mean EI for each shaft zone."""
         ink = self.ink
         self.label(0.022, 0.244, "SHAFT FLEX", 11, ink.lead, bold=True)
         frequency = "CPM  —" if cpm is None else f"{cpm:g} CPM"
@@ -175,6 +179,7 @@ class _Dock:
         *,
         signed: bool = True,
     ) -> Axes:
+        """Return dock axes spanning stations in metres with a marked zero line."""
         ink = self.ink
         ax = self.fig.add_axes((left, 0.066, width, 0.136), frameon=False)
         start, end = span
@@ -194,6 +199,7 @@ class _Dock:
         return ax
 
     def static_chart(self, record: ShaftFitRecord) -> None:
+        """Plot the sealed EI profile and label the absence of motion measurements."""
         curve, ink = record.ei_profile, self.ink
         x, y = curve.stations_m, curve.ei_nm2
         self.label(0.246, 0.244, "Flexural Rigidity (N·m²)", bold=True)
@@ -212,6 +218,7 @@ class _Dock:
         ax.plot(x, y, color=ink.lead, marker="o", lw=2.5, label="EI", clip_on=False)
 
     def curvature(self, frame: ShaftFrame) -> None:
+        """Plot signed lead curvature and mark its largest nonzero magnitude."""
         points, ink = frame.points_m, self.ink
         self.label(0.244, 0.244, "Lead Curvature (m⁻¹)", bold=True)
         x = [point[0] for point in points[1:-1]]
@@ -255,6 +262,7 @@ class _Dock:
             )
 
     def readings(self, frame: ShaftFrame) -> None:
+        """Display the frame event, signed tip offsets in mm, and closure in degrees."""
         ink = self.ink
         self.divider(0.581)
         self.divider(0.734)
@@ -278,6 +286,7 @@ class _Dock:
             self.label(0.716, y, f"{value:+.1f}{unit}", 14, right=True, bold=True)
 
     def bend(self, frame: ShaftFrame) -> None:
+        """Plot signed lead and droop displacement in mm against shaft station."""
         ink = self.ink
         self.label(0.753, 0.244, "Bend (mm)", bold=True)
         self.label(0.897, 0.244, "━ Lead", 11, ink.lead, right=True, bold=True)
@@ -293,6 +302,7 @@ class _Dock:
     def comparison(
         self, selected: FlexClass, impact: Mapping[FlexClass, RigidTwinComparisonResult]
     ) -> None:
+        """Tabulate matched-twin speed deltas and loft, highlighting the selected flex."""
         ink = self.ink
         self.label(0.753, 0.244, "Impact vs Rigid Twin", bold=True)
         for x, name in ((0.753, "Flex"), (0.916, "Δ Speed (m/s)"), (0.975, "Loft (°)")):

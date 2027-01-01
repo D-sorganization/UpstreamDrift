@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "status": "provisional",
+  "issue": 18313,
+  "parent_issue": 18311,
+  "units": {
+    "vertical_force": "bodyweight multiples (BW)",
+    "horizontal_force": "bodyweight multiples (BW)",
+    "friction_mu": "dimensionless ratio |F_horizontal| / F_vertical",
+    "root_jerk": "m/s^3",
+    "cop_margin": "m (signed distance to foot-hull polygon)"
+  },
+  "thresholds": {
+    "vertical_negative_tolerance_bw": 0.02,
+    "vertical_max_bw": 3.0,
+    "horizontal_peak_bw_max": 1.0,
+    "friction_mu_max": 1.2,
+    "friction_unloaded_tolerance_bw": 0.05,
+    "contact_min_bw": 0.05,
+    "oscillation_prominence_bw": 0.05,
+    "oscillation_max_count": 3,
+    "root_jerk_max_m_s3": 50.0,
+    "min_samples": 8
+  },
+  "notes": "Declared before any fix is tested (issue 18311 WP1). Provisional until enough unaveraged optical trials back them; a bare vertical range is not enough. CoP-inside-hull is report-only until validated on optical trials."
+}

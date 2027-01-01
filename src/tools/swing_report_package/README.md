@@ -131,6 +131,61 @@ two engines; one engine stays `unavailable` and writes no chart folder. The
 summary is still written from that report. A rerun skips either output while
 its settings and the results file's hash still match.
 
+## Advanced Plots
+
+`report_plots.write_plots(data, folder)` draws the kinematic
+sequence, energy and power flow, work and impulse, and forces along the hand path. Each plot
+is an SVG, a PNG and a JSON file with the same numbers for interactive charts,
+listed in `index.json`. `PlotData` takes the channels under their report data
+dictionary names, on one clock. Time runs from impact when that event is given.
+
+A plot with missing channels is `unavailable` and names them. At most six lines
+are drawn per panel; the rest are named under the plot. The line under each plot
+also states the source class of its data and marks made-up data. Work and
+impulse use the grip force at the midhands and leave out the grip couple.
+
+## Report Data
+
+`report_data.write_report_data` writes the numbers behind a report as one folder, and `validate_report_data` checks it (#18229). For a made-up example, write `report_data_fixture.synthetic_report_data()`.
+
+- `manifest.json` follows `report_data.schema.json`, which allows no other keys. It lists every table with its SHA-256 and row count, every channel and, per showcase video, the channels it needs, those missing and why.
+- `club`, `joints`, `ground`, `kinematics`, `reference` and `segments` hold time series as CSV and Parquet (`pip install -e ".[data]"`). `events` and `metrics` are CSV and JSON.
+- `report_data_dictionary.csv` fixes units, frame, sign and derivation. Its channel names are the array names of `scripts/kinetics_showcase`.
+- Columns are `channel__label__axis`, such as `joint_F__pelvis__x`. An empty cell is a missing sample.
+- `source_class` is `measured`, `fitted` or `estimated`. `uncertainty` is one standard deviation, or null when unknown. `note` and `assumption` state what was assumed.
+- For a 3D viewer, `segment_quat_wxyz` turns segment axes into world axes and `segment_position_m` is the segment origin.
+- Every channel a showcase video needs and the data lacks must have a reason in `ReportData.missing`.
+
+`validate_report_data` does not trust a recorded hash alone. It also requires that each table has only its own columns, that CSV, JSON and Parquet hold the same values in the stated number of rows, that the series tables share `time_s`, that `data_dictionary.csv` and the coverage list match the channels, and that no data file is left off the manifest. Someone who edits every copy consistently is not detected.
+
+No file paths or names of people go into a folder. Input files are recorded by hash under one of the roles listed in the schema. Ids and labels are lower-case identifiers. Titles, units, notes, assumptions and reasons are refused if they look like they hold a path or a data file name. **A person's name written in that prose, or used as a label or id, cannot be detected: the producer must leave it out.** Settings are recorded by `settings_sha256` only, so keep the settings file to read what a derivation refers to.
+
+To get the same bytes from the same data, pass `generated_utc`; otherwise the manifest holds the time of writing. Checking a folder needs `jsonschema` (the `dev` extra) and, for Parquet, `pyarrow`. Real packages are private: keep them out of the repository. A new channel raises the minor schema version. A changed name, unit or sign raises the major version.
+
+## Metric Flags
+
+`metric_flags.check_metrics(metrics, club)` gives one finding per metric and
+`write_flags` saves them as JSON. The statuses are:
+
+- `implausible`: breaks a physical limit, so suspect the data or an assumption
+  first. Examples are a carry too long for the clubhead speed, a smash factor
+  above the collision limit, or a speed that looks like mph. An `assumption`
+  given with the metric is repeated in the finding.
+- `outside_reference` and `within_reference`: compared with a 95% prediction
+  interval for one new golfer, which widens for a small sample.
+- `average_only`: the source publishes no spread, so nothing is flagged.
+- `no_reference`: there is no population data for this metric and club.
+
+`reference_ranges.csv` holds the published values and `reference_sources.json`
+the citation, sample size, population, confidence and the date each source was
+opened. Loading refuses a row without a known source, citation and sample
+statement, a spread without the number of golfers, and a repeated metric and
+club. The only ranges with a spread are 5-iron swings by 10 or 11
+professional golfers from one laboratory. They describe elite players, not
+amateurs, and are never applied to another club. Driver, 7-iron and wedge rows
+are tour averages only. The physical limits carry engineering allowances (5% on
+smash factor, 10% on carry) that are named in the module.
+
 ## Outputs and Statuses
 
 Videos go to `<item>/<view>/`, grids and sheets to `<item>/<view>_0p25x/`.

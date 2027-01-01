@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Swing Report Data Manifest",
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "generated_utc",
+    "synthetic",
+    "axes",
+    "target_direction",
+    "handedness",
+    "inputs",
+    "settings_sha256",
+    "tables",
+    "channels",
+    "coverage"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "upstreamdrift.report_data" },
+    "schema_version": { "type": "string", "pattern": "^1\\.[0-9]+\\.[0-9]+$" },
+    "generated_utc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\+00:00$"
+    },
+    "synthetic": { "type": "boolean" },
+    "axes": { "const": "right-handed, z up, metres" },
+    "target_direction": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "handedness": { "enum": ["right", "left"] },
+    "inputs": { "type": "array", "items": { "$ref": "#/$defs/input" } },
+    "settings": false,
+    "settings_sha256": { "$ref": "#/$defs/hash" },
+    "tables": { "type": "array", "items": { "$ref": "#/$defs/table" } },
+    "channels": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/channel" }
+    },
+    "coverage": { "type": "array", "items": { "$ref": "#/$defs/video" } }
+  },
+  "$defs": {
+    "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "names": { "type": "array", "items": { "type": "string" } },
+    "input": {
+      "type": "object",
+      "required": ["role", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "enum": [
+            "bundle",
+            "calibration",
+            "capture",
+            "force_plate",
+            "model",
+            "reference",
+            "results",
+            "settings"
+          ]
+        },
+        "sha256": { "$ref": "#/$defs/hash" }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": ["path", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^[a-z_]+\\.(csv|parquet|json)$"
+        },
+        "sha256": { "$ref": "#/$defs/hash" }
+      }
+    },
+    "table": {
+      "type": "object",
+      "required": ["id", "rows", "columns", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "rows": { "type": "integer", "minimum": 0 },
+        "columns": { "$ref": "#/$defs/names" },
+        "files": {
+          "type": "object",
+          "required": ["csv"],
+          "propertyNames": { "enum": ["csv", "json", "parquet"] },
+          "additionalProperties": { "$ref": "#/$defs/file" }
+        }
+      }
+    },
+    "channel": {
+      "type": "object",
+      "required": [
+        "id",
+        "table",
+        "title",
+        "units",
+        "frame",
+        "sign",
+        "derivation",
+        "columns",
+        "source_class",
+        "uncertainty",
+        "note"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "table": { "type": "string" },
+        "title": { "type": "string" },
+        "units": { "type": "string" },
+        "frame": { "type": "string" },
+        "sign": { "type": "string" },
+        "derivation": { "type": "string" },
+        "columns": { "$ref": "#/$defs/names", "minItems": 1 },
+        "source_class": { "enum": ["measured", "fitted", "estimated"] },
+        "uncertainty": { "type": ["number", "null"], "minimum": 0 },
+        "note": { "type": "string" }
+      }
+    },
+    "video": {
+      "type": "object",
+      "required": ["video", "channels", "missing", "reasons"],
+      "additionalProperties": false,
+      "properties": {
+        "video": { "type": "string" },
+        "channels": { "$ref": "#/$defs/names" },
+        "missing": { "$ref": "#/$defs/names" },
+        "reasons": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

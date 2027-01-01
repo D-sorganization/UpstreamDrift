@@ -104,7 +104,7 @@
     },
     "RFInput": {
       "anatomical": "trail forearm pronation",
-      "positive_is": "supination of the right forearm (about the proximal direction; neutral at zero)",
+      "positive_is": "supination of the right forearm (about the distal direction; neutral at zero)",
       "sign_relation": -1,
       "anatomical_norm_deg": [-10.0, 40.0],
       "norm_source": "golf_address_prior",
