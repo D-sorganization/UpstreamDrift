@@ -17,13 +17,23 @@ import numpy as np  # noqa: E402
 from scipy.spatial.transform import Rotation  # noqa: E402
 from typing import TYPE_CHECKING, Any  # noqa: E402
 
+from src.shared.python.model_generation.core._support_geometry import (
+    require_finite_vector,
+)
 from src.shared.python.model_generation.core.types import (  # noqa: E402
     Joint,
+    JointDynamics,
+    JointLimits,
     JointType,
     Link,
     Origin,
 )
 from src.shared.python.contracts import require  # noqa: E402
+from src.shared.python.model_generation.builders.manual_builder import (  # noqa: E402
+    mirror_inertia,
+    mirror_rpy,
+    mirror_vector,
+)
 
 if TYPE_CHECKING:
     from src.shared.python.model_generation.converters.urdf_parser import ParsedModel
@@ -366,44 +376,35 @@ class ModificationMixin:
             logger.error(f"Joint '{joint_name}' not found")
             return False
 
-        self._save_state()
-
-        # Type-checked property updates
-        _ALLOWED_KEYS = {"origin", "axis", "limits", "dynamics", "joint_type"}
-        unknown_keys = set(kwargs) - _ALLOWED_KEYS
+        types = {
+            "origin": Origin,
+            "axis": tuple,
+            "limits": JointLimits,
+            "dynamics": JointDynamics,
+            "joint_type": JointType,
+        }
+        unknown_keys = set(kwargs) - types.keys()
         if unknown_keys:
             logger.warning("Ignoring unknown joint properties: %s", unknown_keys)
 
-        if "origin" in kwargs:
-            if not isinstance(kwargs["origin"], Origin):
-                logger.error("'origin' must be an Origin instance")
+        # Validate the entire edit before touching either the joint or redo history.
+        updates = {key: value for key, value in kwargs.items() if key in types}
+        for key, value in updates.items():
+            if not isinstance(value, types[key]):
+                logger.error("Invalid joint property: %s", key)
                 return False
-            joint.origin = kwargs["origin"]
-        if "axis" in kwargs:
-            axis = kwargs["axis"]
-            if not isinstance(axis, tuple) or len(axis) != 3:
-                logger.error("'axis' must be a 3-tuple of floats")
+        if "axis" in updates:
+            try:
+                require_finite_vector(updates["axis"], "axis", 3)
+            except ValueError as exc:
+                logger.error("%s", exc)
                 return False
-            joint.axis = axis
-        if "limits" in kwargs:
-            from src.shared.python.model_generation.core.types import JointLimits
 
-            if not isinstance(kwargs["limits"], JointLimits):
-                logger.error("'limits' must be a JointLimits instance")
-                return False
-            joint.limits = kwargs["limits"]
-        if "dynamics" in kwargs:
-            from src.shared.python.model_generation.core.types import JointDynamics
-
-            if not isinstance(kwargs["dynamics"], JointDynamics):
-                logger.error("'dynamics' must be a JointDynamics instance")
-                return False
-            joint.dynamics = kwargs["dynamics"]
-        if "joint_type" in kwargs:
-            if not isinstance(kwargs["joint_type"], JointType):
-                logger.error("'joint_type' must be a JointType enum value")
-                return False
-            joint.joint_type = kwargs["joint_type"]
+        if not updates:
+            return False
+        self._save_state()
+        for key, value in updates.items():
+            setattr(joint, key, value)
 
         logger.info(f"Modified joint '{joint_name}'")
         return True
@@ -606,18 +607,19 @@ class ModificationMixin:
             new_link.name = name_map[link.name]
 
             if new_link.visual_origin:
-                xyz = list(new_link.visual_origin.xyz)
-                xyz[axis_idx] = -xyz[axis_idx]
                 new_link.visual_origin = Origin(
-                    xyz=tuple(xyz), rpy=new_link.visual_origin.rpy
+                    xyz=mirror_vector(new_link.visual_origin.xyz, axis_idx),
+                    rpy=mirror_rpy(new_link.visual_origin.rpy, axis_idx),
                 )
 
             if new_link.collision_origin:
-                xyz = list(new_link.collision_origin.xyz)
-                xyz[axis_idx] = -xyz[axis_idx]
                 new_link.collision_origin = Origin(
-                    xyz=tuple(xyz), rpy=new_link.collision_origin.rpy
+                    xyz=mirror_vector(new_link.collision_origin.xyz, axis_idx),
+                    rpy=mirror_rpy(new_link.collision_origin.rpy, axis_idx),
                 )
+
+            if new_link.inertia:
+                new_link.inertia = mirror_inertia(new_link.inertia, axis_idx)
 
             model.links.append(new_link)
             created_links.append(new_link.name)
@@ -647,14 +649,19 @@ class ModificationMixin:
             if joint.child in name_map:
                 new_joint.child = name_map[joint.child]
 
-            xyz = list(new_joint.origin.xyz)
-            xyz[axis_idx] = -xyz[axis_idx]
-            new_joint.origin = Origin(xyz=tuple(xyz), rpy=new_joint.origin.rpy)
+            new_joint.origin = Origin(
+                xyz=mirror_vector(new_joint.origin.xyz, axis_idx),
+                rpy=mirror_rpy(new_joint.origin.rpy, axis_idx),
+            )
 
-            if new_joint.joint_type in (JointType.REVOLUTE, JointType.CONTINUOUS):
-                axis = list(new_joint.axis)
-                axis[axis_idx] = -axis[axis_idx]
-                new_joint.axis = tuple(axis)
+            # Revolute/continuous axes are axial (-M a); prismatic axes are
+            # polar (M a) -- same right-handed reflection as ManualBuilder.
+            new_joint.axis = mirror_vector(
+                new_joint.axis,
+                axis_idx,
+                axial=new_joint.joint_type
+                in (JointType.REVOLUTE, JointType.CONTINUOUS),
+            )
 
             model.joints.append(new_joint)
 
@@ -667,6 +674,12 @@ class ModificationMixin:
     ) -> list[str]:
         """
         Create a mirrored copy of a subtree.
+
+        Mirroring is a right-handed reflection (see
+        ``ManualBuilder.mirror``): orientations transform as
+        ``M R M^-1``, revolute/continuous axes as axial vectors ``-M a``,
+        prismatic axes as polar vectors ``M a``, and link inertia as
+        ``M I M`` with the centre of mass reflected as a polar vector.
 
         Useful for creating symmetric limbs (left/right).
 
