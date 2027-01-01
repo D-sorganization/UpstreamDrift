@@ -474,6 +474,7 @@ def test_sweep_rejects_invalid_inputs_and_invents_no_defaults() -> None:
         None,
         1 + 0j,
         [0.0],
+        10**400,
     ),
 )
 def test_sweep_api_rejects_invalid_tolerances(param: str, bad_value: object) -> None:
@@ -518,3 +519,40 @@ def test_sweep_api_rejects_invalid_tolerances(param: str, bad_value: object) -> 
             {"flexion_nm": (0.4, 1.6)},
             **tols,  # type: ignore[arg-type]
         )
+
+
+def test_sweep_classifies_per_frame_not_peak_only() -> None:
+    tag = SourceTag("caller_supplied", "synthetic")
+    p_low = PassiveWristParams((5.0, 6.0, 8.0), 4.0, (0.2, 0.0, 0.0), tag)
+    p_mid = PassiveWristParams((10.0, 6.0, 8.0), 4.0, (0.2, 0.0, 0.0), tag)
+    p_high = PassiveWristParams((15.0, 6.0, 8.0), 4.0, (0.2, 0.0, 0.0), tag)
+    angles = np.deg2rad([[75.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    rates = np.array([[0.0, 0.0, 0.0], [-30.0, 0.0, 0.0]])
+
+    stiff = sweep_passive_params(
+        angles,
+        rates,
+        envelope=ENVELOPE,
+        params_list=(p_low, p_high),
+        rtol=1e-6,
+        atol=1e-9,
+    )
+    assert stiff.results["flexion_nm"].values == pytest.approx((6.0, 6.0))
+    assert stiff.labels()["flexion_nm"] == "limit_determined"
+    assert stiff.labels()["total_nm"] == "limit_determined"
+    assert stiff.labels()["radial_deviation_nm"] == "limit_independent"
+    assert stiff.labels()["pronation_nm"] == "limit_independent"
+
+    wide = replace(ENVELOPE, hard_deg=((-90.0, 100.0), (-50.0, 40.0), (-100.0, 100.0)))
+    lim = sweep_envelope_limits(
+        angles,
+        rates,
+        envelopes=(ENVELOPE, wide),
+        params=p_mid,
+        rtol=1e-6,
+        atol=1e-9,
+    )
+    assert lim.results["flexion_nm"].values == pytest.approx((6.0, 6.0))
+    assert lim.labels()["flexion_nm"] == "limit_determined"
+    assert lim.labels()["total_nm"] == "limit_determined"
+    assert lim.labels()["pronation_nm"] == "limit_independent"

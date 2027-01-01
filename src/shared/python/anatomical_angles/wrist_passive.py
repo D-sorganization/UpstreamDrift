@@ -164,7 +164,10 @@ def _validate_tolerance(value: float, name: str) -> float:
     """Return *value* as a finite non-negative float, rejecting bools and non-reals."""
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
         raise ValueError(f"{name} must be a real number, not {type(value).__name__}")
-    tol = float(value)
+    try:
+        tol = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be finite and non-negative") from exc
     if not math.isfinite(tol) or tol < 0.0:
         raise ValueError(f"{name} must be finite and non-negative")
     return tol
@@ -173,6 +176,13 @@ def _validate_tolerance(value: float, name: str) -> float:
 def _validate_tolerances(rtol: float, atol: float) -> tuple[float, float]:
     """Validate both sensitivity tolerances centrally before classification."""
     return _validate_tolerance(rtol, "rtol"), _validate_tolerance(atol, "atol")
+
+
+def _exceeds_tolerance(series: Array, *, rtol: float, atol: float) -> bool:
+    """Return True when range across variants (axis 0) exceeds ``atol + rtol * max|v|``."""
+    spread = series.max(axis=0) - series.min(axis=0)
+    threshold = atol + rtol * np.abs(series).max(axis=0)
+    return bool(np.any(spread > threshold))
 
 
 def classify_sensitivity(
@@ -194,9 +204,11 @@ def classify_sensitivity(
         values = np.asarray(raw, dtype=float)
         if values.ndim != 1 or values.size < 2 or not np.isfinite(values).all():
             raise ValueError(f"Expected at least two finite sweep values for {name}")
-        spread = float(values.max() - values.min())
-        threshold = atol_f + rtol_f * float(np.abs(values).max())
-        labels[name] = "limit_determined" if spread > threshold else "limit_independent"
+        labels[name] = (
+            "limit_determined"
+            if _exceeds_tolerance(values, rtol=rtol_f, atol=atol_f)
+            else "limit_independent"
+        )
     return labels
 
 
@@ -255,7 +267,14 @@ def audit_envelope_violations(
 
 @dataclass(frozen=True, slots=True)
 class SweepResult:
-    """One swept scalar metric labelled limit_determined or limit_independent."""
+    """One swept torque metric labelled ``limit_determined`` or ``limit_independent``.
+
+    ``values``, ``min_value``, ``max_value``, and ``spread`` report each
+    variant's whole-trajectory peak magnitude (``max |tau_i|`` per axis and
+    ``max ||tau||`` for ``total_nm``). ``label`` is classified from per-frame
+    torque differences across variants so a constant dominant frame cannot mask
+    changes at other frames.
+    """
 
     name: str
     values: tuple[float, ...]
@@ -304,8 +323,12 @@ def run_sensitivity_sweep(
     """Evaluate paired envelopes and caller-supplied tissue params across a trajectory.
 
     Requires at least two aligned ``(envelope, params)`` pairs, no invented
-    defaults, and explicit non-negative tolerances. Out-of-envelope inputs are
-    flagged per variant and never clipped silently.
+    defaults, and explicit non-negative tolerances. Verdicts are classified
+    from per-frame torque differences across variants (any frame whose range
+    exceeds ``atol + rtol * max|value|``, and for ``total_nm`` also any axis
+    being ``limit_determined``), while ``SweepResult.values`` keeps each
+    variant's whole-trajectory peak magnitude for reporting. Out-of-envelope
+    inputs are flagged per variant and never clipped silently.
     """
     rtol_f, atol_f = _validate_tolerances(rtol, atol)
     n = len(envelopes)
@@ -319,18 +342,30 @@ def run_sensitivity_sweep(
         resolved_labels = tuple(variant_labels)
 
     violations: list[EnvelopeViolationReport] = []
+    tau_variants: list[Array] = []
     metric_rows: dict[str, list[float]] = {
         **{f"{axis}_nm": [] for axis in AXES},
         "total_nm": [],
     }
     for env, params in zip(envelopes, params_list, strict=True):
         tau = passive_wrist_torque(angles_rad, rates_rad_s, envelope=env, params=params)
+        tau_variants.append(tau)
         violations.append(audit_envelope_violations(angles_rad, envelope=env))
         for i, axis in enumerate(AXES):
             metric_rows[f"{axis}_nm"].append(float(np.max(np.abs(tau[:, i]))))
         metric_rows["total_nm"].append(float(np.max(np.linalg.norm(tau, axis=1))))
 
-    verdicts = classify_sensitivity(metric_rows, rtol=rtol_f, atol=atol_f)
+    taus = np.stack(tau_variants, axis=0)
+    verdicts: dict[str, LimitVerdict] = {}
+    for i, axis in enumerate(AXES):
+        axis_det = _exceeds_tolerance(taus[:, :, i], rtol=rtol_f, atol=atol_f)
+        verdicts[f"{axis}_nm"] = "limit_determined" if axis_det else "limit_independent"
+    norms = np.linalg.norm(taus, axis=2)
+    norm_det = _exceeds_tolerance(norms, rtol=rtol_f, atol=atol_f)
+    any_axis_det = any(verdicts[f"{axis}_nm"] == "limit_determined" for axis in AXES)
+    verdicts["total_nm"] = (
+        "limit_determined" if (any_axis_det or norm_det) else "limit_independent"
+    )
     env_sources = _unique_sources([env.source for env in envelopes])
     param_sources = _unique_sources([p.source for p in params_list])
     results = {
