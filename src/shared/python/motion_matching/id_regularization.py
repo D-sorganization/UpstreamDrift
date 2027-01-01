@@ -87,12 +87,12 @@ class InverseDynamicsPolicy:
 def _factor(options: IDOptions, mass: Array | None, n: int) -> Array:
     if options.projection == "euclidean":
         return np.eye(n)
-    if (
-        mass is None
-        or mass.shape != (n, n)
-        or not np.isfinite(mass).all()
-        or not np.allclose(mass, mass.T, rtol=1e-12, atol=1e-14)
-    ):
+    if mass is None or mass.shape != (n, n) or not np.isfinite(mass).all():
+        raise ValueError("Expected finite symmetric actuated mass matrix")
+    scale = float(np.max(np.abs(mass)))
+    if scale == 0.0:
+        raise ValueError("Singular mass matrix")
+    if not np.allclose(mass, mass.T, rtol=1e-12, atol=1e-12 * scale):
         raise ValueError("Expected finite symmetric actuated mass matrix")
     if np.linalg.matrix_rank(mass, hermitian=True) < n:
         raise ValueError("Singular mass matrix")

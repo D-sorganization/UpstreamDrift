@@ -31,9 +31,24 @@ def test_closed_loop_split_and_inertia_projection():
     response = np.ones((2, 2)) / 10
     tau, projection = solve_weighted(response, d, SCALE, options, mass)
     np.testing.assert_allclose(projection, [0.4, 0.4])
-    np.testing.assert_allclose(response.T @ mass @ (d - projection), 0, atol=1e-14)
+    residual_scale = np.linalg.norm(response) * np.linalg.norm(mass) * np.linalg.norm(d)
+    np.testing.assert_allclose(
+        response.T @ mass @ (d - projection) / residual_scale, 0, atol=1e-14
+    )
     np.testing.assert_allclose(tau, [0.8, 3.2])
     np.testing.assert_allclose(response @ tau, projection)
+    for factor in (1e-16, 1e16):
+        scaled_mass = factor * mass
+        _, scaled_projection = solve_weighted(response, d, SCALE, options, scaled_mass)
+        np.testing.assert_allclose(scaled_projection, [0.4, 0.4])
+        scaled_residual = (
+            np.linalg.norm(response) * np.linalg.norm(scaled_mass) * np.linalg.norm(d)
+        )
+        np.testing.assert_allclose(
+            response.T @ scaled_mass @ (d - scaled_projection) / scaled_residual,
+            0,
+            atol=1e-14,
+        )
     _, euclidean = solve_weighted(response, d, SCALE, IDOptions())
     np.testing.assert_allclose(euclidean, [0.5, 0.5])
 
@@ -62,10 +77,22 @@ def test_smooth_at_legacy_boundary_and_relative_rank():
     [
         {"damping": 0},
         {"damping": np.nan},
+        {"damping": np.inf},
+        {"damping": -np.inf},
         {"damping": True},
+        {"damping": "1e-6"},
+        {"damping": None},
         {"rcond": -1},
         {"rcond": 1},
+        {"rcond": np.nan},
+        {"rcond": np.inf},
+        {"rcond": -np.inf},
+        {"rcond": True},
+        {"rcond": "1e-12"},
+        {"rcond": None},
         {"projection": "unknown"},
+        {"capacity_provider": "not-callable"},
+        {"subject": SUBJECT, "capacity_provider": lambda q, v: None},
     ],
 )
 def test_rejects_invalid_policy(kwargs):
@@ -73,11 +100,28 @@ def test_rejects_invalid_policy(kwargs):
         IDOptions(**kwargs)
 
 
+def test_rejects_wrong_subject_type():
+    with pytest.raises(TypeError):
+        IDOptions(subject="not-a-subject")  # type: ignore[arg-type]
+
+
 def test_bad_metric_or_scale_fails_closed():
     options = IDOptions(projection="mass")
-    for mass in (None, np.eye(3), PAIR, np.array([[1, 1], [0, 1]])):
+    asymmetric = np.array([[1.0, 9.0], [0.0, 1.0]])
+    for mass in (
+        None,
+        np.eye(3),
+        PAIR,
+        np.zeros((2, 2)),
+        np.array([[1, 1], [0, 1]]),
+        asymmetric,
+        1e-16 * asymmetric,
+        1e16 * asymmetric,
+    ):
         with pytest.raises(ValueError):
-            solve_weighted(PAIR, SCALE, SCALE, options, mass)
+            solve_weighted(
+                np.ones((2, 2)), np.array([1.0, 0.0]), np.ones(2), options, mass
+            )
     for scale in ([0, 1], [1], [np.inf, 1]):
         with pytest.raises(ValueError):
             solve_weighted(PAIR, SCALE, np.array(scale), IDOptions())
