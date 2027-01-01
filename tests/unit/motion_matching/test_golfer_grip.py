@@ -15,7 +15,7 @@ OFFSET = np.array([0.02, -0.04, 0.01])
 
 
 def swing(source, bias=85.0):
-    t = np.linspace(0, 1, 11)
+    t = np.linspace(0, 1, 11, dtype=np.float64)
     club = Rotation.from_euler("z", t[:, None]).as_matrix()
     origin = np.column_stack((t, t**2, -t))
     angles = np.column_stack((30 * t, 10 * t, bias + 20 * t))
