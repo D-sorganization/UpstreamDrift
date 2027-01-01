@@ -98,3 +98,37 @@ def test_first_discontinuity_rejects_nonfinite_clock(clock: list[float]) -> None
 
     with pytest.raises(ValueError, match="finite"):
         first_discontinuity_time(np.asarray(clock, dtype=float), _flat_q(), NAMES)
+
+
+@pytest.mark.parametrize("bad_margin", [True, "0.0"])
+def test_advance_patch_state_rejects_bool_or_text_margin(bad_margin: object) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        advance_patch_state(
+            _PatchRuntime(),
+            bad_margin,  # type: ignore[arg-type]
+            dt_s=0.002,
+            thresholds=THRESHOLDS,
+        )
+
+
+@pytest.mark.parametrize("bad_dt", [True, "0.002"])
+def test_advance_patch_state_rejects_bool_or_text_dt(bad_dt: object) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        advance_patch_state(_PatchRuntime(), 0.0, dt_s=bad_dt, thresholds=THRESHOLDS)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_threshold", [True, "0.35"])
+def test_detect_ik_outliers_rejects_bool_or_text_threshold(
+    bad_threshold: object,
+) -> None:
+    with pytest.raises(ValueError, match="positive"):
+        detect_ik_outliers(_flat_q(), NAMES, threshold_rad=bad_threshold)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_jump", [True, "0.5"])
+def test_first_discontinuity_rejects_bool_or_text_jump(bad_jump: object) -> None:
+    import numpy as np
+
+    t = np.arange(5, dtype=float)
+    with pytest.raises(ValueError, match="finite"):
+        first_discontinuity_time(t, _flat_q(), NAMES, jump_rad=bad_jump)  # type: ignore[arg-type]

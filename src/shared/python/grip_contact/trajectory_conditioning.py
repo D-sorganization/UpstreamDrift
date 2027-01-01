@@ -26,6 +26,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from numbers import Real
 
 import numpy as np
 from scipy.interpolate import PchipInterpolator
@@ -41,6 +42,13 @@ class ConditioningReport:
     repaired_frames: int
     frame_times_s: list[float]
     unwrapped_coordinates: list[str]
+
+
+def _is_finite_real(value: object) -> bool:
+    """True only for a non-bool real number that is finite."""
+    return (
+        isinstance(value, Real) and not isinstance(value, bool) and math.isfinite(value)
+    )
 
 
 def _angular_mask(names: Sequence[str]) -> np.ndarray:
@@ -75,7 +83,7 @@ def detect_ik_outliers(
     """Boolean mask of frames where many angular coordinates jump together."""
     arr = _check(q, names)
     if (
-        not math.isfinite(threshold_rad)
+        not _is_finite_real(threshold_rad)
         or threshold_rad <= 0.0
         or min_coordinates < 1
         or half_window < 1
@@ -107,7 +115,7 @@ def first_discontinuity_time(
     """
     t = np.asarray(time_s, dtype=float)
     arr = unwrap_angular(q, names)
-    if not math.isfinite(jump_rad):
+    if not _is_finite_real(jump_rad):
         raise ValueError("jump_rad must be finite")
     if t.ndim != 1 or t.size != arr.shape[0] or not np.all(np.isfinite(t)):
         raise ValueError("time_s must be finite and match the rows of q")

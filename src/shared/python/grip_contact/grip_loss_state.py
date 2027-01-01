@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from enum import StrEnum
+from numbers import Real
 
 from src.shared.python.grip_contact.grip_loss_config import GripBreakawayThresholds
 
@@ -34,6 +35,13 @@ class _PatchRuntime:
     recover_dwell_s: float = 0.0
 
 
+def _is_finite_real(value: object) -> bool:
+    """True only for a non-bool real number that is finite."""
+    return (
+        isinstance(value, Real) and not isinstance(value, bool) and math.isfinite(value)
+    )
+
+
 def advance_patch_state(
     runtime: _PatchRuntime,
     margin: float,
@@ -42,7 +50,7 @@ def advance_patch_state(
     thresholds: GripBreakawayThresholds,
 ) -> PatchTransition:
     """Apply one hysteretic step for a loaded patch margin."""
-    if not (math.isfinite(dt_s) and dt_s > 0.0 and math.isfinite(margin)):
+    if not (_is_finite_real(dt_s) and dt_s > 0.0 and _is_finite_real(margin)):
         raise ValueError("dt_s must be positive and finite, margin must be finite")
 
     entered_slip = False
