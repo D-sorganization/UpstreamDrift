@@ -457,6 +457,7 @@ class SwingBallFlightPipeline:
         )
         if hosel is not None:
             result.metadata.update(hosel.result_metadata())
+            result.metadata["spin_loft_deg"] = hosel.spin_loft_deg(pre)
         result.divot = divot
         self._validate_result_sanity(result)
 
