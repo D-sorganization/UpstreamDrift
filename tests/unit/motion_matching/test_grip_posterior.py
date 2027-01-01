@@ -80,6 +80,7 @@ def _synthetic_swing(
     )
 
 
+@pytest.mark.unit
 def test_transform_round_trip() -> None:
     params = np.array([0.12, -0.25, 0.30, 0.015, -0.032, 0.008], dtype=np.float64)
     t_mat = gp.transform_matrix_from_params(params)
@@ -95,6 +96,7 @@ def test_transform_round_trip() -> None:
         gp.transform_matrix_from_params(np.array([np.nan, 0, 0, 0, 0, 0]))
 
 
+@pytest.mark.unit
 def test_prior_rejects_invalid_and_forced_face_squaring() -> None:
     prior = gp.GripPosteriorPrior()
     assert not hasattr(prior, "bow_injection_rad")
@@ -115,6 +117,7 @@ def test_prior_rejects_invalid_and_forced_face_squaring() -> None:
         gp.GripPosteriorPrior(face_prior_mean_rad=0.0, face_prior_std_rad=None)
 
 
+@pytest.mark.unit
 def test_fit_recovers_synthetic_marked_6dof_within_intervals() -> None:
     rng = np.random.default_rng(42)
     true_params = np.array([0.14, -0.18, 0.22, 0.004, -0.003, 0.002], dtype=np.float64)
@@ -148,6 +151,7 @@ def test_fit_recovers_synthetic_marked_6dof_within_intervals() -> None:
         assert posterior.channel_labels[name] == "measured"
 
 
+@pytest.mark.unit
 def test_unmarked_observations_flag_channels_prior_dominated() -> None:
     rng = np.random.default_rng(18297)
     true_t = gp.transform_matrix_from_params(
@@ -168,6 +172,7 @@ def test_unmarked_observations_flag_channels_prior_dominated() -> None:
     )
 
 
+@pytest.mark.unit
 def test_shared_posterior_serves_all_three_matching_routes() -> None:
     rng = np.random.default_rng(18298)
     true_t = gp.transform_matrix_from_params(
@@ -188,6 +193,7 @@ def test_shared_posterior_serves_all_three_matching_routes() -> None:
 
 
 @pytest.mark.parametrize("fault", ["wrong_frame", "sign_flip", "wrong_grip"])
+@pytest.mark.unit
 def test_address_check_flags_frame_sign_and_grip_errors(fault: str) -> None:
     rng = np.random.default_rng(18299)
     true_params = np.array([0.10, -0.12, 0.15, 0.003, -0.002, 0.001], dtype=np.float64)
@@ -227,6 +233,7 @@ def test_address_check_flags_frame_sign_and_grip_errors(fault: str) -> None:
     assert (check.rot_residual_deg > 10.0) or (check.trans_residual_mm > 15.0)
 
 
+@pytest.mark.unit
 def test_weak_face_prior_does_not_force_square_face() -> None:
     rng = np.random.default_rng(18300)
     open_face_rad = math.radians(18.0)
@@ -243,6 +250,7 @@ def test_weak_face_prior_does_not_force_square_face() -> None:
     assert abs(math.degrees(posterior.params[1] - open_face_rad)) < 3.0
 
 
+@pytest.mark.unit
 def test_held_out_swings_do_not_degrade() -> None:
     rng = np.random.default_rng(18301)
     true_params = np.array([0.16, -0.20, 0.14, 0.004, -0.004, 0.002], dtype=np.float64)
@@ -264,6 +272,7 @@ def test_held_out_swings_do_not_degrade() -> None:
     assert report.rms_trans_mm < 2.0
 
 
+@pytest.mark.unit
 def test_forearm_roll_labelled_per_18304_with_mirrored_wrist_base() -> None:
     rng = np.random.default_rng(18302)
     true_t = gp.transform_matrix_from_params(np.zeros(6))
@@ -285,6 +294,7 @@ def test_forearm_roll_labelled_per_18304_with_mirrored_wrist_base() -> None:
     )
 
 
+@pytest.mark.unit
 def test_preconditions_reject_bad_observations() -> None:
     rng = np.random.default_rng(18303)
     true_t = np.eye(4)
