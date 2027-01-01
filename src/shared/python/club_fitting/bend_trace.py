@@ -47,6 +47,7 @@ class BendTrace:
         )
 
     def to_dict(self) -> dict[str, list[float]]:
+        """JSON-ready lists keyed by field name; see :meth:`from_dict`."""
         return {k: np.asarray(getattr(self, k), dtype=float).tolist() for k in _KEYS}
 
     @classmethod
