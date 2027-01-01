@@ -147,7 +147,11 @@ value held after its data ends is labelled as held.
 ### 4. Encode
 
 Golfer videos use `libx264`, `yuv420p`, CRF 16 and `+faststart`, written to a
-partial file and renamed only when every frame is in. Tracked chart videos use
+partial file and renamed only when every frame is in. The golfer command
+requires ffmpeg with libx264 and stops on missing or failed encoding; it never
+promotes an `mp4v` fallback. Composited RGB frames are spooled to temporary disk
+before encoding, so reserve temporary space for width × height × 3 bytes per
+frame. Tracked chart videos use
 `src.shared.python.impact_parameters.flight_video.write_mp4`, the shared MP4
 writer.
 
@@ -173,11 +177,24 @@ An exit code or a file on disk is not acceptance evidence.
 | Feature renderers (`scripts/showcase07.py`, `scripts/shaft_overlay.py`, `scripts/showcase_inertia_view.py`, `src/shared/python/showcase/`) | tracked; some need scene assets that are not                       |
 | Baked Blender scene consumer, hair and camera selection (step 2)                                                                           | tracked; production baked asset/export remains an input dependency |
 | Mesh export from a fitted model, event and timeline export (step 1)                                                                        | local only; event detection itself is tracked                      |
-| Shared overlay, layout and encode helpers (step 3 and 4)                                                                                   | local only                                                         |
-| Per-feature golfer video generators and the render-all script                                                                              | local only                                                         |
+| Projection, overlay, layout and encode helpers (`scripts/showcase_videos/`, steps 3 and 4)                                                 | tracked; depth occlusion and plots are not                         |
+| Per-feature golfer videos (`scripts/showcase_videos/videos.py`)                                                                            | two basic videos tracked; the rest local only                      |
 
 Until the local parts are ported (#18279), golfer videos cannot be rebuilt from
 a clean clone. Do not fill the gap with a lightweight renderer.
+
+### Golfer Video Command
+
+The run needs a clean, pushed checkout and an output folder outside it.
+
+```bash
+python3 -m scripts.showcase_videos --list
+python3 -m scripts.showcase_videos --work DIR --key NAME --out OUTDIR --only ball-path
+```
+
+`DIR` holds `tl_<NAME>.json` and `fr_<NAME>/` (or `ks_<NAME>/` for `keys`).
+`OUTDIR/videos.manifest.json` records the code commit and the SHA-256 of every
+input and output. A missing frame stops the run before anything is written.
 
 ### Tracked Command
 

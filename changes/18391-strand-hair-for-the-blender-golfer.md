@@ -18,3 +18,7 @@ inputs, gate runner or receipt were supplied to this synthetic-only repair.
 The production baked-scene export, visual approval and morning-package timing
 also remain input/acceptance dependencies. Next step: independent exact-head
 review plus the authorized private acceptance lane; no self-arming.
+
+Deadline repair: merge current main normally and retain both the baked-scene
+consumer and newly tracked video helpers in the rendering inventory. This
+conflict repair does not satisfy the private acceptance dependencies above.
