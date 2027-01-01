@@ -1,4 +1,4 @@
 ---
 issue: 18319
-summary: "Principal-component video names the joints in each component and marks them on the golfer."
+summary: "Named joint loadings for each principal component of a swing, as a headless core with a JSON export."
 ---

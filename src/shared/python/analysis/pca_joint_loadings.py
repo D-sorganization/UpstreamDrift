@@ -23,6 +23,8 @@ PLAIN_EXPLANATION = (
     "This is one swing, so it does not describe golfers in general.",
     "A large share of variance is not importance for ball speed.",
 )
+#: Relative size below which a view direction is only rounding.
+_DEGENERATE = 1e-12
 UNITS = "degrees per +1 standard deviation of the component score"
 
 _EXACT = {"HipInput": "Pelvis", "NeckInput": "Neck", "lumbar": "Lower back"}
@@ -43,11 +45,36 @@ _LEG = {
 _SIDES = {"L": "Lead", "R": "Trail", "l": "Lead", "r": "Trail"}
 
 
+def _finite(values: ArrayLike, name: str) -> NDArray[np.float64]:
+    """``values`` as finite floats; ``ValueError`` for anything else, bools too."""
+    message = f"{name} must be finite numbers"
+    try:
+        raw = np.asarray(values)
+    except ValueError as error:  # rows of unequal length
+        raise ValueError(message) from error
+    if raw.dtype.kind not in "iuf":
+        raise ValueError(message)
+    if not isinstance(values, np.ndarray):  # [True, 2.0] has become floats by now
+        cells = np.asarray(values, dtype=object).flat
+        if any(isinstance(cell, (bool, np.bool_)) for cell in cells):
+            raise ValueError(message)
+    data = raw.astype(np.float64)
+    if not np.isfinite(data).all():
+        raise ValueError(message)
+    return data
+
+
+def _is_integer(value: object) -> bool:
+    return isinstance(value, (int, np.integer)) and not isinstance(value, bool)
+
+
 def plain_joint_name(coordinate: str) -> str:
     """Everyday name of the joint a model coordinate moves (right-handed golfer).
 
     Raises ``ValueError`` for a coordinate this model does not have.
     """
+    if not isinstance(coordinate, str):
+        raise ValueError(f"no plain name for coordinate {coordinate!r}")
     for prefix, name in {**_EXACT, "thoracic": "Mid back"}.items():
         if coordinate.startswith(prefix):
             return name
@@ -90,11 +117,17 @@ def joint_loadings(
 
     A joint's share is the sum of its squared loadings. A component's arbitrary
     sign is fixed so that its largest loading is positive. Raises
-    ``ValueError`` for a count outside the data or an unnamed coordinate.
+    ``ValueError`` for angles that are not finite numbers, a count that is not
+    an integer inside the data, a repeated or unnamed coordinate, or a component
+    that does not vary: its direction, and so its joints, would be arbitrary.
     """
-    data = np.asarray(angles_deg, dtype=np.float64)
+    data = _finite(angles_deg, "angles_deg")
     if data.ndim != 2 or data.shape[1] != len(coordinates):
         raise ValueError("angles_deg must be (samples, coordinates)")
+    if not _is_integer(count):
+        raise ValueError(f"count must be an integer, got {count!r}")
+    if len(set(coordinates)) != len(coordinates):
+        raise ValueError("coordinates repeat")
     if not 1 <= count <= min(data.shape[1], len(data) - 1):
         raise ValueError(f"count {count} is outside the data")
     if missing := [c for c in coordinates if c not in joint_of]:
@@ -104,12 +137,16 @@ def joint_loadings(
     result = pca.compute_principal_component_analysis(n_components=count)
     if result is None:
         raise ValueError("principal component analysis failed")
+    # rounding left by centring and the decomposition, scaled by the data
+    noise = np.finfo(np.float64).eps * max(data.shape) * float(np.abs(data).max())
     out = []
     for k in range(count):
         vector = result.components[k]
         sign = float(np.sign(vector[np.abs(vector).argmax()])) or 1.0
         vector = sign * vector
         sd = float(np.sqrt(result.explained_variance[k]))
+        if sd <= noise:
+            raise ValueError(f"component {k + 1} does not vary")
         joints = []
         for joint in dict.fromkeys(joint_of[c] for c in coordinates):
             ids = [i for i, c in enumerate(coordinates) if joint_of[c] == joint]
@@ -157,19 +194,39 @@ def project(
     """World points to pixels through the pinhole that rendered the frame.
 
     ``camera`` holds ``eye``, ``at`` and the vertical ``fov`` in degrees; world
-    up is +z. Raises ``ValueError`` for a point behind the camera.
+    up is +z and ``size`` is (width, height). Raises ``ValueError`` for a point
+    behind the camera, values that are not finite numbers of the right shape, a
+    ``fov`` outside (0, 180), or a view with no direction or straight up or down.
     """
-    eye = np.asarray(camera["eye"], float)
-    forward = np.asarray(camera["at"], float) - eye
-    forward /= np.linalg.norm(forward)
+    if missing := {"eye", "at", "fov"} - set(camera):
+        raise ValueError(f"camera needs {sorted(missing)}")
+    eye, at = _finite(camera["eye"], "eye"), _finite(camera["at"], "at")
+    fov, world = _finite(camera["fov"], "fov"), _finite(points, "points")
+    world = np.atleast_2d(world)
+    if eye.shape != (3,) or at.shape != (3,):
+        raise ValueError("eye and at must be (3,)")
+    if world.ndim != 2 or world.shape[1] != 3:
+        raise ValueError("points must be (n, 3)")
+    if fov.ndim != 0 or not 0.0 < fov < 180.0:
+        raise ValueError("fov must be one angle between 0 and 180 degrees")
+    if len(size) != 2 or not all(_is_integer(s) and s > 0 for s in size):
+        raise ValueError("size must be two positive integers")
+    forward = at - eye
+    scale = max(float(np.linalg.norm(eye)), float(np.linalg.norm(at)))
+    distance = float(np.linalg.norm(forward))
+    if distance <= _DEGENERATE * scale:
+        raise ValueError("eye and at are the same point")
+    forward /= distance
     right = np.cross(forward, [0.0, 0.0, 1.0])
+    if np.linalg.norm(right) <= _DEGENERATE:  # sine of the angle to vertical
+        raise ValueError("a vertical view has no horizon")
     right /= np.linalg.norm(right)
-    rel = np.atleast_2d(np.asarray(points, float)) - eye
+    rel = world - eye
     depth = rel @ forward
     if (depth <= 0.05).any():
         raise ValueError("point behind the camera")
     width, height = size
-    k = height / 2 / np.tan(np.radians(float(np.asarray(camera["fov"])) / 2))
+    k = height / 2 / np.tan(np.radians(float(fov) / 2))
     up = np.cross(right, forward)
     x = width / 2 + k * (rel @ right) / depth
     y = height / 2 - k * (rel @ up) / depth
