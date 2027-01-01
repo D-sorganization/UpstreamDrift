@@ -42,3 +42,36 @@ A ROM of exactly [0, 0] is unsupported. Its relative tolerance is zero, so
 roundoff in a computed or simulated angle would reject feasible steps.
 `QPStep.validate` rejects it, naming the joint and phase, before the simulator
 advances. Torque locks at zero and nonzero ROM locks remain supported.
+
+## Measured QP Rollout Receipts
+
+Call `forward_qp_receipt.verify_qp_rollout` with a `QPTrace` recorded by a
+fresh forward simulator. Supply the v2 flexible-shaft model bytes, calibrated
+shoulder FK and directional strength surfaces. Use the 47 frozen coordinates
+in spec order followed by passive shaft coordinates. Record 1,651 states at
+1 ms from address through the terminal state. The 41 active hinges follow the
+six free-base coordinates. Record applied, passive and grip moments separately
+in N m for each of 1,650 intervals. QP commands and post-step hinge positions
+must match the simulator exactly.
+
+The [ROM gate](measured_rom.md) checks every state. The [strength
+gate](strength_surface.md) uses pre-step angles and velocities. A violation
+names its joint and the most recent frozen phase onset. Invalid data or
+missing calibration raises before scoring. The E1 replay gate independently
+checks repeatability and reference fidelity with limits off.
+
+The verifier checks the frozen bundle digests and recomputes both sets of
+events from world-space FK. The upper arm and forearm body origins define
+the lead arm. The rendered face centre includes shaft deflection. Using
+the bare head frame instead shifted takeaway by one sample in the reference.
+Compare impact speeds and horizontal paths from the incoming 1 ms chord at
+each swing's impact, and face angles from its normal (−Y target, −X positive,
+wrapped differences). Report maximum absolute event shift, all-sample active
+hinge RMSE in radians, maximum pelvis translation difference and maximum
+candidate weld separation in metres. Neither hard gate admits slack.
+
+Read `result.anchor` and `result.candidate` alongside `result.artifact.passed`.
+Only the E1 artifact is sealed. No file is written. This checks the supplied
+sample grid and cannot certify internal substeps, calibration provenance or
+tour-average feasibility. Reproduce the synthetic rejection and frozen-event
+check with `python3 -m pytest tests/unit/motion_matching/test_forward_qp_receipt.py`.

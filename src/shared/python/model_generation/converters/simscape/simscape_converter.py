@@ -189,14 +189,12 @@ class SimscapeToURDFConverter:
 
             # Generate URDF string
             result.urdf_string = self._generate_urdf(result)
-            result.success = True
-
-            # Write to file if requested
-            if output_path and result.urdf_string:
+            if output_path is not None:
                 output_path = Path(output_path)
                 output_path.parent.mkdir(parents=True, exist_ok=True)
-                output_path.write_text(result.urdf_string)
+                output_path.write_text(result.urdf_string, encoding="utf-8")
                 logger.info(f"Wrote URDF to {output_path}")
+            result.success = True
 
         except (PermissionError, OSError) as e:
             result.errors.append(f"Conversion failed: {e}")

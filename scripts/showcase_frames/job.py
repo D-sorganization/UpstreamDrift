@@ -9,12 +9,18 @@ from ``SHOWCASE_WORK``, takes ``<key> <mode> <samples>`` after ``--`` and writes
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+
+import numpy as np
+
+from .shaft import deform
 
 MODES = {"keys": "ks", "full": "fr"}
 PANES = ("fo", "dtl")
@@ -80,6 +86,31 @@ class RenderJob:
         return [folder / pane / f"{i:05d}.png" for pane in PANES for i in samples]
 
 
+def _prepare(job: RenderJob) -> RenderJob:
+    """Keep source poses intact and never resume a segmented frame as a tube."""
+    static = job.work / f"static_{job.key}.json"
+    scene = json.loads(static.read_text(encoding="utf-8"))
+    if not any("_shaft_link" in g["name"] for g in scene["geoms"]):
+        return job
+    mesh = job.work / f"mesh_{job.key}.npz"
+    with np.load(mesh, allow_pickle=False) as archive:
+        poses = dict(archive)
+    if not deform(scene, poses):
+        raise ValueError("unrecognized shaft link names")
+    # Keep resumable frames separate when a solver export or scene changes.
+    signature = hashlib.sha256()
+    for source in (static, mesh, job.timeline, job.scene):
+        with source.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                signature.update(chunk)
+    work = job.work / ".shaft-v1" / f"{job.samples}-{signature.hexdigest()[:16]}"
+    work.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(job.timeline, work / job.timeline.name)
+    (work / static.name).write_text(json.dumps(scene), encoding="utf-8")
+    np.savez(work / mesh.name, **poses)
+    return replace(job, work=work)
+
+
 def render(
     job: RenderJob, run: Callable[..., subprocess.CompletedProcess] = subprocess.run
 ) -> int:
@@ -92,11 +123,19 @@ def render(
     if missing := job.missing_inputs():
         raise FileNotFoundError(f"missing: {', '.join(str(p) for p in missing)}")
     frames = job.expected_frames()
-    env = {**os.environ, "SHOWCASE_WORK": str(job.work.resolve())}
-    code = run(job.command(), env=env, check=False).returncode
+    prepared = _prepare(job)
+    env = {**os.environ, "SHOWCASE_WORK": str(prepared.work.resolve())}
+    code = run(prepared.command(), env=env, check=False).returncode
     if code != 0:
         raise RuntimeError(f"Blender failed with exit code {code}")
-    absent = [p for p in frames if not p.is_file() or p.stat().st_size == 0]
+    outputs = prepared.expected_frames()
+    absent = [p for p in outputs if not p.is_file() or p.stat().st_size == 0]
     if absent:
         raise RuntimeError(f"{len(absent)} frame(s) not written, first: {absent[0]}")
+    if prepared != job:
+        for src, dst in zip(outputs, frames, strict=True):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            partial = dst.with_suffix(".tube.part")
+            shutil.copyfile(src, partial)
+            partial.replace(dst)
     return len(frames)

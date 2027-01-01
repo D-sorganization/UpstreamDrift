@@ -37,6 +37,7 @@ def _swing(samples: np.ndarray) -> render.Swing:
 
 
 def _work(tmp_path: Path, u: list[float], size: tuple[int, int] = render.PANE) -> Path:
+    np.savez(tmp_path / "B.npz", reference_q=np.zeros((41, 4)))
     timeline = {"frames": [{"u": v} for v in u], "cam": {"fo": CAMERA}}
     (tmp_path / "tl_k.json").write_text(json.dumps(timeline), encoding="utf-8")
     np.savez(tmp_path / "mesh_k.npz", O=np.zeros(3))

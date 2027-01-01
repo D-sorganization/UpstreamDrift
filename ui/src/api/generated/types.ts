@@ -603,7 +603,7 @@ export interface BallFlightSimulationRequest {
 }
 
 /**
- * Response containing ball-flight trajectories and summary metrics. The top-level ``model_name``/``trajectory``/``summary`` fields describe the first requested model (backwards compatible with single-model clients); ``results`` carries one entry per requested model for overlay comparison (issue #7456).
+ * Response containing ball-flight trajectories and summary metrics. The top-level ``model_name``/``trajectory``/``summary`` fields describe the first requested model (backwards compatible with single-model clients); ``results`` carries one entry per requested model for overlay comparison (issue #7456). ``spin_readout`` and ``impact_contract`` come from the shared headless spin-view core (#18320, #18328).
  */
 export interface BallFlightSimulationResponse {
   model_name: string;
@@ -612,6 +612,53 @@ export interface BallFlightSimulationResponse {
   trajectory: BallFlightTrajectorySample[];
   summary: BallFlightSummary;
   results: BallFlightModelResult[];
+  spin_readout: BallFlightSpinReadout;
+  impact_contract: Record<string, unknown>;
+}
+
+/**
+ * Versioned spin readout shared by API, MCP, CLI, PyQt and web (#18320).
+ */
+export interface BallFlightSpinReadout {
+  schema_version: string;
+  spin_rate_rpm: number;
+  axis_tilt_deg: number;
+  spin_axis_unit: number[];
+  display_rev_per_sec: number;
+  display_period_s: number | null;
+  slowdown_factor: number;
+  curve_direction: string;
+  curve_label: string;
+}
+
+/**
+ * Request for the headless spin-axis view (issue #18320).
+ */
+export interface BallFlightSpinViewRequest {
+  /** Initial spin rate [rpm] */
+  spin_rate_rpm: number;
+  /** Spin-axis tilt [deg] */
+  spin_axis_tilt_deg: number;
+  /** Lateral deviation of the drawn flight [m]; + is left */
+  drawn_lateral_deviation_m?: number | null;
+  /** Ball rotation phase on its spin axis [rad] */
+  spin_angle_rad: number;
+  /** Illustrative impact cycle position; wraps to [0, 1) */
+  cycle_pos: number;
+  /** On-screen spin slowdown factor */
+  slowdown_factor: number;
+}
+
+/**
+ * Versioned spin-axis view from the shared headless core (#18320).
+ */
+export interface BallFlightSpinViewResponse {
+  schema_version: string;
+  spin_readout: BallFlightSpinReadout;
+  spin_axis_unit: number[];
+  ball_frame: Record<string, unknown>;
+  impact_frame: Record<string, unknown>;
+  impact_contract: Record<string, unknown>;
 }
 
 /**

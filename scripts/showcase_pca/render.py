@@ -44,25 +44,41 @@ class Swing:
     dof_body: list[int]
 
 
+def _finite_number(value: object, name: str) -> float:
+    """Return a finite JSON number, rejecting booleans and coercible strings."""
+    message = f"{name} must be a finite number, not a boolean"
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(message)
+    try:
+        number = float(value)
+    except OverflowError as error:
+        raise ValueError(message) from error
+    if not np.isfinite(number):
+        raise ValueError(message)
+    return number
+
+
 def load_swing(bundle: Path, samples: np.ndarray) -> Swing:
     """Joint angles of the bundle at native ``samples`` (shaft and slides out).
 
     Raises ``ValueError`` for a sample outside the bundle or a time step that is
     not positive.
     """
-    import mujoco
+    with np.load(bundle, allow_pickle=True) as data:
+        spec_bytes = bytes(data["spec"])
+        reference_q = data["reference_q"]
+        dt = _finite_number(json.loads(str(data["manifest"]))["dt_s"], "bundle dt_s")
+    if dt <= 0:
+        raise ValueError("bundle dt_s must be positive")
+    if samples.min() < 0 or samples.max() >= len(reference_q):
+        raise ValueError("timeline samples are outside the bundle")
 
+    import mujoco
     from scripts.same_input_bundle import shaft_inputs
     from src.tools.native_viewer_export.backends.mujoco_worker import build_scene_xml
     from src.tools.native_viewer_export.closed_loop_grip import seat_grip_closure
 
-    data = np.load(bundle, allow_pickle=True)
-    spec, q_ref = shaft_inputs(bytes(data["spec"]), data["reference_q"], "chain")
-    if samples.min() < 0 or samples.max() >= len(q_ref):
-        raise ValueError("timeline samples are outside the bundle")
-    dt = float(json.loads(str(data["manifest"]))["dt_s"])
-    if not 0.0 < dt < np.inf:
-        raise ValueError("bundle dt_s must be positive")
+    spec, q_ref = shaft_inputs(spec_bytes, reference_q, "chain")
     xml, _ = build_scene_xml(spec, modern_grip=True)
     model = mujoco.MjModel.from_xml_string(xml)
     order = json.loads(spec)["coordinate_order"]
@@ -222,17 +238,25 @@ def render_video(bundle: Path, work: Path, key: str, out: Path) -> tuple[str, in
         raise ValueError("out must be an .mp4 file")
     table = out.with_suffix(".json")
     partial = out.with_name(f"{out.stem}.partial.mp4")
-    for path in (out, table, partial):
+    partial_table = table.with_name(f"{table.stem}.partial.json")
+    for path in (out, table, partial, partial_table):
         if path.exists():
             raise FileExistsError(f"{path.name} exists; nothing is overwritten")
     try:
         timeline = json.loads((work / f"tl_{key}.json").read_text(encoding="utf-8"))
-        native = np.array([int(round(f["u"])) for f in timeline["frames"]])
+        positions = [
+            _finite_number(f["u"], "timeline position") for f in timeline["frames"]
+        ]
         camera = timeline["cam"]["fo"]
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"bad timeline for {key}: {error!r}") from error
-    if not native.size:
+    if not positions:
         raise ValueError("timeline has no frames")
+    with np.load(bundle, allow_pickle=True) as data:
+        last_sample = len(data["reference_q"]) - 1
+    if any(position < 0 or position > last_sample for position in positions):
+        raise ValueError("timeline positions are outside the bundle")
+    native = np.array([int(round(position)) for position in positions])
     golfer = [work / f"fr_{key}" / "fo" / f"{i:05d}.png" for i in range(len(native))]
     if missing := [p for p in golfer if not p.is_file()]:
         raise FileNotFoundError(f"{len(missing)} golfer frame(s), first {missing[0]}")
@@ -244,14 +268,23 @@ def render_video(bundle: Path, work: Path, key: str, out: Path) -> tuple[str, in
     joints = {c: pca.plain_joint_name(c) for c in swing.coordinates}
     parts = pca.joint_loadings(angles, swing.coordinates, joints, len(COLORS))
     images = frames(swing, parts, rows.tolist(), golfer, camera, origin)
+    published: list[Path] = []
+    complete = False
     try:
         written = write_mp4(images, partial, FPS, SIZE)
-        table.write_text(
-            json.dumps(pca.export_loadings(parts), indent=2), encoding="utf-8"
-        )
+        with partial_table.open("x", encoding="utf-8") as stream:
+            stream.write(json.dumps(pca.export_loadings(parts), indent=2))
         partial.rename(out)
+        published.append(out)
+        partial_table.rename(table)
+        published.append(table)
+        complete = True
     finally:
         partial.unlink(missing_ok=True)
+        partial_table.unlink(missing_ok=True)
+        if not complete:
+            for path in published:
+                path.unlink(missing_ok=True)
     return written
 
 

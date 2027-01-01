@@ -22,6 +22,36 @@ dynamically identical and that remaining differences come from documented
 numerical policy. It says nothing about whether the model matches a human
 golfer.
 
+## Optional Inverse Dynamics Metric
+
+The default `id_regularization="legacy"` retains singular values strictly above
+0.01. To opt in, call `sim.configure_inverse_dynamics(id_regularization="capacity_weighted", options=IDOptions(subject=subject, projection="mass"))`.
+Supply a `CapacitySubject` with mass in kg and stature in metres or a
+`capacity_provider(q, v)` returning an ordered `CapacityVector`. The run record
+stores the selected mode. Calling the configurator without arguments restores legacy.
+
+For the actuated rows in specification order let $d$ be requested angular
+acceleration minus the fixed-state affine bias (rad/s²), and $A$ the torque
+response. The diagonal $C$ contains mean positive and negative torque
+magnitudes (N·m) from the loop-nullspace registry. They set the effort metric
+$C^{-1}$ and can include assumed priors. They do not enforce torque bounds.
+Root and passive torques remain zero.
+
+With $R=I$ for Euclidean projection or $R^T R=M_{aa}$ for the actuated
+principal inertia block (kg·m²), compute $RAC=U S V^T$. Keep modes above
+$c=10^{-12} S_{11}$ by default. The exact projected increment is
+$R^{-1}U_k U_k^T R d$. The torque is $C V_k G U_k^T R d$, with
+$G_i=s_i/(s_i^2+\lambda^2)$ and default $\lambda=10^{-6}$ in scaled response
+units. Between $c$ and $2c$, multiply the gain by $3t^2-2t^3$ for $t=s_i/c-1$.
+Damping can change the realized acceleration. A singular inertia block
+invalidates the metric even when roundoff allows a Cholesky factorization.
+
+Reproduce the closed-loop split, orthogonality, cutoff continuity and frozen
+legacy check with `python3 -m pytest tests/unit/motion_matching/test_id_regularization.py tests/unit/motion_matching/test_legacy_id_trajectory.py`.
+These tests use synthetic inputs and the reference model. They establish
+numerical behavior only. Subject calibration and flag retirement remain open
+under #18079.
+
 ## Lazy Package Facade
 
 The `same_input` package preserves its existing public exports through lazy
