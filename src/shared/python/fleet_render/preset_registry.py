@@ -18,7 +18,7 @@ Relative = Annotated[str, Field(pattern=_PATH + "$")]
 Script = Annotated[str, Field(pattern=_PATH + r"\.py$")]
 Digest = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 LegacyBaseline = frozenset[tuple[Name, Script]]
-_BASELINE = TypeAdapter(LegacyBaseline)
+_BASELINE: TypeAdapter[LegacyBaseline] = TypeAdapter(LegacyBaseline)
 
 
 class _Record(BaseModel):
@@ -55,6 +55,7 @@ class Preset(_Record):
 
     @property
     def runnable(self) -> bool:
+        """Return True when the preset status permits execution."""
         return self.status in ("canonical", "verified")
 
 
