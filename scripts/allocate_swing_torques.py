@@ -38,6 +38,7 @@ logger = logging.getLogger("allocate_swing_torques")
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the argument parser for the torque allocator CLI."""
     parser = argparse.ArgumentParser(
         description="Allocate dynamic actuator torques and contact forces across physics engines."
     )
@@ -107,6 +108,7 @@ def load_candidate_npz(path: Path) -> dict[str, np.ndarray]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the torque allocator CLI and return its exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
 
