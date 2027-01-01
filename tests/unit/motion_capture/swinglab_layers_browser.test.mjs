@@ -189,10 +189,14 @@ test('local library compares uploads, reports failures and falls back offline', 
   page.on('pageerror',e=>errors.push(e.message));
   const {generateDemoRW3} = await import('../../../src/motion_capture/rw3_viewer/core.mjs');
   const data = generateDemoRW3();
+  const cwd = fileURLToPath(new URL('../../../', import.meta.url));
+  const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  execFileSync(python,['-m','tests.unit.motion_capture.test_swinglab_layers',dir],{cwd});
+  const c3d = readFileSync(join(dir,'rigid.c3d'));
   let slots = ['1.rw3','2.c3d','3.rw3'];
   await page.route('**/*',route=>{
     assert.equal(new URL(route.request().url()).pathname,'/');
-    const captures = Object.fromEntries(slots.map(key=>[key,key==='2.c3d'?null:Buffer.from(data).toString('base64')]));
+    const captures = Object.fromEntries(slots.map(key=>[key,key==='3.rw3'?null:Buffer.from(key==='2.c3d'?c3d:data).toString('base64')]));
     const payload = JSON.stringify({captures,message:''});
     const html = body.replace('<body>','<body><script id="localLibrary" type="application/json">'+payload+'</script>');
     return route.fulfill({body:html,contentType:'text/html'});
@@ -201,6 +205,7 @@ test('local library compares uploads, reports failures and falls back offline', 
   await page.locator('#primarySwing').waitFor();
   assert.equal(await page.locator('#primarySwing option').count(),2);
   assert.match(await page.innerText('#libraryStatus'),/unreadable/i);
+  assert.match(await page.innerText('#referenceSwing'),/C3D/);
   await page.selectOption('#referenceSwing','1');
   await page.selectOption('#layout','split');
   assert.ok(await page.isChecked('#split'));
@@ -211,6 +216,14 @@ test('local library compares uploads, reports failures and falls back offline', 
   await page.locator('#phaseTop').tap();
   assert.ok(Number(await page.inputValue('#frame'))>0);
   assert.equal(await page.evaluate(()=>document.body.scrollWidth),390);
+  await page.locator('#closeMix').tap();
+  await page.locator('#upAxis').selectOption('+X',{force:true});
+  await page.evaluate(()=>document.getElementById('reference17937').click());
+  await page.waitForFunction(()=>!document.getElementById('clearGhost').hidden);
+  await page.locator('#mix').tap();
+  await page.locator('#closeMix').tap();
+  assert.equal(await page.inputValue('#upAxis'),'+X');
+  assert.equal(await page.locator('#clearGhost').evaluate(e=>e.hidden),false);
   slots=[];
   await page.reload();
   await page.locator('#primarySwing').waitFor();

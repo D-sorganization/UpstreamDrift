@@ -40,15 +40,15 @@ function setupLibrary() {
     if (pins) ref.add(new Option(label,index));
     return index;
   }
-  function compare() {
+  function compare(preserve = false) {
     const other = entries[Number(ref.value)];
     swing.sync = comparisonPins(swing);
-    removeGhost();
-    if (mode.value !== 'solo' && other && swing.pins) {
+    if (!preserve) removeGhost();
+    if (!preserve && mode.value !== 'solo' && other && swing.pins) {
       placeGhost({...other, aligned:true});
       ghost.sync = comparisonPins(other);
     }
-    $('split').checked = mode.value==='split' && Boolean(ghost);
+    if (!preserve) $('split').checked = mode.value==='split' && Boolean(ghost);
     $('libraryStatus').textContent = [...warnings,
       !swing.pins ? 'Comparison needs ten frames.' : (swing.sync!==swing.pins ? 'Estimated top & impact' : 'P1–P10 pins')+' · adjust in Analysis'].join(' · ');
     updatePins(); fitStage(); resize(); seek(swing.frame);
@@ -66,7 +66,7 @@ function setupLibrary() {
   $('openSwing').onclick = ()=>$('file').click();
   main.onchange = ()=>select(Number(main.value));
   ref.onchange = ()=>{ if(mode.value==='solo') mode.value='overlay'; compare(); };
-  mode.onchange = compare;
+  mode.onchange = ()=>compare();
   for (const [id,i] of [['phaseAddress',0],['phaseTop',3],['phaseImpact',6],['phaseFinish',9]])
     $(id).onclick = ()=>{if(swing.pins)seek(swing.sync.frames[i]);};
   $('mixCamera').onchange = ()=>aim($('mixCamera').value);
@@ -101,9 +101,12 @@ function setupLibrary() {
   $('mix').onclick = ()=>{
     const index = include(swing.parsed);
     entries[index].pins = swing.pins;
-    const frame = swing.frame;
-    select(index);
-    seek(frame);
+    main.value = String(index);
+    // Analysis owns axes, anchors, pins and any manually opened ghost.
+    mode.value = !ghost?.aligned ? 'solo' : $('split').checked ? 'split' : 'overlay';
+    mixer.enter();
+    compare(true);
+    aim($('mixCamera').value);
   };
   if (location.hash==='#library' && generation===initialGeneration) select(0);
 }
