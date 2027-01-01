@@ -239,3 +239,23 @@ test('a distal marker from another named subject cannot move with this thorax', 
   for (const t of s.tracks) t.item = (t.item === 'LHand' ? 'B:' : 'A:') + t.item;
   assert.match(analyzeLayers(s).reason, /subject/i);
 });
+test('club clusters and limb aliases follow the arm clock together', () => {
+  const s = capture('rigid');
+  const aliases = ['club1','club2','club3','clubtip','wep3','golf_club_heel','club_shaft',
+    'club_butt','LWristTop','RElbowOut','left_wrist','LShoulderTop','LShoulderBack',
+    'LUArmHigh','Marker_2:3:1','Marker_3:3:1'];
+  s.tracks.push(...aliases.map(item=>({...s.tracks.at(-1),item})));
+  const gate = analyzeLayers(s);
+  assert.equal(gate.reason,null);
+  for (const item of aliases) assert.ok(gate.distal.has(item),item);
+  s.tracks.push({...s.tracks.at(-1),item:'Unassigned'});
+  assert.match(analyzeLayers(s).reason,/Unassigned/);
+});
+
+test('a narrow thorax cannot resolve rotation above marker noise', () => {
+  const s = capture('rigid');
+  s.tracks.splice(3,1);
+  for (const [i,t] of s.tracks.slice(0,3).entries())
+    t.positions.set([i===2 ? .024 : 0,0,1.5-i*.1]);
+  assert.match(analyzeLayers(s).reason,/collinear/);
+});

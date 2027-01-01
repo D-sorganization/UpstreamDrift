@@ -1,6 +1,7 @@
 /** Thorax-only marker replay. All geometry is in display metres. No dynamics (#18141). */
 import { deliveryBasis } from './delivery.mjs';
-import { clusterMean, kabsch } from './rigid_fit.mjs';
+import { markerKey, isArmOrClub } from './capture.mjs';
+import { clusterMean, kabsch, offLineDistance } from './rigid_fit.mjs';
 import { quatRotate, quatMultiply, quatConjugate, quatLog, quatExp } from './quaternion.mjs';
 import { FRAME_STATUS, gapsOf } from './traces.mjs';
 
@@ -13,8 +14,8 @@ export const LAYER_PRESETS = Object.freeze({
 const THORAX_LIMIT_M = 0.010;
 export const LAYER_GRIP_LIMIT_M = 0.005;
 const chestMarker = /^(c7|t10|clav|strn|sternum|(?:thorax|chest)[1-4])$/;
-const armMarker = /^(?:[lr](?:sho|shoulder|acr|upa|upb|uprarm|upperarm|elb|elbow|frm|forearm|wra|wrb|wrist|hand|fin|thb)|club(?:head|face)?|shaft(?:grip|mid|tip)?|grip|hosel)$/;
-const layerToken = item => item.split(':').at(-1).toLowerCase().replace(/[^a-z0-9]/g, '');
+const bodyMarker = /^(?:uprbody|head(?:front|top|side)?|tophead|pelvis|back(?:top|left|right)|waist(?:left|right|[lr]back)?|[lr](?:[fb]hd|[fb]wt|[ap]si|kne|kneeout|shin|ank|ankleout|foot|toe(?:in|out)?|hee|thi|tib)|(?:left|right)(?:hip|knee|ankle|toe))$/;
+const layerToken = item => markerKey(item).replace(/[^a-z0-9]/g, '');
 const trackPoint = (track, i) => Array.from(track.positions.subarray(i*3, i*3+3));
 
 /** Use the RW3 basis if present. Otherwise register one fixed chest cluster over the entire recording. */
@@ -23,13 +24,15 @@ export function analyzeLayers({ parsed, tracks, rotation, rate, last }) {
   if (!Number.isFinite(rate) || rate <= 0 || last < 1) return fail('Need a recorded clock and two frames.');
   const tokens = tracks.map(t => layerToken(t.item));
   if (parsed.duplicateColumns || new Set(tokens).size !== tokens.length) return fail('Duplicate marker or channel names.');
-  const distal = new Set(tracks.filter(t => armMarker.test(layerToken(t.item))).map(t => t.item));
+  const distal = new Set(tracks.filter(t => isArmOrClub(t.item)).map(t => t.item));
   if (!distal.size) return fail('No identified arm, hand or club markers.');
   const sensor = tracks.find(t => t.item === 'UprBody' && ['Xx','Xy','Xz','Yx','Yy','Yz'].some(k => k in parsed.itemMap[t.item]));
   const cluster = tracks.filter(t => chestMarker.test(layerToken(t.item)));
   if (!sensor && cluster.length < 3) return fail('Need three thorax markers, e.g. C7, CLAV, STRN or T10.');
+  const unknown = tracks.filter(({item},i)=>!distal.has(item) && !chestMarker.test(tokens[i]) && !bodyMarker.test(tokens[i]));
+  if (unknown.length) return fail('Unassigned markers: ' + unknown.map(t=>t.item).join(', '));
   const subjects = new Set(tracks.filter(t => cluster.includes(t) || distal.has(t.item))
-    .map(t => t.item.split(':').slice(0,-1).join(':')).filter(Boolean));
+    .map(t => t.item.slice(0, -markerKey(t.item).length)).filter(Boolean));
   if (!sensor && subjects.size > 1) return fail('Thorax and limb markers belong to different subjects.');
   const poses = [], axes = [[1,0,0],[0,1,0],[0,0,1]];
   const rotate = v => (rotation ?? axes).map(row => row.reduce((sum, x, k) => sum + x*v[k], 0));
@@ -54,6 +57,9 @@ export function analyzeLayers({ parsed, tracks, rotation, rate, last }) {
       if (!(residual >= 0 && residual <= THORAX_LIMIT_M)) return fail('Unreliable thorax residual at frame ' + f + '.');
     }
     const points = cluster.map(t => trackPoint(t,f));
+    // Five times the residual limit keeps near-line noise from defining roll.
+    if (offLineDistance(points) < 5*THORAX_LIMIT_M)
+      return fail('Nearly collinear thorax markers at frame ' + f + ' (need 50 mm off axis).');
     let pose;
     try { pose = kabsch(reference, points); }
     catch (error) { return fail('Thorax frame ' + f + ': ' + error.message); }
@@ -66,7 +72,7 @@ export function analyzeLayers({ parsed, tracks, rotation, rate, last }) {
     poses.push(pose);
   }
   const label = sensor ? 'RW3 thorax sensor' : 'Thorax estimate · max error ' + (worst*1000).toFixed(1) + ' mm';
-  return {reason:null, poses, estimated:!sensor, label, distal};
+  return {reason:null, poses, estimated:!sensor, label, distal, attachment:new Set(sensor ? [sensor.item] : cluster.map(t=>t.item))};
 }
 
 function requireSequence(source, count) {
@@ -206,10 +212,10 @@ export function recomposeLayers(source, gate, frames) {
 }
 
 /** Export labelled display positions, never invent joint coordinates or dynamics for a marker replay. */
-export function exportLayerData({gate, tracks, frames, fps}) {
-  return {kinematic_replay:true, notice:LAYER_NOTICE, registration:gate.label ?? gate.reason,
+export function exportLayerData({gate, tracks, frames, fps, hidden, isolation}) {
+  return {kinematic_replay:true, isolation, notice:LAYER_NOTICE, registration:gate.label ?? gate.reason,
     frame:'SwingLab display, Z up', fps, units:{length:'m',time:'s'}, items:tracks.map(t => t.item),
     checks:'Ground, ball, body and marker grip: not checked',
     frames:frames.map((frame,i) => ({...frame, source_status:tracks.map(t => t.status[i]),
-      positions_m:tracks.map(t => t.status[i] <= FRAME_STATUS.INTERPOLATED ? trackPoint(t,i) : null)}))};
+      positions_m:tracks.map(t => !hidden?.has(t.item) && t.status[i] <= FRAME_STATUS.INTERPOLATED ? trackPoint(t,i) : null)}))};
 }
