@@ -55,6 +55,7 @@ class Preset(_Record):
 
     @property
     def runnable(self) -> bool:
+        """Return True when the preset status permits execution."""
         return self.status in ("canonical", "verified")
 
 
