@@ -162,7 +162,7 @@ def compute_center_kinematics(
     for i, name in enumerate(("pelvis", "chest")):
         anchor = centers[address_frame, i]
         for axis, metric in zip(axes, ("sway", "thrust", "lift"), strict=True):
-            planes[f"{name}_{metric}"] = ReferencePlane(anchor, axis)
+            planes[f"{name}_{metric}"] = ReferencePlane(anchor, np.asarray(axis))
 
     return CenterKinematics(
         unit=unit,

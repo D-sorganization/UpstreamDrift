@@ -71,24 +71,19 @@ def test_unusable_beard_shell_is_not_presented_as_grooming_likeness(player, cue)
 
 
 def test_native_physics_check_is_one_player_per_item_within_unit_budget():
-    """Each grooming physics item builds one player under the 60 s gate (#16158).
+    """Each item gets one player and one dressed appearance (#16158, #17903).
 
-    Looping three players in one item took 45-54 s on the unit gate, and the
-    thread-method timeout's ``os._exit`` killed the xdist worker. One player per
-    item lets xdist spread the cost; the budget itself must not be raised.
+    Even two dressed exports for one player took up to 55 s on the unit gate.
+    Schedule both variants independently under the same 60 s thread timeout.
     """
-    marks = {
-        mark.name: mark
-        for mark in getattr(
-            test_modern_grooming_changes_preserve_native_physics, "pytestmark", []
-        )
-    }
-    assert "timeout" not in marks
-    assert "parametrize" in marks
-    argnames, cases = marks["parametrize"].args[:2]
-    assert argnames[0] == "player"
-    players = [case[0] for case in cases]
+    marks = getattr(
+        test_modern_grooming_changes_preserve_native_physics, "pytestmark", []
+    )
+    assert all(mark.name != "timeout" for mark in marks)
+    axes = {mark.args[0]: mark.args[1] for mark in marks if mark.name == "parametrize"}
+    players = [case[0] for case in axes[("player", "head_changes")]]
     assert len(players) == len(set(players)) >= 3
+    assert axes.get("variant") == ("baseline", "candidate")
 
 
 _COMPILED_MODEL_FIELDS = (
@@ -125,6 +120,7 @@ def _assert_same_native_physics(baseline, candidate):
             )
 
 
+@pytest.mark.parametrize("variant", ("baseline", "candidate"))
 @pytest.mark.parametrize(
     ("player", "head_changes"),
     [
@@ -136,11 +132,11 @@ def _assert_same_native_physics(baseline, candidate):
         ),
     ],
 )
-def test_modern_grooming_changes_preserve_native_physics(player, head_changes):
+def test_modern_grooming_changes_preserve_native_physics(player, head_changes, variant):
     """Hair and cap geometry leave the compiled body's mechanics unchanged.
 
-    One player per item keeps each item well inside the unit gate's 60 s
-    thread timeout (#16158).
+    Both fully dressed variants must exactly match the same physics-only
+    export. Each item fits the skin and clothing just once (#17903).
     """
     import json
 
@@ -149,6 +145,7 @@ def test_modern_grooming_changes_preserve_native_physics(player, head_changes):
     from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
         export_full_body_mjcf,
     )
+    from src.shared.python.model_appearance.library import headwear_material_name
     from src.shared.python.model_appearance.schema import document_from_dict
 
     spec = build_player_spec(player)
@@ -159,12 +156,17 @@ def test_modern_grooming_changes_preserve_native_physics(player, head_changes):
     baseline_doc["head"].update(head_changes)
     # Precondition: the baseline really differs in grooming, else the check is vacuous.
     assert baseline_doc["head"] != candidate_head
-    baseline_xml, _ = export_full_body_mjcf(
-        raw, appearance=document_from_dict(baseline_doc)
-    )
-    candidate_xml, _ = export_full_body_mjcf(raw, appearance=candidate_doc)
-    assert baseline_xml != candidate_xml
-    _assert_same_native_physics(
-        mujoco.MjModel.from_xml_string(baseline_xml),
-        mujoco.MjModel.from_xml_string(candidate_xml),
-    )
+    doc = document_from_dict(baseline_doc) if variant == "baseline" else candidate_doc
+    plain_xml, _ = export_full_body_mjcf(raw)
+    dressed_xml, _ = export_full_body_mjcf(raw, appearance=doc)
+    dressed = mujoco.MjModel.from_xml_string(dressed_xml)
+
+    # Check the actual compiled grooming, so an ignored appearance cannot pass.
+    hair = dressed.geom("visual_head_hair_mesh")
+    assert hair.matid[0] == dressed.mat(f"mat_{headwear_material_name(doc)}").id
+    for part in ("cap_crown", "cap_brim"):
+        geom = mujoco.mj_name2id(
+            dressed, mujoco.mjtObj.mjOBJ_GEOM, f"visual_head_{part}"
+        )
+        assert (geom >= 0) == (doc.head.cap_style != "none")
+    _assert_same_native_physics(mujoco.MjModel.from_xml_string(plain_xml), dressed)
