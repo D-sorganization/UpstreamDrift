@@ -7,7 +7,7 @@ docs/motion_pipeline/wrist_identifiability.md (frame audit: #18293).
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
@@ -234,6 +234,7 @@ class LoadAmbiguity:
 
     nullity: int
     half_range: dict[str, float]  # N for forces, N m for torques
+    intervals: dict[str, tuple[float, float]] = field(default_factory=dict)
 
 
 def hand_load_ambiguity(
@@ -253,6 +254,7 @@ def hand_load_ambiguity(
         grasp[3:, col + 3 : col + 6] = np.eye(3)
     caps = ([max_force] * 3 + [max_torque] * 3) * 2
     names = [f"{s}_{a}" for s in SIDES for a in ("fx", "fy", "fz", "tx", "ty", "tz")]
+    intervals = {}
     half = {}
     for i, name in enumerate(names):
         ends = []
@@ -264,8 +266,11 @@ def hand_load_ambiguity(
             )
             require(solved.success, "wrench exceeds the assumed hand capacity")
             ends.append(float(np.asarray(solved.x)[i]))  # = sign * solved.fun
+        intervals[name] = (ends[0], ends[1])
         half[name] = float((ends[1] - ends[0]) / 2.0)
-    return LoadAmbiguity(12 - int(np.linalg.matrix_rank(grasp)), half)
+    return LoadAmbiguity(
+        12 - int(np.linalg.matrix_rank(grasp)), half, intervals=intervals
+    )
 
 
 @dataclass(frozen=True)

@@ -118,6 +118,11 @@ class SwingLibraryRecord(_Record):
         return self
 
     @property
+    def requested_club(self) -> Literal["driver", "7iron"]:
+        """Club named by this record's requested parameters."""
+        return self.requested_params.club
+
+    @property
     def alpha_squared(self) -> float | None:
         """Uniform-time diagnostic relative to this variant's unretimed reference."""
         alpha = self.achieved_retiming_alpha

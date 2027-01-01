@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from src.shared.python.club_data.address import MountedHead
 from src.shared.python.club_data.assemble import assemble
 from src.shared.python.club_data.shaft_discretizer import discretize_shaft
 from src.shared.python.club_fitting.club_build import ClubBuild, synthetic_build
@@ -18,6 +19,15 @@ from src.shared.python.motion_matching import club_models as cm, club_shaft_chai
 from tests.unit.club_data.test_address_fixtures import indexed
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize(
+    "mass", [True, np.True_, 0.0, -0.2, float("nan"), float("inf")]
+)
+def test_mounted_head_rejects_an_invalid_mass(mass: float) -> None:
+    inertia = ((2e-4, 0.0, 0.0), (0.0, 2e-4, 0.0), (0.0, 0.0, 2e-4))
+    with pytest.raises(ValueError, match="positive head mass"):
+        MountedHead(mass, (0.0, 0.0, 0.0), inertia)
 
 
 @pytest.mark.parametrize("links", [4, 12])
