@@ -109,3 +109,52 @@ Qualification across MuJoCo, Drake, and Pinocchio enforces strict numerical pari
 - Mobility and capacity eigenvalues agree within $1\%$ relative tolerance (`rtol=0.01`, `atol=1e-4`).
 - Non-repeated principal axes agree within $2^\circ$ angular separation.
 - Drift acceleration centre offsets agree within $10^{-3}\text{ m/s}^2$.
+
+## Fixed-State Acceleration Ratios
+
+The separate analytic illustration in
+`scripts/research/acceleration_ratio_cases.py` (#18158) uses two normalized
+acceleration coordinates $x,y$. Its input origin is zero command. Neither
+coordinate mixes position or velocity into the acceleration norm. The
+first case follows the
+[AffineDrift definition and example](https://github.com/D-sorganization/AffineDrift/blob/main/articles/drift-control-ratio.qmd)
+at Git blob `36320a0fc71f2adef9fcfb92c9f6a1c218f60478`.
+
+At one fixed state, let $a=(2,0.5)$ be the drift acceleration and
+$B=\operatorname{diag}(1,0.5)$ the normalized input-to-acceleration map.
+The closed admissible disk is $\lVert u\rVert_2\le R$.
+The filled ellipse shows $Bu$ and the dashed ellipse shows $a+Bu$.
+The diagram uses the unweighted coordinates throughout.
+Only the metric applies $W=\operatorname{diag}(w_x,w_y)$.
+
+The Euclidean magnitudes are $d=\lVert Wa\rVert_2$,
+$r=\lVert WBu_{\rm used}\rVert_2$ and
+$c=\sup_{\lVert u\rVert_2\le R}\lVert WBu\rVert_2$.
+Since $WB$ is diagonal, the largest singular value is the largest
+absolute diagonal entry. Capacity equals
+$R\max(|w_x|,0.5|w_y|)$, attained by an input along a maximizing axis.
+With $\varepsilon=0$ the dimensionless drift-control ratio is $d/c$ and
+the drift-to-input ratio is $d/r$. A zero denominator creates a gap.
+The display flags zero capacity separately. A numerical denominator
+floor would hide this distinction.
+
+For $R=1$, $W=I$ and $u_{\rm used}=(-0.5,0.5)$, the expected
+magnitudes are $\sqrt{17}/2$, $\sqrt{5}/4$ and $1$ for drift, realized
+effect and capacity respectively. Admissibility implies $r\le c$.
+When both ratios are defined, DIR must be at least DCR. The tests
+also check full capacity, a smaller command, zero realized input,
+zero capacity and reweighting the second axis by three.
+
+These examples use no trajectory, muscle calibration, force data or
+participant model. They establish no energy shares, torque measurements
+or finite-time reachability. The existing generalized-force DIR tool
+uses a different input quantity and regularization policy. No numerical
+integration or engine parity is involved in this analytic illustration.
+
+```bash
+python3 -m scripts.research.acceleration_ratio_showcase --out ratios.html
+python3 -m pytest --timeout=60 tests/research/test_acceleration_ratio*.py
+```
+
+Open the self-contained HTML file in a browser. Select a case or use
+the arrow keys when a case has focus. The page needs no network access.

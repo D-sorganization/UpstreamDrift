@@ -83,15 +83,24 @@ class TextEditorDiffMixin:
         original_lines = original.splitlines(keepends=True)
         modified_lines = modified.splitlines(keepends=True)
 
-        diff_lines = list(
-            difflib.unified_diff(
-                original_lines,
-                modified_lines,
-                fromfile="original",
-                tofile="modified",
-                lineterm="",
-            )
-        )
+        diff_lines: list[str] = []
+        for line in difflib.unified_diff(
+            original_lines,
+            modified_lines,
+            fromfile="original",
+            tofile="modified",
+            lineterm="\n",
+        ):
+            # A final line without a trailing newline differs from the
+            # same line with one, but difflib emits it unterminated;
+            # terminate it and add the standard marker so a
+            # newline-only change stays visible instead of collapsing
+            # to an empty diff.
+            if line[:1] in (" ", "+", "-") and not line.endswith("\n"):
+                diff_lines.append(line + "\n")
+                diff_lines.append("\\ No newline at end of file\n")
+            else:
+                diff_lines.append(line)
         unified_diff = "".join(diff_lines)
 
         hunks = []
@@ -131,7 +140,7 @@ class TextEditorDiffMixin:
             elif line.startswith("-"):
                 current_hunk_lines.append(line)
                 deletions += 1
-            elif line.startswith(" ") or line == "\n":
+            elif line.startswith(("\\", " ")) or line == "\n":
                 current_hunk_lines.append(line)
 
         if current_hunk_lines:
@@ -169,10 +178,19 @@ class TextEditorDiffMixin:
             context_lines: Number of context lines
 
         Returns:
-            List of (left_line, right_line, change_type) tuples.
+            List of (left_line, right_line, change_type) tuples. Unchanged
+            rows are trimmed to at most ``context_lines`` rows adjacent to
+            each change (0 keeps only changed rows); when nothing changed,
+            all rows are returned unchanged.
         """
         if context_lines is None:
             raise ValueError("context_lines must be provided")
+        if (
+            isinstance(context_lines, bool)
+            or not isinstance(context_lines, int)
+            or context_lines < 0
+        ):
+            raise ValueError("context_lines must be a non-negative integer")
         if original is None:
             original = self._original_content
         if modified is None:
@@ -206,4 +224,13 @@ class TextEditorDiffMixin:
                     left = original_lines[i1 + k] if i1 + k < i2 else None
                     right = modified_lines[j1 + k] if j1 + k < j2 else None
                     result.append((left, right, "replace"))
-        return result
+
+        change_idx = [i for i, row in enumerate(result) if row[2] != "equal"]
+        if not change_idx:
+            return result
+        keep: set[int] = set()
+        for idx in change_idx:
+            keep.update(range(max(0, idx - context_lines), idx))
+            keep.add(idx)
+            keep.update(range(idx + 1, min(len(result), idx + context_lines + 1)))
+        return [row for i, row in enumerate(result) if i in keep]
