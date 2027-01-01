@@ -43,8 +43,13 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await click('mix');
   assert.match(await text('mixHead'), /Kinematic replay/);
   await el('linkClocks').uncheck();
+  const mixPixels = () => el('scene').screenshot();
+  const initial = await mixPixels();
   await el('bodyClock').fill('44');
+  const moved = await mixPixels();
+  assert.ok(!initial.equals(moved), 'body input redraws the scene');
   await el('armClock').fill('93');
+  assert.ok(!moved.equals(await mixPixels()), 'arm input redraws the scene');
   assert.equal(await el('bodyClock').inputValue(),'44');
   await el('armClock').press('ArrowRight');
   assert.equal(await el('armClock').inputValue(),'94');
@@ -56,6 +61,8 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   assert.equal(pose.frames[0].pivot_time_s,44/240);
   assert.equal(pose.frames[0].arm_time_s,94/240);
   assert.equal(pose.frames[0].positions_m[pose.items.indexOf('Pelvis')],null);
+  assert.equal(pose.frames[0].source_status[pose.items.indexOf('Pelvis')],0);
+  assert.equal(pose.isolation,'arms');
   await click('resetClocks');
   assert.equal(await el('bodyClock').inputValue(),'94');
   assert.ok(await el('linkClocks').isChecked());

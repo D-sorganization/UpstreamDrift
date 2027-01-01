@@ -66,7 +66,7 @@ export function analyzeLayers({ parsed, tracks, rotation, rate, last }) {
     poses.push(pose);
   }
   const label = sensor ? 'RW3 thorax sensor' : 'Thorax estimate · max error ' + (worst*1000).toFixed(1) + ' mm';
-  return {reason:null, poses, estimated:!sensor, label, distal};
+  return {reason:null, poses, estimated:!sensor, label, distal, attachment:new Set(sensor ? [sensor.item] : cluster.map(t=>t.item))};
 }
 
 function requireSequence(source, count) {
@@ -206,10 +206,10 @@ export function recomposeLayers(source, gate, frames) {
 }
 
 /** Export labelled display positions, never invent joint coordinates or dynamics for a marker replay. */
-export function exportLayerData({gate, tracks, frames, fps}) {
-  return {kinematic_replay:true, notice:LAYER_NOTICE, registration:gate.label ?? gate.reason,
+export function exportLayerData({gate, tracks, frames, fps, hidden, isolation}) {
+  return {kinematic_replay:true, isolation, notice:LAYER_NOTICE, registration:gate.label ?? gate.reason,
     frame:'SwingLab display, Z up', fps, units:{length:'m',time:'s'}, items:tracks.map(t => t.item),
     checks:'Ground, ball, body and marker grip: not checked',
     frames:frames.map((frame,i) => ({...frame, source_status:tracks.map(t => t.status[i]),
-      positions_m:tracks.map(t => t.status[i] <= FRAME_STATUS.INTERPOLATED ? trackPoint(t,i) : null)}))};
+      positions_m:tracks.map(t => !hidden?.has(t.item) && t.status[i] <= FRAME_STATUS.INTERPOLATED ? trackPoint(t,i) : null)}))};
 }
