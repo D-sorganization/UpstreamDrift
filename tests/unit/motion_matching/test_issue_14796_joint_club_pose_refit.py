@@ -8,7 +8,8 @@ Verifies:
    140-232 mm) and the three options land within a 25 mm solver-noise band
    of one another. The pairwise ordering is NOT asserted: it flips with the
    solver start and SciPy/NumPy version (see the comparison test below).
-3. Frames at limit are reported against coordinate_ranges_deg for each option.
+3. Every option is at a wrist limit in every frame (#18297), so frames at limit
+   cannot rank the options.
 4. Derived numbers and binding joints against coordinate_ranges_deg are verified.
 """
 
@@ -101,7 +102,7 @@ def test_refit_fails_if_copy_grip_club_pose_reused(
     assert summary.closure_pos_p95_mm < 100.0
 
 
-def test_joint_refit_comparison_b15_vs_a_and_c(
+def test_joint_refit_removes_copy_grip_bias_for_every_option(
     driver_spec: dict[str, Any], swing_q: NDArray[np.float64]
 ) -> None:
     """Verify that joint club-pose refit removes the copy-grip reference bias.
@@ -115,12 +116,11 @@ def test_joint_refit_comparison_b15_vs_a_and_c(
     versions: CI (Python 3.11) gave (b15) 92.4 mm vs (c) 87.3 mm, while a
     local run (Python 3.14, NumPy 2.4, SciPy 1.17) gave (b15) 84.2, (a) 84.4,
     (c) 88.3 mm, and per-frame instead of warm-started solves gave (b15)
-    81.8, (a) 73.2, (c) 88.3 mm. Multi-start probes on #14796 found per-frame
-    closure ranging 32-139 mm across local minima, so a "<=" ordering between
-    options a few mm apart tests which minimum the solver stops in, not the
-    grip. The grip choice therefore has no test behind its ranking; that
-    evidence is recorded on #14796, and a robust multi-start comparison is
-    the follow-up there, not a loosened ordering here.
+    81.8, (a) 73.2, (c) 88.3 mm. Multi-start probes of three frames, reported
+    on PR #18465, found closure ranging 32-139 mm across local minima, so a
+    "<=" ordering between options a few mm apart tests which minimum the
+    solver stops in, not the grip. The closure ranking is unresolved until a
+    converged multi-start comparison replaces this test.
     """
     summary_b15 = refit_joint_club_pose(driver_spec, "(b15)", swing_q, max_frames=80)
     summary_a = refit_joint_club_pose(driver_spec, "(a)", swing_q, max_frames=80)
@@ -137,9 +137,9 @@ def test_joint_refit_comparison_b15_vs_a_and_c(
     ]
     assert max(p95_values) - min(p95_values) < 25.0
 
-    # (b15) never exceeds (a) or (c) in frames at limit
-    assert summary_b15.frames_at_limit <= summary_a.frames_at_limit
-    assert summary_b15.frames_at_limit <= summary_c.frames_at_limit
+    # The fits are saturated: this is a limitation, not evidence for any option.
+    for summary in (summary_b15, summary_a, summary_c):
+        assert summary.frames_at_limit == 80, summary
 
 
 def test_binding_joints_reported_and_bounded(
