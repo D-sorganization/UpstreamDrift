@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 VERDICTS = ("ready-to-video", "needs-validation-or-wiring", "do-not-show")
+REPORT_PLOT_SOURCE = "src/tools/swing_report_package/report_plots.py"
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class InventoryEntry:
     tests: tuple[str, ...]
     callers: tuple[str, ...]
     overlap: str
+    report_overlap: str
     verdict: str
     reason: str
     validated_for_showcased_swing: bool
@@ -38,10 +40,17 @@ def _load_entries(path: Path) -> tuple[InventoryEntry, ...]:
     rows = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(rows, list) or not rows:
         raise ValueError("Expected a non-empty list of inventory records")
+    expected = {field.name for field in fields(InventoryEntry)}
     entries = []
     for row in rows:
         if not isinstance(row, dict):
             raise ValueError("Expected an inventory object")
+        missing = sorted(expected - set(row))
+        if missing:
+            raise ValueError(f"Missing inventory fields: {', '.join(missing)}")
+        unknown = sorted(set(row) - expected)
+        if unknown:
+            raise ValueError(f"Unknown inventory fields: {', '.join(unknown)}")
         for key in ("tests", "callers"):
             if not isinstance(row.get(key), list):
                 raise ValueError(f"{key} must be an array of paths")
@@ -67,7 +76,14 @@ def validate_entries(entries: tuple[InventoryEntry, ...], root: Path) -> list[st
     seen: set[str] = set()
     for entry in entries:
         label = entry.name if isinstance(entry.name, str) else repr(entry.name)
-        for field in ("name", "module", "computes", "overlap", "reason"):
+        for field in (
+            "name",
+            "module",
+            "computes",
+            "overlap",
+            "report_overlap",
+            "reason",
+        ):
             errors += _text_errors(f"{label}.{field}", getattr(entry, field))
         if isinstance(entry.name, str):
             if entry.name in seen:
@@ -127,9 +143,23 @@ def render_markdown(entries: tuple[InventoryEntry, ...]) -> str:
         "02 ball flight, 05 ground reaction, 06 torques and kinematic "
         "sequence, 07 tension/compression, 09 four shaft flexes.",
         "",
+        "Swing-report figures are the plots in "
+        f"`{REPORT_PLOT_SOURCE}`: `kinematic_sequence` (segment rotation "
+        "speed and downswing peak order), `energy_power` (joint power, "
+        "energy transfer, segment kinetic energy), `work_impulse` (grip-force "
+        "power, work and impulse along the hand path), `hand_path_forces`, "
+        "`ground_reaction` (vertical force, impulse, centre-of-pressure and "
+        "centre-of-mass paths over the ground), `drift_control` (drift and "
+        "control grip force, ratio), `screw_axis` (closure rate, pitch, axis "
+        "tilt), `phase_plots` (X-factor and pelvis sway against their rates) "
+        "and `reference_overlay` (swing angles against the tour reference). "
+        "The synthetic acceleration-ratio comparison "
+        "(`scripts/research/acceleration_ratio_showcase.py`) shows fixed "
+        "analytic states, not golfer output, and overlaps no candidate.",
+        "",
         "| Candidate | Module | Computes | Validated for Showcase | "
-        "Scheduled | Overlap | Verdict | Reason |",
-        "|---|---|---|---|---|---|---|---|",
+        "Scheduled | Video Overlap | Report Figures Overlap | Verdict | Reason |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for e in entries:
         callers = ", ".join(e.callers) if e.callers else "none found"
@@ -137,11 +167,12 @@ def render_markdown(entries: tuple[InventoryEntry, ...]) -> str:
         scheduled = "yes" if e.scheduled_for_production else "no"
         lines.append(
             f"| {e.name} | `{e.module}` | {e.computes} | {validated} | "
-            f"{scheduled} | {e.overlap} | {e.verdict} | {e.reason} |"
+            f"{scheduled} | {e.overlap} | {e.report_overlap} | "
+            f"{e.verdict} | {e.reason} |"
         )
         lines.append(
             f"| | tests: {', '.join('`' + t + '`' for t in e.tests)} | "
-            f"callers: {callers} | | | | | |"
+            f"callers: {callers} | | | | | | |"
         )
     lines += [
         "",

@@ -1,13 +1,15 @@
 """Observable-contract tests for the README showcase inventory (#18162).
 
 The inventory lists modules that compute results with no showcase video.
-Contract: every listed module, test, and caller path exists on disk; no
-candidate without validated output for the showcased swing is scheduled for
-production; the rendered document matches the structured inventory.
+Contract: every listed module, test, and caller path exists on disk; every
+candidate states its overlap with the swing-report figures; no candidate
+without validated output for the showcased swing is scheduled for production;
+the rendered document matches the structured inventory.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -27,6 +29,18 @@ pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DOC = REPO_ROOT / "docs" / "portfolio" / "showcase_inventory.md"
+REPORT_PLOT_SOURCE = "src/tools/swing_report_package/report_plots.py"
+REPORT_FIGURE_IDS = (
+    "kinematic_sequence",
+    "energy_power",
+    "work_impulse",
+    "hand_path_forces",
+    "ground_reaction",
+    "drift_control",
+    "screw_axis",
+    "phase_plots",
+    "reference_overlay",
+)
 
 
 def _entry(**overrides: Any) -> InventoryEntry:
@@ -43,6 +57,41 @@ def test_reject_malformed_records(tmp_path: Path, data: str) -> None:
     source = tmp_path / "inventory.json"
     source.write_text(data, encoding="utf-8")
     with pytest.raises(ValueError):
+        _load_entries(source)
+
+
+def _valid_record() -> dict[str, Any]:
+    base = ENTRIES[0]
+    return {
+        "name": "probe",
+        "module": base.module,
+        "computes": "probe quantity",
+        "tests": list(base.tests),
+        "callers": list(base.callers),
+        "overlap": "none",
+        "report_overlap": "No report figure plots the probe quantity.",
+        "verdict": "needs-validation-or-wiring",
+        "reason": "probe",
+        "validated_for_showcased_swing": False,
+        "scheduled_for_production": False,
+    }
+
+
+def test_reject_record_missing_report_overlap(tmp_path: Path) -> None:
+    record = _valid_record()
+    del record["report_overlap"]
+    source = tmp_path / "inventory.json"
+    source.write_text(json.dumps([record]), encoding="utf-8")
+    with pytest.raises(ValueError, match="report_overlap"):
+        _load_entries(source)
+
+
+def test_reject_record_with_unknown_field(tmp_path: Path) -> None:
+    record = _valid_record()
+    record["overlap_videos"] = "typo"
+    source = tmp_path / "inventory.json"
+    source.write_text(json.dumps([record]), encoding="utf-8")
+    with pytest.raises(ValueError, match="overlap_videos"):
         _load_entries(source)
 
 
@@ -80,6 +129,31 @@ class TestRealInventory:
 
     def test_rendered_document_matches_inventory(self) -> None:
         assert DOC.read_text(encoding="utf-8") == render_markdown(ENTRIES)
+
+    def test_report_plot_source_lists_every_catalogued_figure(self) -> None:
+        source = (REPO_ROOT / REPORT_PLOT_SOURCE).read_text(encoding="utf-8")
+        for plot_id in REPORT_FIGURE_IDS:
+            assert f'"{plot_id}"' in source, plot_id
+
+    def test_every_entry_states_report_figure_overlap(self) -> None:
+        assert len(ENTRIES) >= 20
+        for entry in ENTRIES:
+            assert isinstance(entry.report_overlap, str), entry.name
+            assert entry.report_overlap.strip(), entry.name
+            names_figure = any(pid in entry.report_overlap for pid in REPORT_FIGURE_IDS)
+            says_none = "No report figure" in entry.report_overlap
+            assert names_figure or says_none, entry.name
+
+    @pytest.mark.parametrize("name", ["Kinematic sequence", "Interface power"])
+    def test_named_rows_name_the_report_plot_source(self, name: str) -> None:
+        assert REPORT_PLOT_SOURCE in _row(name).report_overlap
+
+    def test_rendered_document_shows_report_overlap_and_source(self) -> None:
+        doc = render_markdown(ENTRIES)
+        assert "Report Figures Overlap" in doc
+        assert REPORT_PLOT_SOURCE in doc
+        for entry in ENTRIES:
+            assert entry.report_overlap in doc, entry.name
 
 
 class TestValidatorContracts:
@@ -119,6 +193,14 @@ class TestValidatorContracts:
 def test_malformed_text_fields_are_rejected(bad: object) -> None:
     errors = validate_entries((_entry(reason=bad),), REPO_ROOT)
     assert errors
+
+
+@pytest.mark.parametrize(
+    "bad", [True, 1, float("nan"), "", "  ", None, "two\nlines", "a|b"]
+)
+def test_malformed_report_overlap_is_rejected(bad: object) -> None:
+    errors = validate_entries((_entry(report_overlap=bad),), REPO_ROOT)
+    assert any("report_overlap" in e for e in errors)
 
 
 def test_summary_counts_only_validated_and_scheduled_rows() -> None:
