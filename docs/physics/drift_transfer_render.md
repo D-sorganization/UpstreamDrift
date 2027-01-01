@@ -64,7 +64,7 @@ negative shares or values above 100 percent.
 
 Run `python3 -m pytest --timeout=60 tests/research/test_drift_phase_inputs.py tests/research/test_render_drift_transfer.py tests/research/test_signed_phase_work.py` to check the pipeline.
 
-## Reproduce the complete synthetic example
+## Reproduce the Complete Synthetic Example
 
 To generate the inputs and a synchronized motion view in one command
 (#18155), use a new destination outside Git checkouts.

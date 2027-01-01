@@ -8,7 +8,7 @@ parameters come from `TwoArmParams.publication_default()`. The external
 run record preserves those values and the exact commanded trajectory,
 including the torque column order.
 
-## State and event definitions
+## State and Event Definitions
 
 The plane uses metres with $x$ toward the target and $y$ up. The state
 has two shoulder and two relative elbow angles, the club centre position
@@ -27,7 +27,7 @@ introduce a state with no matching force solve. The last sample must
 precede the scripted impact time by 0.020 s. This reference sets a cutoff
 only. It is independent of any ball model.
 
-## Signed power and work
+## Signed Power and Work
 
 At each achieved state the constrained dynamics are evaluated with
 the applied commands and again with zero command. The latter yields the
@@ -48,7 +48,7 @@ net work as denominator. Suppress both for zero net work or
 $|W_d+W_c|<0.2\int(|P_d|+|P_c|)\,dt$ on that same phase and interface.
 The fixed convention is set before rendering.
 
-## Gates and limitations
+## Gates and Limitations
 
 The existing `signed_phase_work.export_phase` checks drift reaction
 recovery, combined grip wrench power and segment energy balance against
