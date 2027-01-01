@@ -233,7 +233,8 @@ def render_video(bundle: Path, work: Path, key: str, out: Path) -> tuple[str, in
     that is not ``.mp4`` or a bad timeline, ``FileExistsError`` rather than
     overwrite, and ``FileNotFoundError`` for a missing golfer frame. Neither
     output appears unless the whole video was written. Failed publication
-    removes only staging files this invocation successfully created.
+    removes only staging files this invocation still owns; a successful rename
+    consumes staging ownership, allowing another invocation to reuse the path.
     """
     if out.suffix.lower() != ".mp4":
         raise ValueError("out must be an .mp4 file")
@@ -280,8 +281,10 @@ def render_video(bundle: Path, work: Path, key: str, out: Path) -> tuple[str, in
             staged.append(partial_table)
             stream.write(json.dumps(pca.export_loadings(parts), indent=2))
         partial.rename(out)
+        staged.remove(partial)
         published.append(out)
         partial_table.rename(table)
+        staged.remove(partial_table)
         published.append(table)
         complete = True
     finally:

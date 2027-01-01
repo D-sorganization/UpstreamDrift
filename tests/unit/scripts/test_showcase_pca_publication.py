@@ -215,3 +215,42 @@ def test_foreign_staging_file_survives_interleaved_creation(
         render.render_video(bundle, tmp_path, "k", tmp_path / "out.mp4")
     assert foreign.read_bytes() == b"another invocation"
     assert list(tmp_path.glob("out*")) == [foreign]
+
+
+@pytest.mark.parametrize(
+    ("suffix", "fail_table"), [("mp4", False), ("json", False), ("mp4", True)]
+)
+def test_consumed_staging_path_can_be_reused_without_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    suffix: str,
+    fail_table: bool,
+    synthetic_renderer: dict[str, Any],
+) -> None:
+    bundle = _inputs(tmp_path)
+    foreign = tmp_path / f"out.partial.{suffix}"
+    original = Path.rename
+
+    def interleaved_rename(path: Path, target: Path) -> Path:
+        if fail_table and target == tmp_path / "out.json":
+            raise OSError("injected table publication failure")
+        result = original(path, target)
+        if path == foreign:
+            path.write_bytes(b"another invocation")
+        return result
+
+    monkeypatch.setattr(Path, "rename", interleaved_rename)
+    if fail_table:
+        with pytest.raises(OSError, match="injected table publication failure"):
+            render.render_video(bundle, tmp_path, "k", tmp_path / "out.mp4")
+        assert not (tmp_path / "out.mp4").exists()
+        assert not (tmp_path / "out.json").exists()
+    else:
+        assert render.render_video(bundle, tmp_path, "k", tmp_path / "out.mp4") == (
+            "fake",
+            12,
+        )
+        assert (tmp_path / "out.mp4").read_bytes() == b"synthetic video"
+        assert json.loads((tmp_path / "out.json").read_text("utf-8"))
+    assert foreign.read_bytes() == b"another invocation"
+    assert list(tmp_path.glob("*.partial.*")) == [foreign]
