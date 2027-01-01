@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -60,10 +60,12 @@ _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 @dataclass(frozen=True)
 class TipToTailStyle:
-    """Colours, labels and the total arrow's relative thickness.
+    """Colours, labels, drawing order and the total arrow's relative thickness.
 
     Defaults are Okabe-Ito blue (drift), vermillion (control) and near-white
-    (total), distinct from the force-kind palette.
+    (total), distinct from the force-kind palette. ``order``
+    (:data:`ORDERS`) picks which component a ``tip_to_tail`` picture draws
+    first (#13624).
     """
 
     drift_hex: str = "#0072B2"
@@ -73,6 +75,7 @@ class TipToTailStyle:
     control_label: str = "zvcf:control"
     total_label: str = "total"
     total_radius_ratio: float = 0.5
+    order: str = "drift_first"
     #: colour key texts; gravity is passive, so it is named in the drift only
     drift_key: str = "ZTCF drift: gravity, momentum, passive"
     control_key: str = "ZVCF control: applied torques alone"
@@ -84,6 +87,7 @@ class TipToTailStyle:
                 raise ValueError(f"{name} must be a #RRGGBB colour")
         if not 0.0 < self.total_radius_ratio <= 1.0:
             raise ValueError("total_radius_ratio must lie in (0, 1]")
+        _checked_order(self.order)
 
 
 def _vec3(value: Sequence[float], name: str) -> np.ndarray:
@@ -134,12 +138,12 @@ def tip_to_tail_arrows(
     control_n: Sequence[float],
     style: ForceGlyphStyle,
     colours: TipToTailStyle | None = None,
-    order: str = "drift_first",
+    order: str | None = None,
 ) -> tuple[ArrowGlyph, ...]:
     """Drift and control arrows tip to tail, then the total.
 
-    With ``order="drift_first"`` (the default) the drift arrow starts at
-    ``point_m`` and the control arrow at its tip; with
+    With ``order="drift_first"`` (the default, or ``colours.order``) the
+    drift arrow starts at ``point_m`` and the control arrow at its tip; with
     ``order="control_first"`` the control arrow goes first and the drift
     arrow starts at its tip. Either way the total runs from ``point_m`` to
     the last tip.
@@ -154,7 +158,8 @@ def tip_to_tail_arrows(
             be clamped without breaking the tip-to-tail sum; use a smaller
             scale).
     """
-    return part_arrows(point_m, drift_n, control_n, style, colours=colours, order=order)
+    look = _resolved_look(colours, order)
+    return part_arrows(point_m, drift_n, control_n, style, colours=look)
 
 
 def _checked_view(view: str, quantity: str) -> None:
@@ -167,6 +172,15 @@ def _checked_view(view: str, quantity: str) -> None:
 def _checked_order(order: str) -> None:
     if order not in ORDERS:
         raise ValueError(f"order must be one of {ORDERS}, got {order!r}")
+
+
+def _resolved_look(colours: TipToTailStyle | None, order: str | None) -> TipToTailStyle:
+    """Return the tip-to-tail look, applying an explicit ``order`` override."""
+    look = colours or TipToTailStyle()
+    if order is None:
+        return look
+    _checked_order(order)
+    return replace(look, order=order)
 
 
 def _parts_of(view: str, order: str) -> tuple[str, ...]:
@@ -192,11 +206,10 @@ def part_arrows(
     quantity: str = "force",
     colours: TipToTailStyle | None = None,
     prefix: str = "",
-    order: str = "drift_first",
 ) -> tuple[ArrowGlyph, ...]:
     """The arrows of one ``view`` (:data:`PART_VIEWS`) of a drift/control split.
 
-    ``tip_to_tail`` draws the two parts tip to tail, in ``order``
+    ``tip_to_tail`` draws the two parts tip to tail, in ``look.order``
     (:data:`ORDERS`: drift first by default, or control first), and the
     total; the other views draw their one vector from ``point_m``. A torque
     (``quantity="torque"``) is an axial vector on the torque scale, in N m.
@@ -204,13 +217,12 @@ def part_arrows(
     ``style.magnitude_floor_n`` is left out.
 
     Raises:
-        ValueError: unknown ``view``, ``quantity`` or ``order``, a vector
-            that is not finite length 3, or an arrow longer than
-            ``style.max_length_m``.
+        ValueError: unknown ``view`` or ``quantity``, a vector that is not
+            finite length 3, or an arrow longer than ``style.max_length_m``.
     """
     _checked_view(view, quantity)
-    _checked_order(order)
     look = colours or TipToTailStyle()
+    order = look.order
     point = _vec3(point_m, "point_m")
     vectors = {"drift": _vec3(drift, "drift_n"), "control": _vec3(control, "control_n")}
     vectors["total"] = vectors["drift"] + vectors["control"]
@@ -258,17 +270,17 @@ def part_arrows(
 def colour_key(
     view: str,
     colours: TipToTailStyle | None = None,
-    order: str = "drift_first",
+    order: str | None = None,
 ) -> tuple[tuple[str, tuple[int, int, int]], ...]:
     """``(text, 8-bit RGB)`` of each part ``view`` draws, in drawing order.
 
-    For ``view="tip_to_tail"`` the order follows ``order`` (:data:`ORDERS`).
+    For ``view="tip_to_tail"`` the order follows ``order`` when given, else
+    ``colours.order`` (:data:`ORDERS`).
     """
     _checked_view(view, "force")
-    _checked_order(order)
-    look = colours or TipToTailStyle()
+    look = _resolved_look(colours, order)
     out = []
-    for part in _parts_of(view, order):
+    for part in _parts_of(view, look.order):
         rgba = hex_to_rgba(getattr(look, f"{part}_hex"))
         rgb = (round(255 * rgba[0]), round(255 * rgba[1]), round(255 * rgba[2]))
         out.append((getattr(look, f"{part}_key"), rgb))

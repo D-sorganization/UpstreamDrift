@@ -98,16 +98,17 @@ def test_default_order_is_drift_first_and_matches_the_existing_picture() -> None
         TipToTailStyle().control_label,
         TipToTailStyle().total_label,
     ]
+    control_look = TipToTailStyle(order="control_first")
     assert part_arrows(
-        POINT, DRIFT, CONTROL, STYLE, "tip_to_tail", order="control_first"
+        POINT, DRIFT, CONTROL, STYLE, "tip_to_tail", colours=control_look
     ) == tip_to_tail_arrows(POINT, DRIFT, CONTROL, STYLE, order="control_first")
 
 
 def test_unknown_order_is_refused() -> None:
     with pytest.raises(ValueError, match="order"):
-        tip_to_tail_arrows(POINT, DRIFT, CONTROL, STYLE, order="both")
+        TipToTailStyle(order="both")
     with pytest.raises(ValueError, match="order"):
-        part_arrows(POINT, DRIFT, CONTROL, STYLE, "ztcf", order="both")
+        tip_to_tail_arrows(POINT, DRIFT, CONTROL, STYLE, order="both")
     with pytest.raises(ValueError, match="order"):
         colour_key("tip_to_tail", order="both")
 
@@ -122,4 +123,5 @@ def test_colour_key_lists_parts_in_the_requested_drawing_order() -> None:
     ]
     swapped = colour_key("tip_to_tail", look, order="control_first")
     assert swapped == (default[1], default[0], default[2])
+    assert colour_key("tip_to_tail", TipToTailStyle(order="control_first")) == swapped
     assert colour_key("tip_to_tail", look, order="drift_first") == default
