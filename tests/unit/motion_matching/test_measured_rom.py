@@ -63,8 +63,8 @@ def check(names, q, fk=shoulders):
 @pytest.mark.parametrize(
     ("name", "limit"),
     [
-        ("LWInputX", 45),
-        ("RWInputY", -80),
+        ("LWInputX", 20),
+        ("RWInputY", -77.85),
         ("LEInput", -150),
         ("RScapInputX", -35),
         ("hip_flexion_l", 120),

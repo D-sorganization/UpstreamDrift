@@ -163,7 +163,7 @@ def _human_swing(side: str) -> tuple[np.ndarray, list[tuple[float, float]]]:
     """A smooth in-range (roll, X, Y) series in degrees, and its ranges."""
     t = np.linspace(0.0, 1.0, 40)
     swing = np.stack(
-        [60 * np.sin(np.pi * t), 30 * np.cos(2 * np.pi * t), 45 * np.sin(5 * t)], axis=1
+        [60 * np.sin(np.pi * t), 18 * np.cos(2 * np.pi * t), 45 * np.sin(5 * t)], axis=1
     )
     ranges = [HUMAN_RANGES_DEG[name] for name in _coordinates(side)]
     assert grip_fit.excess_deg(swing, ranges).max() == 0.0

@@ -1,0 +1,14 @@
+{
+  "views_deg": [0, 45, 90, 135],
+  "stations_mm": [-5, 10, 25, 40, 50],
+  "cross_limits_mm": [-50, 70],
+  "long_limits_mm": [-60, 120],
+  "height_limits_mm": [-50, 80],
+  "figure_inches": [26, 13.5],
+  "dpi": 60,
+  "title_pt": 10,
+  "frame_px": 700,
+  "frame_fill": 0.85,
+  "lead_rgb": [0.71, 0.36, 0.28],
+  "trail_rgb": [0.30, 0.54, 0.76]
+}

@@ -170,3 +170,9 @@ docs/shared_tools/divergence_inventory.d/
 assets/player_models/gemini_tasks/
 # UpstreamDrift#17271: generator-written and byte-checked.
 schemas/tool-contract-v1.json
+# UpstreamDrift#18162: hand-kept compact one-entry-per-line inventory source and
+# its byte-exact generated document (freshness test
+# test_rendered_document_matches_inventory); Prettier would expand the JSON and
+# pad the markdown table, breaking the byte-exact contract.
+scripts/config/showcase_inventory.json
+docs/portfolio/showcase_inventory.md
