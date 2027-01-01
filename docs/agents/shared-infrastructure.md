@@ -86,6 +86,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Swing Report Capture Manifest
    - [Motion Capture Conversion](../motion_pipeline/formats.md#converting-motion-captures)
      uses `motion_pipeline.converter.convert` for single files and `convert_batch` for folders.
+   - [Batch Swing Family Generation](../motion_pipeline/family_batch.md) runs independent requests and registers immutable records.
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
    - [Synthetic Club Builds](../research/club_build.md)
    - [Assembly and Address Fixtures](../research/club_build.md#assembly-and-address-fixtures)
