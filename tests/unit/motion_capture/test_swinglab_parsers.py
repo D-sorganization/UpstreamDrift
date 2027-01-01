@@ -27,6 +27,7 @@ def _make_c3d(pts: np.ndarray, labels: tuple[str, ...], **kw: Any) -> bytes:
     u, rate, sc = kw.get("units", "mm"), kw.get("rate", 120.0), kw.get("scale", -1.0)
     proc, na, ns = kw.get("proc", 84), kw.get("na", 2), kw.get("ns", 4)
     occ, cyc, (nt, nm, _) = kw.get("occ"), kw.get("cyc"), pts.shape
+    nan_gap = kw.get("nan_gap")
     hdr, w = bytearray(512), max(len(s) for s in labels)
     hdr[0], hdr[1] = 2, 0x50
     lraw = b"".join(s.ljust(w).encode("ascii") for s in labels)
@@ -54,7 +55,10 @@ def _make_c3d(pts: np.ndarray, labels: tuple[str, ...], **kw: Any) -> bytes:
         for m in range(nm):
             x, y, z = (float(v) for v in pts[t, m])
             if f32:
-                dat += struct.pack("<4f", x, y, z, -1.0 if occ == (t, m) else 769.0)
+                if nan_gap == (t, m):
+                    dat += struct.pack("<4f", math.nan, math.nan, math.nan, 0.0)
+                else:
+                    dat += struct.pack("<4f", x, y, z, -1.0 if occ == (t, m) else 769.0)
             else:
                 ix, iy, iz = round(x / sc), round(y / sc), round(z / sc)
                 dat += struct.pack("<4h", ix, iy, iz, -1 if occ == (t, m) else 769)
@@ -198,6 +202,25 @@ def test_occluded_marker_nan_and_numeric_edge_cases() -> None:
     for k, v in (*bad, ("frames", -5), ("na", -2), ("units", "bad")):
         with pytest.raises(sp.ParserError):
             sp.parse_c3d_bytes(_make_c3d(pts, ("M1",), **{k: v}))
+
+
+def test_c3d_nan_xyz_residual_zero_parses_as_gap() -> None:
+    pts = np.array([[[100.0, 200.0, 300.0]], [[110.0, 210.0, 310.0]]], dtype=np.float64)
+    traj = sp.parse_c3d_bytes(_make_c3d(pts, ("M1",), scale=-1.0, nan_gap=(1, 0)))
+    np.testing.assert_allclose(traj.positions_m[0, 0], [0.1, 0.2, 0.3], atol=1e-12)
+    assert np.all(np.isnan(traj.positions_m[1, 0]))
+    assert traj.residuals is not None and traj.residuals[1, 0] == -1.0
+    assert traj.camera_masks is not None and int(traj.camera_masks[1, 0]) == 0
+
+
+@pytest.mark.parametrize(
+    "bad_xyz",
+    [(math.nan, 200.0, 300.0), (100.0, math.nan, 300.0), (100.0, 200.0, math.inf)],
+)
+def test_c3d_partial_nan_or_inf_xyz_still_rejected(bad_xyz: tuple[float, ...]) -> None:
+    pts = np.array([[list(bad_xyz)]], dtype=np.float64)
+    with pytest.raises(sp.ParserError):
+        sp.parse_c3d_bytes(_make_c3d(pts, ("M1",), scale=-1.0))
 
 
 def test_rejects_truncated_cyclic_and_path_boundaries(tmp_path: Path) -> None:

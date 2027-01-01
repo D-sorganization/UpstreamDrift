@@ -381,6 +381,11 @@ def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajecto
     w4 = buf["pts"][:, :, 3].astype(np.float64) if f32 else buf["pts"][:, :, 3]
     occ, rsc = w4 < 0, abs(scale) * u2m
     if f32:
+        # Some float32 writers code a missing sample as NaN XYZ with a
+        # residual word of 0 (not -1); ezc3d reads those as gaps (#18341).
+        # Only an all-NaN XYZ triple is a gap — partial NaN or Inf is corrupt.
+        nan_gap = np.all(np.isnan(xyz), axis=2)
+        occ = occ | nan_gap
         ok_f = bool(np.all(np.isfinite(w4)) and np.all(np.isfinite(xyz[~occ])))
         _req(ok_f and not np.any(w4[~occ] > 65535.0), "Invalid C3D float32 point")
     pos = xyz * (u2m if f32 else rsc)
