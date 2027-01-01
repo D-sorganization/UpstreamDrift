@@ -34,7 +34,10 @@ def reject(value: FloatArray, axis: FloatArray, name: str) -> FloatArray:
 
 
 def ring(
-    center: FloatArray, first: FloatArray, second: FloatArray, angles: FloatArray
+    center: ArrayLike, first: ArrayLike, second: ArrayLike, angles: ArrayLike
 ) -> FloatArray:
     """Points ``center + cos(a) first + sin(a) second`` for each angle."""
-    return center + np.outer(np.cos(angles), first) + np.outer(np.sin(angles), second)
+    swept = np.asarray(angles, dtype=np.float64)
+    points = np.outer(np.cos(swept), np.asarray(first, dtype=np.float64))
+    points += np.outer(np.sin(swept), np.asarray(second, dtype=np.float64))
+    return np.asarray(np.asarray(center) + points, dtype=np.float64)

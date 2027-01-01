@@ -98,7 +98,6 @@ class SteeringWheel:
         first = self.address_rotation @ self.spoke
         second = np.cross(axis, first)
         cosine = float(np.clip(axis @ relative @ axis, -1.0, 1.0))
-        # Quaternion twist: invariant to the swing part of the rotation.
         sine = second @ relative @ first - first @ relative @ second
         trace = first @ relative @ first + second @ relative @ second
         twist = np.degrees(np.arctan2(sine, trace))
