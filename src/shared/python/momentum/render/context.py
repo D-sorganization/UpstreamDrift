@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -10,9 +10,14 @@ from numpy.typing import NDArray
 
 from ..core import MomentumVisuals, synthetic_fixture
 from ..geometry import style
-from ..overlays import SegmentVisibility, SteeringWheel, shoulder_series, wrist_frame
+from ..overlays import (
+    SegmentVisibility,
+    SteeringWheel,
+    WheelPose,
+    shoulder_series,
+)
 from .pose import PoseTrack, group_of
-from .stage import Camera, Limb
+from .stage import Camera, Limb, Point
 
 _RADII = {"legs": 0.055, "hips": 0.085, "torso": 0.08, "arms": 0.04, "club": 0.012}
 # joint -> (segment suffix, which end); prefixes are l_ / r_
@@ -24,6 +29,21 @@ _JOINTS = {
     "wrists": ("forearm", 1),
 }
 _LOWER = ("legs", "hips")
+
+
+STEER_LIMIT_TILT_DEG = 150.0
+
+
+def _defined_steer(poses: Sequence[WheelPose]) -> NDArray[np.float64]:
+    """Steer angle, ``nan`` where the axis has swung too far for a stable twist."""
+    return np.array(
+        [p.steer_deg if p.tilt_deg < STEER_LIMIT_TILT_DEG else np.nan for p in poses]
+    )
+
+
+def _point(value: NDArray[np.float64]) -> Point:
+    x, y, z = (float(v) for v in value)
+    return (x, y, z)
 
 
 def hex_colour(group: str) -> str:
@@ -81,13 +101,7 @@ class Context:
         lead, trail = joints["left_wrists"], joints["right_wrists"]
         rotations = pose.grip_rotation
         if rotations is None:
-            origin = (joints["left_elbows"] + joints["right_elbows"]) / 2
-            rotations = np.stack(
-                [
-                    wrist_frame(a, b, forearm_origin=o)
-                    for a, b, o in zip(lead, trail, origin, strict=True)
-                ]
-            )
+            raise ValueError("pose archive has no grip rotation (grip_R)")
         mid = (lead + trail) / 2
         shaft = next(name for name in pose.segments if group_of(name) == "club")
         grip, tip = pose.ends(shaft, 0)
@@ -106,7 +120,7 @@ class Context:
             shoulders.tilt_deg,
             rotations,
             wheel,
-            np.degrees(np.unwrap(np.radians([p.steer_deg for p in poses]))),
+            _defined_steer(poses),
             np.array([p.tilt_deg for p in poses]),
             _camera(pose, joints),
         )
@@ -143,8 +157,8 @@ class Context:
             limbs.append(
                 Limb(
                     name,
-                    tuple(start),
-                    tuple(end),
+                    _point(start),
+                    _point(end),
                     _RADII[group_of(name)],
                     hex_colour(group),
                     opacity * shown.alpha(group_of(name)),

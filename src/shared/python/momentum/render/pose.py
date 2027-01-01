@@ -84,7 +84,7 @@ def synthetic_pose(rows: int = 121) -> PoseTrack:
     """Return an analytic stick golfer (no capture input)."""
     if rows < 4:
         raise ValueError("rows must be at least 4")
-    time = np.linspace(0.0, 1.0, rows)
+    time = np.linspace(0.0, 1.0, rows, dtype=np.float64)
     turn = np.radians(90.0) * np.sin(2.0 * np.pi * time)
     segments: dict[str, list[list[list[float]]]] = {}
     for angle in turn:
@@ -92,7 +92,13 @@ def synthetic_pose(rows: int = 121) -> PoseTrack:
             segments.setdefault(name, []).append(ends)
     events = {"top": rows // 4, "delivery": int(rows * 0.43), "impact": rows // 2}
     arrays = {name: np.asarray(value) for name, value in segments.items()}
-    return PoseTrack(time, arrays, events, synthetic=True)
+    grip = np.stack([_about_z(float(angle)) for angle in turn])
+    return PoseTrack(time, arrays, events, synthetic=True, grip_rotation=grip)
+
+
+def _about_z(angle: float) -> NDArray[np.float64]:
+    c, s = np.cos(angle), np.sin(angle)
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
 
 
 def _stick(turn: float) -> dict[str, list[list[float]]]:

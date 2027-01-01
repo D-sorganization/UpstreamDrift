@@ -19,7 +19,7 @@ from ..overlays import (
     moment_arc,
     shoulder_board,
 )
-from .context import Context, hex_colour
+from .context import STEER_LIMIT_TILT_DEG, Context, hex_colour
 from .layout import MAIN_WIDTH, VIEW_SIZE, PanelText, compose_view
 from .plots import Series, line_panel
 from .stage import Mesh, Stage, render_stage
@@ -59,8 +59,6 @@ def _meshes(items: Sequence[Glyph]) -> list[Mesh]:
 def _notes(context: Context, extra: Sequence[str]) -> tuple[str, ...]:
     synthetic = context.pose.synthetic or context.payload.synthetic
     notes = ["Synthetic data" if synthetic else "Model-derived, estimated"]
-    if context.pose.grip_rotation is None:
-        notes.append("Wrist frame estimated from positions")
     return (*extra, *notes)
 
 
@@ -339,8 +337,11 @@ def _wrist_wheel(context: Context, row: int) -> Image.Image:
     meshes = [Mesh(_tube(pose.rim, 0.014, closed=True), "#e8e8e8")]
     for number, spoke in enumerate(pose.spokes):
         colour = "#ff4d4d" if number == 0 else "#e8e8e8"
-        meshes.append(Mesh(_tube(spoke, 0.008), colour))
-    notes = _add_hands_moment(context, row, mid, meshes)
+        meshes.append(Mesh(_tube(np.asarray(spoke), 0.008), colour))
+    notes = (
+        f"Steer blank where axis tilt exceeds {STEER_LIMIT_TILT_DEG:.0f} deg",
+        *_add_hands_moment(context, row, mid, meshes),
+    )
     return _frame(
         context,
         Stage(context.limbs(row), tuple(meshes)),
