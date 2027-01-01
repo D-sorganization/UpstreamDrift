@@ -8,6 +8,15 @@ from scripts.diagnose_swing import diagnose, main
 pytestmark = pytest.mark.unit
 
 
+def test_diagnostic_script_passes_code_quality_gate():
+    from pathlib import Path
+
+    from src.tools.code_quality_check import check_file
+
+    script = Path(__file__).resolve().parents[3] / "scripts" / "diagnose_swing.py"
+    assert check_file(script) == []
+
+
 @pytest.fixture
 def fit():
     return dict(

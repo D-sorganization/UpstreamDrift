@@ -220,7 +220,12 @@ def _capture(paths: list[Path]) -> Fit:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Export stages.npz, jumps.json and report.md for one fit into ``out``."""
+    """Export stages.npz, jumps.json and report.md for one fit into ``out``.
+
+    ``argv`` accepts the fit archive and output directory, plus optional bundles.
+    Invalid shapes, clocks or values raise ``ValueError`` before output is written.
+    Successful completion preserves the loaded stage arrays in ``stages.npz``.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fit", type=Path)
     parser.add_argument("out", type=Path)
