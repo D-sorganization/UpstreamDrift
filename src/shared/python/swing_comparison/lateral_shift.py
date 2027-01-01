@@ -45,7 +45,7 @@ def apply_lateral_shift(
 
 @dataclass(frozen=True, slots=True)
 class FootContact:
-    """World-axis foot wrenches about a moving sole origin on horizontal ground.
+    """World-axis foot wrenches about a moving sole origin over horizontal ground.
 
     Supply one counterclockwise convex support polygon per frame, in world
     XY directions relative to that frame's origin. Forces act on the body.
@@ -79,8 +79,8 @@ class BalanceReport:
 
 
 def _foot(
-    foot: FootContact, com: Array, threshold: float
-) -> tuple[Array, Array, float, float | None]:
+    foot: FootContact, com: Array, threshold: float, ground_z: float
+) -> tuple[Array, Array, float | None, float | None]:
     origin = finite_array(foot.origin_m, com.shape)
     force = finite_array(foot.force_n, com.shape)
     moment = finite_array(foot.moment_nm, com.shape)
@@ -94,10 +94,16 @@ def _foot(
         raise ValueError("Expected one foot support polygon per frame")
     hulls = finite_array(hulls, (len(com), hulls.shape[1], 2))
     loaded = normal >= threshold
+    # Unloaded samples carry no margin, but shear outside the cone is a violation.
+    rated = friction[loaded | (friction < 0)]
     margins = []
     if loaded.any():
+        # Transport to the ground point below the sole origin: CoP is then local.
+        lift = np.zeros_like(force)
+        lift[:, 2] = origin[:, 2] - ground_z
+        grounded = moment + np.cross(lift, force)
         cop, _ = compute_cop_and_free_moment(
-            np.column_stack((force[loaded], moment[loaded]))
+            np.column_stack((force[loaded], grounded[loaded]))
         )
         spec = BalanceMarginSpec(0.0, threshold, False)
         loads = zip(normal[loaded], hulls[loaded], strict=True)
@@ -107,7 +113,7 @@ def _foot(
     return (
         force,
         moment + np.cross(origin - com, force),
-        float(friction.min()),
+        float(rated.min()) if rated.size else None,
         min(margins, default=None),
     )
 
@@ -118,16 +124,21 @@ def evaluate_balance(
     *,
     evaluate: Callable[[Array], ShiftEvidence],
     min_loaded_n: float,
+    z_ground_m: float = 0.0,
 ) -> BalanceReport:
     """Recompute FK on shifted poses and compare actual and required wrenches.
 
     The model callback supplies synchronized, post-projection segment centers,
     individual contact loads and the net ground demand from inverse dynamics.
     No contact is inferred from a kinematic CoM projection.
+
+    ``z_ground_m`` is the finite world height of the ground plane on which each
+    CoP is solved. A margin is ``None`` when no sample can support it.
     """
     threshold = float(finite_array(min_loaded_n, ()))
     if threshold <= 0:
         raise ValueError("CoP needs a positive normal-load threshold")
+    ground_z = float(finite_array(z_ground_m, ()))
     n = phases.phase.size
     evidence = evaluate(finite_array(pelvis_m, (n, 3)).copy())
     count = np.size(evidence.masses_kg)
@@ -139,8 +150,8 @@ def evaluate_balance(
     com = finite_array(
         [compute_golfer_cog_m(weights, row.tolist()) for row in segments], (n, 3)
     )
-    left, lm, lf, lc = _foot(evidence.left, com, threshold)
-    right, rm, rf, rc = _foot(evidence.right, com, threshold)
+    left, lm, lf, lc = _foot(evidence.left, com, threshold, ground_z)
+    right, rm, rf, rc = _foot(evidence.right, com, threshold, ground_z)
     force = left + right - finite_array(evidence.required_force_n, com.shape)
     moment = lm + rm - finite_array(evidence.required_moment_nm, com.shape)
     return BalanceReport(
@@ -148,7 +159,9 @@ def evaluate_balance(
         force,
         moment,
         AchievedParams(
-            min_friction_margin_n=min(lf, rf),
+            min_friction_margin_n=min(
+                (f for f in (lf, rf) if f is not None), default=None
+            ),
             min_left_cop_margin_m=lc,
             min_right_cop_margin_m=rc,
             max_force_residual_n=float(np.linalg.norm(force, axis=1).max()),

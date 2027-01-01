@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 
@@ -18,6 +20,14 @@ def test_series_reports_max_and_tolerance() -> None:
     assert series.max_m == pytest.approx(0.004)
     assert series.within(0.005) is True
     assert series.within(0.003) is False
+
+
+def test_within_returns_plain_bool_for_numpy_tolerance() -> None:
+    series = GripClosureSeries("x", np.array([0.001, 0.004]))
+    for tolerance in (np.float64(0.005), np.float64(0.003), np.float32(0.005)):
+        result = series.within(tolerance)  # type: ignore[arg-type]
+        assert type(result) is bool
+        json.dumps({"within": result})
 
 
 def test_unavailable_series_is_none_not_zero() -> None:

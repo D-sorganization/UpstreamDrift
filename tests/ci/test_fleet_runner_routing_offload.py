@@ -87,6 +87,8 @@ SENSITIVE_LOCAL_JOBS: dict[str, tuple[str, ...]] = {
     "docker-security-scan.yml": ("trivy-scan",),
     "fleet-policy-gate.yml": ("fleet-policy-gate",),
     "issue-closure-policy.yml": ("validate",),
+    # Nightly QC receipt publisher: uploads artifacts and saves cache state.
+    "render-preset-smoke.yml": ("smoke",),
 }
 
 #: Owner pin: issue #14698 (approved 2026-11-05) forbids hosted runners for

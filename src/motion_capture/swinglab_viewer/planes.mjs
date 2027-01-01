@@ -1,3 +1,4 @@
+import { createTraceView } from './trace_view.mjs';
 /** SwingLab track analysis in SI units. Run on load or event edits, outside playback. */
 const planeDot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
 const cross3 = (a, b) => [
@@ -141,5 +142,80 @@ export function analyzePlanes(track, { sampleRate, top, impact }) {
     filter: { window: 5, order: 2, endpoints: 'unavailable' },
     fsp: functionalPlane(points, top, impact, sampleRate),
     frames: localPlanes(points, sampleRate),
+  };
+}
+
+/** RW3 scene coordinates after frame confirmation: +X target, +Z up, metres.
+ * Build at address edits only. Measured runs exclude interpolated samples. */
+export function createCenterOverlay(THREE, tracks, { confirmed, floor, address }) {
+  if (confirmed !== true || !Number.isFinite(floor) || !Number.isInteger(address)) return null;
+  const centers = ['Pelvis', 'UprBody'].map(item => tracks.find(t => t.item === item));
+  // Overflow when converting a finite RW3 number to float32 must not reach WebGL.
+  if (centers.some(t => !t?.valid[address] || t.frames !== centers[0].frames ||
+      !t.positions.every(Number.isFinite))) return null;
+  const object = new THREE.Group(), planes = new THREE.Group(), ground = new THREE.Group();
+  object.add(planes, ground);
+  const parts = [];
+  function add(group, name, mesh) {
+    mesh.name = name;
+    group.add(mesh);
+    parts.push(mesh);
+    return mesh;
+  }
+  function segment(name, color) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+    const line = add(ground, name, new THREE.Line(geometry, new THREE.LineBasicMaterial({ color })));
+    line.frustumCulled = false;
+    return line;
+  }
+  function setEnds(line, x, y, z, x2, y2, z2) {
+    const position = line.geometry.attributes.position;
+    position.setXYZ(0, x, y, z);
+    position.setXYZ(1, x2, y2, z2);
+    position.needsUpdate = true;
+  }
+  const offset = 3 * address, hip = centers[0].positions;
+  const target = segment('Target Line', 0x27b7e8);
+  setEnds(target, hip[offset]-1, hip[offset+1], floor, hip[offset]+1, hip[offset+1], floor);
+  const gap = segment('Gap', 0xffcf54);
+  const views = centers.map((track, i) => {
+    const color = i ? 0xf78bc1 : 0x26d9ce;
+    function plane(kind, height) {
+      const mesh = add(planes, track.item+' '+kind, new THREE.Mesh(
+        new THREE.PlaneGeometry(1.5, height),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.18,
+          side: THREE.DoubleSide, depthWrite: false }),
+      ));
+      mesh.position.fromArray(track.positions, offset);
+      return mesh;
+    }
+    plane('Depth', 1.6).rotation.x = Math.PI/2;
+    plane('Height', 0.8);
+    const positions = track.positions.slice();
+    for (let j = 2; j < positions.length; j += 3) positions[j] = floor;
+    const trail = createTraceView(THREE, { positions, segments: track.segments }, color);
+    trail.object.name = track.item+' Trail';
+    ground.add(trail.object);
+    return { trail, drop: segment(track.item+' Drop', color) };
+  });
+  return {
+    object, planes, ground,
+    show(from, frame) {
+      const k = 3*frame;
+      for (let i = 0; i < 2; i++) {
+        const { drop, trail } = views[i], track = centers[i], p = track.positions;
+        trail.show(from, frame);
+        drop.visible = Boolean(track.valid[frame]);
+        if (drop.visible) setEnds(drop, p[k], p[k+1], p[k+2], p[k], p[k+1], floor);
+      }
+      gap.visible = views[0].drop.visible && views[1].drop.visible;
+      const chest = centers[1].positions;
+      if (gap.visible) setEnds(gap, hip[k], hip[k+1], floor, chest[k], chest[k+1], floor);
+    },
+    dispose() {
+      for (const { trail } of views) trail.dispose();
+      for (const part of parts) { part.geometry.dispose(); part.material.dispose(); }
+    },
   };
 }

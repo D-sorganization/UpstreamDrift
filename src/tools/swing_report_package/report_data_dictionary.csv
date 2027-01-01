@@ -1,0 +1,41 @@
+channel,table,title,units,frame,components,sign,derivation,videos
+hands_vel,club,Midhands Velocity,m/s,world,xyz,Along the world axes,Time derivative of the midpoint between the hands,ztcf-zvcf
+club_p,club,Club Linear Momentum,kg m/s,world,xyz,Along the world axes,Club mass times the velocity of its centre of mass,grip-impulse
+grip_F,club,Grip Force: Total,N,world,xyz,Force of both hands on the club,Sum of the hand forces from the dynamics solution,grip-impulse ztcf-zvcf
+grip_F_ztcf,club,Grip Force: ZTCF Drift,N,world,xyz,Force of both hands on the club,Grip force with applied torques set to zero at the recorded state,ztcf-zvcf
+grip_F_zvcf,club,Grip Force: ZVCF Control,N,world,xyz,Force of both hands on the club,Total minus ZTCF,ztcf-zvcf
+grip_couple_Nm,club,Grip Couple at Midhands,N m,world,xyz,Moment of both hands on the club; right-hand rule,Hand couples plus the moment of each hand force about the midhands,
+grip_impulse_Ns,club,Grip Impulse,N s,world,xyz,Impulse of both hands on the club,Trapezoid integral of grip_F from the first sample,grip-impulse
+path_force_N,club,Force Along Hand Path: Total,N,hand path,,Positive speeds up the hands,grip_F dotted with the unit hands_vel; empty below 0.5 m/s,ztcf-zvcf
+path_force_ztcf_N,club,Force Along Hand Path: ZTCF Drift,N,hand path,,Positive speeds up the hands,grip_F_ztcf dotted with the unit hands_vel; empty below 0.5 m/s,ztcf-zvcf
+path_force_zvcf_N,club,Force Along Hand Path: ZVCF Control,N,hand path,,Positive speeds up the hands,grip_F_zvcf dotted with the unit hands_vel; empty below 0.5 m/s,ztcf-zvcf
+path_work_J,club,Work of the Grip Force,J,none,,Positive is energy into the club,Trapezoid integral of grip_F dotted with hands_vel,
+drift_control_ratio,club,Drift to Control Ratio,1,none,,Never negative,Length of grip_F_ztcf over the length of grip_F_zvcf; empty where control is near zero,drift-control
+plane_force_N,club,Grip Force Relative to the Swing Plane,N,swing plane,in_plane normal,Normal is positive on the side of the plane normal in the settings,Projection of grip_F on the fitted swing plane,swing-plane
+joint_F,joints,Joint Force: Total,N,world,labels xyz,Force of the proximal on the distal segment,Dynamics solution,intersegment-forces
+joint_F_ztcf,joints,Joint Force: ZTCF Drift,N,world,labels xyz,Force of the proximal on the distal segment,Joint force with applied torques set to zero at the recorded state,intersegment-forces
+joint_F_zvcf,joints,Joint Force: ZVCF Control,N,world,labels xyz,Force of the proximal on the distal segment,Total minus ZTCF,intersegment-forces
+joint_power_W,joints,Joint Power,W,none,labels,Positive generates energy,Joint torque times joint rate summed over the joint axes,joint-power
+energy_flow_W,joints,Energy Transfer Rate,W,none,labels,Positive flows from proximal to distal,Joint force dotted with joint velocity plus joint moment dotted with distal angular velocity,energy-flow
+kinetic_energy_J,joints,Segment Kinetic Energy,J,world,labels,Never negative,Translational plus rotational kinetic energy,
+segment_inertia,joints,Segment Moment of Inertia,kg m^2,segment,labels xyz,Never negative,Principal moments about the segment centre of mass,inertia
+external_F,ground,Ground Reaction Force,N,world,labels xyz,Force of the ground on the golfer,See source class: plate reading or model estimate,grf-impulse
+grf_impulse_Ns,ground,Ground Reaction Impulse,N s,world,xyz,Impulse of the ground on the golfer,Trapezoid integral of the summed ground reaction from the first sample,grf-impulse
+cop_xy_m,ground,Centre of Pressure,m,world,xy,Along the world axes,Point on the ground where the horizontal ground moment is zero,grf-impulse
+com_xy_m,ground,Centre of Mass over the Ground,m,world,xy,Along the world axes,Horizontal position of the whole-body centre of mass,grf-impulse
+clubhead_speed_m_s,kinematics,Clubhead Speed,m/s,world,,Never negative,Length of the clubhead velocity,
+segment_speed_deg_s,kinematics,Segment Rotation Speed,deg/s,world,labels,Positive in the downswing direction,Segment angular velocity projected as named in the settings,
+closure_deg_s,kinematics,Closure Rate,deg/s,club,,Positive closes the face,Club angular velocity about the shaft axis,closure-rate
+icr_m,kinematics,Instantaneous Centre of Rotation,m,world,xyz,Along the world axes,Point of the club with the lowest speed; empty when the club barely rotates,instantaneous-centre
+axis_direction,kinematics,Screw Axis Direction,1,world,xyz,Along the club angular velocity,Unit vector of the club angular velocity,screw-axes
+axis_point_m,kinematics,Point on the Screw Axis,m,world,xyz,Along the world axes,Axis point nearest the club reference point,screw-axes
+screw_pitch_m,kinematics,Screw Pitch,m/rad,none,,Positive advances along the axis,Velocity along the axis over the angular speed,
+sway_m,kinematics,Pelvis Sway,m,target line,,Positive toward the target,Pelvis centre displacement from address along the target direction,sway
+x_factor_deg,kinematics,X-Factor,deg,world,,Positive when the thorax is turned back more than the pelvis,Thorax turn minus pelvis turn as named in the settings,x-factor
+stretch_deg,kinematics,X-Factor Stretch,deg,world,,Positive when wider than at the top,X-factor minus its value at the top,x-factor
+swing_deg,reference,Compared Angle: This Swing,deg,see note,labels,As in the reference,Swing angles on the reference phase clock,tour-average
+tour_mean_deg,reference,Compared Angle: Reference,deg,see note,labels,As in the reference,Reference average on the same phase clock,tour-average
+tour_low_deg,reference,Compared Angle: Reference Low,deg,see note,labels,As in the reference,Lower edge of the reference band; absent when the reference has no spread data,
+tour_high_deg,reference,Compared Angle: Reference High,deg,see note,labels,As in the reference,Upper edge of the reference band; absent when the reference has no spread data,
+segment_position_m,segments,Segment Origin,m,world,labels xyz,Along the world axes,Origin of each segment frame,
+segment_quat_wxyz,segments,Segment Orientation,1,world,labels wxyz,Turns segment axes into world axes,Unit quaternion with w first; does not change sign between samples,
