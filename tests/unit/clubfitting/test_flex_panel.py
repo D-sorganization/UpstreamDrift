@@ -140,9 +140,11 @@ def test_optional_wp7_evidence_preserves_ties_by_record_id() -> None:
             readonly_flex_view.build_flex_view(source, responses=bad, **ranked)
     failed = source[0].model_dump()
     failed.update(peak_torque_nm=10.0, torque_limit_nm=9.0, torque_feasible=False)
+    comparable = source[1].model_dump()
+    comparable["torque_limit_nm"] = 9.0
     with pytest.raises(ValueError, match="feasibility"):
         readonly_flex_view.build_flex_view(
-            [ShaftFitRecord.from_dict(failed), source[1]],
+            [ShaftFitRecord.from_dict(failed), ShaftFitRecord.from_dict(comparable)],
             responses=responses,
             **ranked,
         )
