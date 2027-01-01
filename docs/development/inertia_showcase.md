@@ -1,4 +1,4 @@
-# Reproducing the paired inertia showcase
+# Reproducing the Paired Inertia Showcase
 
 The example (#18153) uses only the public iron-7 model in
 `tests/fixtures/club_face/spec_iron7.json` and a scripted three-second
@@ -47,7 +47,7 @@ bytes may differ with OpenGL or encoder versions. Check a particular run
 against its own manifest. The source fixture digest and the derived spec
 digest identify different documents.
 
-## Reading the plates
+## Reading the Plates
 
 Both panels use the same orthographic camera and the same compiled body
 frames for each time sample. The left panel uses the project's procedural

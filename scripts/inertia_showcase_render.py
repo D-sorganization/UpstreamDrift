@@ -88,6 +88,7 @@ class Camera:
         )
 
     def install(self, scene: Any) -> None:
+        """Point both eyes of ``scene`` through this orthographic camera."""
         for eye in scene.camera:
             eye.orthographic = 1
             eye.pos[:] = self.centre - 4 * self.forward
