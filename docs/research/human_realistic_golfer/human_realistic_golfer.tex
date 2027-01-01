@@ -318,6 +318,8 @@ Coordinate & Anatomical Motion & Capture Min/Max & Legacy & Evidence Bound & Cit
 \end{center}
 \paragraph{Address Re-Solve Outcome for Option (C).}
 Re-running 40-start address solve for option (c) under evidence ranges reduces position residual from $26.74$\,mm to $18.76$\,mm. \texttt{RWInputX} is now free at $+43.87^{\circ}$, while \texttt{RFInput} ($+90.0^{\circ}$), \texttt{RScapInputX} ($-35.0^{\circ}$), \texttt{RScapInputY} ($-45.0^{\circ}$), and \texttt{RWInputY} ($-80.0^{\circ}$) bind at limits. Because unconstrained reach requires trail wrist extension of $-123^{\circ}$, option (c) remains infeasible under legacy address club pose, validating option (b15) (\#14751) pending club pose refitting (\#14796).
+\paragraph{Superseded Wrist Rows (\#18297).}
+The two wrist rows above are superseded. Wrist bounds are now derived from the audit's axis limits: \texttt{WInputX} $[-35, 20]^{\circ}$ and \texttt{WInputY} $[-77.85, 66.04]^{\circ}$. The recorded capture extremes exceed them in \texttt{LWInputX} (by $14.4^{\circ}$ and $20.1^{\circ}$) and \texttt{RWInputX} (by $18.4^{\circ}$); they predate the anatomical wrist zero. The single-start regression solve for option (c) moves from $18.76$\,mm to $20.31$\,mm with both trail wrist coordinates at their bounds.
 
 \section{Grip}
 

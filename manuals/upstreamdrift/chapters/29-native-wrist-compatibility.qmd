@@ -179,6 +179,17 @@ ISB values for a single bend only; combined bends differ and carry an axial
 part. Bounds placed on the coordinates are therefore not bounds on the ISB
 angles. Report both the convention and the axial turn with any comparison.
 
+The matcher's coordinate bounds are derived from the audit's axis limits, which
+are an engineering default and not a measured range. For $R = R_x(c) R_z(f)$ the
+ISB radial deviation is $\arcsin(\sin c \cos f)$ and flexion is
+$-\arctan(\tan f / \cos c)$ on either arm. Deviation limits carry over to $c$.
+The $f$ limits are $\arctan(\tan\theta \cos c_{\max})$ for each flexion limit
+$\theta$, with $c_{\max}$ the larger deviation limit, rounded inward to 0.01
+degrees. No pose in that box passes an axis limit. The coupled flexion and
+deviation ellipse is not a box and is scored per frame, without clipping. The
+bounds hold only on the zero defined here (`matcher_box_deg`,
+`test_wrist_range_single_source_18297.py`).
+
 Changing the zero moves the hand at fixed coordinates: solve the arms again
 against the markers. No marker observes the hand's turn on the grip, so the
 angles inherit the seat of the grip specification and remain model estimates.

@@ -68,8 +68,8 @@ def test_get_arm_joint_indices_and_bounds(driver_spec: dict[str, Any]) -> None:
     assert len(ub) == len(idx)
     assert "RWInputY" in names
     rw_idx = names.index("RWInputY")
-    assert lb[rw_idx] == pytest.approx(np.radians(-80.0))
-    assert ub[rw_idx] == pytest.approx(np.radians(80.0))
+    assert lb[rw_idx] == pytest.approx(np.radians(-77.85))
+    assert ub[rw_idx] == pytest.approx(np.radians(66.04))
 
 
 def test_refit_fails_if_copy_grip_club_pose_reused(
