@@ -8,12 +8,13 @@ node src/motion_capture/swinglab_viewer/build.mjs SwingLab_Viewer.html
 ```
 
 The [RW3 viewer](rw3_quickstart.md) remains the tool for channel plots, statistics
-and CSV export. Both read files with the same parser.
+and CSV export. Both use the same RW3 parser.
 
 ## Reading a Swing
 
-- Open or drop an `.rw3` file with X, Y, Z channels and known units. A failed import
-  keeps the previous swing on screen.
+- Open or drop an `.rw3` file with X, Y, Z channels and known units or an Intel
+  `.c3d` file (integer or floating-point POINT data in mm, cm or m, up to 32 MiB).
+  The C3D reader skips analog samples. A failed import keeps the previous swing on screen.
 - Drag to orbit and scroll to zoom. Head and foot markers set Up automatically, with Y_SCREEN then +Z as fallbacks. Check Up and Target before confirming.
 - Camera presets are placed from the shoulder line over the first tenth of the
   recording. **DTL** looks from the trail side, taken from the club's direction at its
@@ -31,6 +32,85 @@ and CSV export. Both read files with the same parser.
 | H             | Hide or show the full controls |
 
 - Hover a trace or the status rail to see the frame, time, position or gap.
+
+## Motion Layers
+
+Open **Motion Layers** on the playback toolbar. On a phone, choose **Controls**
+first. Start with the synthetic demo and pause at a frame you want to hold.
+
+1. Choose **Chest Held, Arms and Club Move**, **Pivot Moves, Arms Held to
+   Chest**, or **Full Swing**. Freeze at the current source frame or a P1–P10
+   pin. Guide pins divide the recording and edited pins use your own frames.
+2. Choose **Add take**. Each preset plays the whole recording once at its
+   native rate. **Takes** adds another pass, jumps to a take, or removes the
+   last one. The existing scrubber, speed, step keys and status rail follow
+   the replay. A rewind starts a hard cut. The trace never joins two takes.
+3. Toggle **Source ghost** to compare the pink source with the recomposed
+   motion. The ghost follows the moving clock at the nearest recorded frame.
+   If both clocks move it follows the arms. It hides when the clocks agree.
+   The hand and club traces start selected where those labels are available.
+4. **Export JSON** saves a labelled, `kinematic_replay: true` marker record
+   with both clocks, the take index, cut flags, registration result and
+   display positions in metres, Z up. Source status codes are 0 for tracked,
+   1 for gap-filled, 2 for an unfilled short gap and 3 for a dropout. Missing
+   positions are `null`. **Exit replay** restores the original frame, pins,
+   traces and comparison. Loading a new capture discards the takes.
+
+### Understanding the Split
+
+The pivot clock controls legs, pelvis, trunk and head. The arms clock
+controls recognized shoulder, arm, hand and club markers. These include
+`LUprArm`, `RShoulder`, `LElb`, `RForeArm`, `LWRA`, `RHand`, `Club`,
+`Clubhead`, `Shaft`, `Grip` and `Hosel`. Other markers stay with the pivot.
+Check the source labels first. The source must have a rate and at least two
+frames. This view applies the [Python pose rule](motion_layers.md) to points.
+For a thorax pose H, a distal point at time d moves by `H(p) × inverse(H(d))`,
+where p is pivot time. Between samples the viewer interpolates positions
+linearly and thorax rotations along the shortest arc.
+
+RW3 can provide the measured `UprBody` position and its X/Y direction columns.
+For marker-only data the viewer labels the thorax **estimate** and registers
+each frame to the same centred first-frame cluster. Use at least three
+non-collinear markers from C7, T10, CLAV, STRN, Sternum, Thorax1–4 or Chest1–4.
+The viewer uses every recognized chest marker. All must be measured in every
+frame. At least one thorax marker must sit 50 mm or more from the line
+through the farthest pair in every frame. This fivefold margin over the
+residual limit rejects narrow clusters where a small error can rotate the
+arms substantially. It does not establish an angular accuracy bound.
+Unknown marker labels disable the split so an unassigned arm or club marker
+cannot silently follow the body clock. Each marker's registration error and any reported tracking residual
+must stay within 10 mm. This conservative screening threshold is a viewer
+choice. A failure disables both splits and gives the reason, including the
+frame when known. Full Swing still works on a valid clock.
+
+### Loading a Python Replay
+
+The [v1 archive](motion_layers.md) stores coordinates and clocks. It omits
+the recording identity, marker geometry and video rate. Convert it locally
+with the frame rate used to schedule the replay. For a 30 fps replay run
+
+```bash
+python -m src.motion_capture.swinglab_viewer.replay_json OUT.npz clocks.json --fps 30
+```
+
+Open the **matching source recording**, then choose **Motion Layers → Load
+v1 clocks** and select `clocks.json`. The converter preserves the manifest and
+all six arrays. The browser checks the v1 contract and clock bounds, applies
+the two clocks to the loaded recording, and shows the fitted grip residual
+with a warning above 5 mm. Verify the source yourself. The viewer cannot
+identify a different capture of the same duration. Imported schedules are
+read-only. Exit replay to start a new list.
+
+The viewer accepts ordinary thorax splits, including the named `thorax` cut
+from `MotionLayerReplay.build_golfer`. A lumbar cut, a released grip, or a
+thorax position hold requires fitted-model information the marker viewer
+cannot reproduce from the two clocks. The dialog explains why it cannot
+load such a replay and keeps the current view.
+
+The display is a **Kinematic replay**. The fitted joint vector stays in the
+input record. The viewer computes no dynamics, collision checks or marker grip
+residuals. Exported display points are for inspection only and cannot replace
+the Python joint archive.
 
 ## Studio Figure
 
@@ -291,7 +371,7 @@ file dropped on the reference view replaces the reference.
 - ISP force components, unavailable until a force source exists (#17936).
 
 A dash means the recording does not support the value. Reference files are
-`.rw3` only; the browser viewer has no C3D reader yet.
+`.rw3` only. The main view also accepts Intel C3D files.
 
 ## Calibrating Club Delivery
 
