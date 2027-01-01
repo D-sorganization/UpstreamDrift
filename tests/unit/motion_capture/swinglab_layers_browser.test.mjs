@@ -216,6 +216,11 @@ test('local library compares uploads, reports failures and falls back offline', 
   await page.selectOption('#referenceSwing','1');
   await page.selectOption('#layout','split');
   assert.ok(await page.isChecked('#split'));
+  await page.locator('#phaseImpact').tap();
+  const splitImage = await page.locator('#scene').screenshot();
+  await page.locator('#mixCamera').dispatchEvent('change');
+  assert.ok(splitImage.equals(await page.locator('#scene').screenshot()),
+    'switching to split must frame the same view as applying Home at the new aspect');
   await page.setInputFiles('#file',{name:'sample.rw3',mimeType:'text/plain',buffer:Buffer.from(data)});
   await page.waitForFunction(()=>document.querySelector('#primarySwing')?.value==='2');
   await page.selectOption('#layout','overlay');

@@ -114,13 +114,6 @@ function trailStart() {
 }
 const railTrack = () => swing.tracks.find((track) => track.item === $('joint').value);
 
-function render() {
-  const { yaw, pitch, distance, target } = orbit, flat = distance * Math.cos(pitch);
-  camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
-  camera.lookAt(target);
-  drawViews();
-}
-
 const soloMix = () => mixer.active && $('layout').value==='solo';
 const splitOn = () => !swing?.replay && Boolean(ghost) && !soloMix() && $('split').checked;
 const viewNames = ['Player A', 'Reference'].map((name) => {
@@ -131,7 +124,7 @@ const viewNames = ['Player A', 'Reference'].map((name) => {
 const stageViews = () => splitViewports($('stage').clientWidth || 1, $('stage').clientHeight || 1);
 
 /** One view, or Player A beside the reference, each framed on its own golfer. */
-function drawViews() {
+function render() {
   const split = splitOn(), { clientWidth: w, clientHeight: h } = $('stage');
   const views = split ? stageViews() : [{ x: 0, y: 0, w, h }];
   viewNames.forEach((label, i) => {
@@ -139,6 +132,12 @@ function drawViews() {
     if (split) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
   });
   camera.aspect = Math.max(1, views[0].w) / Math.max(1, views[0].h); camera.updateProjectionMatrix();
+  // Frame each viewport after layout changes without resetting the user's orbit or zoom.
+  const { yaw, pitch, target } = orbit;
+  const distance = orbit.distance * Math.min(1.8, Math.max(1, 1 / camera.aspect));
+  const flat = distance * Math.cos(pitch);
+  camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
+  camera.lookAt(target);
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
   views[0].hide = ghost.studio ? [...ghost.skeleton.objects,ghost.studio.object] : ghost.skeleton.objects;
@@ -608,8 +607,6 @@ function resetCaptureExport() {
 function aim(name) {
   const { target, ...angles } = cameraPreset(name, swing.view);
   Object.assign(orbit, angles);
-  // A narrow window needs a longer view to keep the swing's width in frame.
-  orbit.distance *= Math.min(1.8, Math.max(1, 1 / camera.aspect));
   orbit.target.fromArray(target); render();
 }
 
