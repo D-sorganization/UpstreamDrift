@@ -11,6 +11,17 @@ from src.shared.python.club_fitting.club_build import FaceSetup
 from src.shared.python.club_fitting.replay_sweep import ShaftFitRecord
 
 
+def _conditions(record: ShaftFitRecord) -> tuple[object, ...]:
+    """Everything but the design point that would confound a flex difference."""
+    return (
+        record.delivery_model,
+        record.setup,
+        record.strike,
+        record.torque_limit_nm,
+        record.rom_limit_deg,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class FlexComparison:
     """Snapshot of a single fixture in input order, keyed by flex or sweep label."""
@@ -32,11 +43,11 @@ class FlexComparison:
                 raise ValueError("Expected ShaftFitRecord v2")
             # The source model is frozen but the metrics mapping is mutable.
             record = ShaftFitRecord.from_dict(source.model_dump())
-            if (
-                record.delivery_model != first.delivery_model
-                or record.setup != first.setup
-            ):
-                raise ValueError("Comparisons require a common delivery and face setup")
+            if _conditions(record) != _conditions(first):
+                raise ValueError(
+                    "Comparisons require a common delivery, face setup, strike "
+                    "and torque/ROM limits"
+                )
             row: dict[str, Any] = dict(record.metrics)
             flex = row.get("flex")
             key = row.get("label") or flex

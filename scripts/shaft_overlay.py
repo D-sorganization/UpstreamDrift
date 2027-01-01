@@ -137,10 +137,15 @@ def register_recorded_curves(
     curves: np.ndarray,
     rigid: np.ndarray,
 ) -> np.ndarray:
-    """Match the existing Video 09 legend and Senior mesh to stored flex rows."""
+    """Register saved curves, which are unnamed and in the Video 09 legend order.
+
+    Records must be in that same order; any other order would mislabel curves.
+    """
     order = comparison.indices(("X-Stiff", "Stiff", "Regular", "Senior"))
+    if order != tuple(range(len(order))):
+        raise ValueError("Records must be in the saved curve order, X-Stiff to Senior")
     if curves.shape != (len(order), 6, 3) or rigid.shape != (6, 3):
         raise ValueError(
             "Expected one six-station curve per saved flex and a rigid twin"
         )
-    return register_curves(rendered, np.stack([*(curves[i] for i in order), rigid]))
+    return register_curves(rendered, np.stack([*curves, rigid]))
