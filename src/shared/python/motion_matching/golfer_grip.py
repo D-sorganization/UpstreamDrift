@@ -173,7 +173,7 @@ def fit_golfer_grip(
     geometry = [s.geometry() for s in swings]
     if hand not in ("lead", "trail"):
         raise ValueError("expected lead or trail hand")
-    face = np.zeros(len(swings))
+    face: Array = np.zeros(len(swings))
     if hand == "lead":
         centres = np.stack([local.mean(axis=0) for _, local in geometry])
         face = _face_offsets(centres, budget)
