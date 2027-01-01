@@ -15,7 +15,7 @@ if TYPE_CHECKING:
         FullBodyMarkerKinematics,
     )
 
-from src.shared.python.motion_matching import address_knee
+from src.shared.python.motion_matching import address_girdle, address_knee
 from src.shared.python.motion_matching.arm_mirror import restart_jitter
 from src.shared.python.motion_matching.anthropometric_candidate import (
     anthropometric_candidate,
@@ -87,6 +87,8 @@ from src.shared.python.motion_matching.segment_scale_search import (
     scaled_offsets,
     search_segment_scales,
 )
+
+_log = logging.getLogger(__name__)
 
 
 def posture_summary(kin: Any, q: np.ndarray) -> dict[str, Any]:
@@ -198,20 +200,20 @@ def _knee_terms(
     }
 
 
-def best_address(
+def _address_constraints(
     lane: Lane,
     kin: FullBodyMarkerKinematics,
     base: np.ndarray,
-    *,
-    neutral: bool = False,
-    pit_weight: float = ELBOW_PIT_WEIGHT,
-) -> Any:
-    """Best address fit over the leg seeds; ``neutral`` locks the scapulae
-    and bounds the spine to a straight-torso address.
-    """
+    neutral: bool,
+    girdle_seeds: dict | None,
+) -> tuple[
+    dict[str, tuple[float, float]],
+    dict[str, float] | None,
+    dict[str, tuple[float, float]] | None,
+]:
+    """Keep model bounds while replacing incompatible neutral locks on validated links."""
     bounds = dict(lane.bounds)
     locked = None
-    axis_targets = None
     if neutral:
         locked = dict(NEUTRAL_LOCKS)
         bounds |= {
@@ -219,6 +221,43 @@ def best_address(
             for name, (lo, hi) in NEUTRAL_BOUNDS_DEG.items()
             if name in kin.coordinate_order
         }
+    girdle_prior = None
+    if girdle_seeds is not None:
+        from src.shared.python.motion_matching.wrist_scapula_rom import (
+            WRIST_SCAPULA_ROM,
+        )
+
+        girdle_prior = _static_girdle_prior(kin, base, girdle_seeds)
+        for name in girdle_prior:
+            if locked is not None:
+                locked.pop(name, None)
+            if name in lane.bounds:
+                bounds[name] = lane.bounds[name]
+            else:
+                rom = WRIST_SCAPULA_ROM[name]
+                bounds[name] = (
+                    float(np.radians(rom.lower_deg)),
+                    float(np.radians(rom.upper_deg)),
+                )
+    return bounds, locked, girdle_prior
+
+
+def best_address(
+    lane: Lane,
+    kin: FullBodyMarkerKinematics,
+    base: np.ndarray,
+    *,
+    neutral: bool = False,
+    pit_weight: float = ELBOW_PIT_WEIGHT,
+    girdle_seeds: dict | None = None,
+) -> Any:
+    """Best address fit over the leg seeds; ``neutral`` constrains the scapulae
+    and bounds the spine to a straight-torso address.
+    """
+    bounds, locked, girdle_prior = _address_constraints(
+        lane, kin, base, neutral, girdle_seeds
+    )
+    axis_targets = None
     balance = ADDRESS_BALANCE_WEIGHT if lane.anthropometric else 0.0
     if lane.anthropometric:
         bounds |= {
@@ -227,6 +266,12 @@ def best_address(
         }
         axis_targets = lane.pit_targets_for(list(range(STATIC_FRAMES)), pit_weight)
     bounds, knee_terms = _knee_terms(lane, kin, base, bounds)
+    solve_terms = dict(knee_terms)
+    if girdle_prior is not None:
+        solve_terms["posture_prior"] = {
+            **knee_terms.get("posture_prior", {}),
+            **girdle_prior,
+        }
     club_sole_weight = (
         ADDRESS_CLUB_SOLE_WEIGHT if lane_has_club_markers(lane.labels) else 0.0
     )
@@ -248,7 +293,7 @@ def best_address(
             balance_weight=balance,
             club_sole_weight=club_sole_weight,
             club_sole_clearance_m=getattr(lane, "club_sole_clearance_m", 0.0),
-            **knee_terms,
+            **solve_terms,
         )
 
     best = None
@@ -344,6 +389,86 @@ def static_offsets(
     return {label: placed.get(label, seed) for label, seed in seeds.items()}
 
 
+def _girdle_seeds(seeds: dict) -> dict | None:
+    """Missing observations use masks. Incomplete calibration is an error."""
+    required = {f"{side}Shoulder{loc}" for side in "LR" for loc in ("Top", "Back")}
+    if required.isdisjoint(seeds):
+        return None
+    if missing := required.difference(seeds):
+        raise ValueError(f"Incomplete shoulder calibration: {sorted(missing)}")
+    return seeds
+
+
+def _girdle_prior_check(
+    kin: Any, base: np.ndarray, seeds: dict
+) -> tuple[dict[str, tuple[float, float]] | None, str | None]:
+    """Return a checked girdle prior when applicable, else ``(None, reason)``."""
+    if not callable(getattr(kin, "body_poses", None)):
+        return None, "backend_missing_body_poses"
+    order = getattr(kin, "coordinate_order", None)
+    if order is None or any(name not in order for name in address_girdle.COORDINATES):
+        return None, "missing_scapular_coordinates"
+    required = {f"{side}Shoulder{loc}" for side in "LR" for loc in ("Top", "Back")}
+    if required.isdisjoint(seeds):
+        return None, "missing_shoulder_markers"
+    if missing := required.difference(seeds):
+        return None, f"incomplete_shoulder_markers:{','.join(sorted(missing))}"
+    try:
+        return _static_girdle_prior(kin, base, seeds), None
+    except ValueError as exc:
+        return None, f"incompatible_girdle_model:{exc}"
+
+
+def _girdle_prior_entry(
+    prior: dict[str, tuple[float, float]] | None, reason: str | None
+) -> dict[str, Any]:
+    """Receipt metadata entry describing whether the girdle prior was applied."""
+    if prior is None:
+        return {"applied": False, "reason": reason}
+    return {
+        "applied": True,
+        "assumed_protraction_deg": 10.0,
+    }
+
+
+def _refine_address(
+    lane: Lane,
+    kin: FullBodyMarkerKinematics,
+    q: np.ndarray,
+    seeds: dict,
+    *,
+    report: dict[str, Any] | None = None,
+) -> Any:
+    prior, reason = _girdle_prior_check(kin, q, seeds)
+    if report is not None:
+        report["girdle_prior"] = _girdle_prior_entry(prior, reason)
+    if prior is None:
+        _log.warning("Skipping girdle prior: %s", reason)
+        return lane.best_address(kin, q)
+    return best_address(lane, kin, q, girdle_seeds=seeds)
+
+
+def _static_girdle_prior(
+    kin: FullBodyMarkerKinematics, base: np.ndarray, seeds: dict
+) -> dict[str, tuple[float, float]]:
+    """Validate named segment frames before any marker placement."""
+    indices = [kin.coordinate_order.index(n) for n in address_girdle.COORDINATES]
+
+    def measure(values: address_girdle.Vector) -> address_girdle.Vector:
+        pose = base.copy()
+        pose[indices] = values
+        frames = kin.body_poses(pose, ("Spine", "Hub", "LS", "RS"))
+        angles = [
+            address_girdle.angles_deg(
+                frames["Spine"][0], frames["Hub"][1], frames[side + "S"][1], side
+            )
+            for side in "LR"
+        ]
+        return np.radians(angles).ravel()
+
+    return address_girdle.checked_address_prior(measure, seeds)
+
+
 def static_trial(
     lane: Lane,
     spec_bytes: bytes,
@@ -360,8 +485,23 @@ def static_trial(
     kin = None
     for weight in ELBOW_PIT_WEIGHTS_NEUTRAL:
         adapter, kin = lane.kinematics(spec_bytes, placed)
-        neutral = best_address(lane, kin, q, neutral=True, pit_weight=weight)
-        placed = static_offsets(lane, kin, neutral.q, placed, fixed_bodies)
+        prior, reason = _girdle_prior_check(kin, q, placed)
+        if prior is not None:
+            girdle: dict | None = placed
+            iter_fixed: Sequence[str] = (*fixed_bodies, "LScap", "RScap")
+        else:
+            _log.warning("Skipping girdle prior in static_trial: %s", reason)
+            girdle = None
+            iter_fixed = fixed_bodies
+        neutral = best_address(
+            lane,
+            kin,
+            q,
+            neutral=True,
+            pit_weight=weight,
+            girdle_seeds=girdle,
+        )
+        placed = static_offsets(lane, kin, neutral.q, placed, iter_fixed)
         q = neutral.q
     adapter, kin = lane.kinematics(spec_bytes, placed)
     if neutral is None or kin is None:
@@ -374,6 +514,8 @@ def fit_closure_from_address(
     kin: FullBodyMarkerKinematics,
     document: dict[str, Any],
     q_start: np.ndarray,
+    *,
+    girdle_seeds: dict | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Fit the dual-grip weld at the address: keep both hands on the grip
     point but release the weld's orientation, hold the trail wrist at
@@ -385,6 +527,15 @@ def fit_closure_from_address(
     club_sole_weight = (
         ADDRESS_CLUB_SOLE_WEIGHT if lane_has_club_markers(lane.labels) else 0.0
     )
+    posture_prior: dict[str, tuple[float, float]] | None = None
+    girdle_status: dict[str, Any] | None = None
+    if girdle_seeds is not None:
+        posture_prior, reason = _girdle_prior_check(kin, q_start, girdle_seeds)
+        girdle_status = _girdle_prior_entry(posture_prior, reason)
+        if posture_prior is None:
+            _log.warning(
+                "Skipping girdle prior in fit_closure_from_address: %s", reason
+            )
     fit = kin.solve_pose(
         lane.points[0],
         lane.valid[0],
@@ -399,6 +550,7 @@ def fit_closure_from_address(
         prior_weights=lane.prior_weights,
         axis_targets=lane.pit_targets_for(list(range(STATIC_FRAMES)), ELBOW_PIT_WEIGHT),
         closure_rotation_weight=0.0,
+        posture_prior=posture_prior,
         club_sole_weight=club_sole_weight,
         club_sole_clearance_m=getattr(lane, "club_sole_clearance_m", 0.0),
     )
@@ -415,12 +567,15 @@ def fit_closure_from_address(
     residual = closure_residual(
         hand_world, club_world, fitted["closure"]["placement_b"]
     )
-    return fitted, {
+    closure_report: dict[str, Any] = {
         **fitted["closure_fit"],
         "open_chain_marker_rms_m": fit.marker_rms_m,
         "trail_wrist_locked_deg": dict(TRAIL_WRIST_ADDRESS_DEG),
         "residual_at_fit_m_rad": list(residual),
     }
+    if girdle_status is not None:
+        closure_report["girdle_prior"] = girdle_status
+    return fitted, closure_report
 
 
 def elbow_pit_targets(
@@ -843,16 +998,21 @@ def _static_trial_stage(
         q_seed,
         club_fixed_bodies(inputs.fix_club_markers),
     )
-    address = lane.best_address(kin, neutral.q)
+    girdle_report: dict[str, Any] = {}
+    address = _refine_address(lane, kin, neutral.q, placed, report=girdle_report)
     report: dict[str, Any] = {
         "frames": STATIC_FRAMES,
         "neutral_fit_rms_m": neutral.marker_rms_m,
         "neutral_posture": posture_summary(kin, neutral.q),
         "marker_rms_m": address.marker_rms_m,
         "posture": posture_summary(kin, address.q),
+        **girdle_report,
     }
-    if inputs.fix_club_markers:  # recorded only when set: default receipts stay
-        report["fixed_marker_bodies"] = list(club_fixed_bodies(True))
+    held = list(club_fixed_bodies(inputs.fix_club_markers))
+    if girdle_report.get("girdle_prior", {}).get("applied"):
+        held.extend(("LScap", "RScap"))
+    if held:
+        report["fixed_marker_bodies"] = held
     if inputs.log:
         inputs.log.info(
             "static trial: neutral fit %.1f mm, address with static seeds %.1f mm",
@@ -920,7 +1080,11 @@ def solve_address_stage(inputs: AddressStageInputs) -> AddressStageResult:
 
     if inputs.fit_closure:
         hip_spec, closure_report = fit_closure_from_address(
-            lane, kin, hip_spec, address.q
+            lane,
+            kin,
+            hip_spec,
+            address.q,
+            girdle_seeds={**fixed, **seeds_all},
         )
         if inputs.hipcal_path:
             inputs.hipcal_path.write_text(
@@ -931,7 +1095,9 @@ def solve_address_stage(inputs: AddressStageInputs) -> AddressStageResult:
             hip_bytes = json.dumps(hip_spec, sort_keys=True).encode()
         lane.bounds |= wrist_bounds()
         adapter, kin = lane.kinematics(hip_bytes, {**fixed, **seeds_all})
-        address = lane.best_address(kin, address.q)
+        address = _refine_address(
+            lane, kin, address.q, {**fixed, **seeds_all}, report=address_report
+        )
         closure_report["address_rms_after_m"] = address.marker_rms_m
         address_report["closure_fit"] = closure_report
         if log:

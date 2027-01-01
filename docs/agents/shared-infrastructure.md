@@ -16,6 +16,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Data Processing Provider Boundary
    - Signal Provider Boundary
    - Motion Matching (The Big One)
+   - [Regional Trunk Replay](../../src/shared/python/motion_matching/de_leva_trunk.py) migrates a rigid v1 bundle with explicit Table 4 endpoints and assumed regional motion (#18151).
    - [Measured v2 anatomical ROM](../development/measured_rom.md)
    - Cross-Engine Pose Interchange
    - Body-Part Visualisation Toolkit

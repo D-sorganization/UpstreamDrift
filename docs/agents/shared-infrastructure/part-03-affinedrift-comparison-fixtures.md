@@ -207,6 +207,11 @@ the actuated metric and capacity model for the [affine inverse](../../../manuals
 Use [physics.shaft_contact](../../../src/shared/python/physics/shaft_contact.py)
 for [parametric hosel delivery and contact](../../research/shaft_contact.md).
 
+## Bounded Wrist Tracking
+
+Use [wrist_fd](../../../src/shared/python/motion_matching/wrist_fd.py) for
+[hold limits and grip intervals](../../physics/wrist_fd.md) in FD matching.
+
 ## Double-Pendulum Equations-of-Motion Report
 
 [eom_report](../../../src/shared/python/eom_report/__init__.py) derives closed-form
@@ -216,3 +221,9 @@ algorithm or restatement. Every printed equation is the expression the algorithm
 lambdifies. The harness fails on a changed mass, a flipped Coriolis sign and a
 workless error. Parameters are synthetic; flexible shaft, contact and muscle
 actuation are not covered. See [Equations-of-Motion Report](../../development/eom_report.md) (#18302).
+
+## Shoulder Girdle at Address
+
+Use [address_girdle](../../../src/shared/python/motion_matching/address_girdle.py)
+to measure bilateral hub-to-shoulder angles in thorax axes and check the
+neutral forward kinematics and shoulder attachments before regularizing IK.
