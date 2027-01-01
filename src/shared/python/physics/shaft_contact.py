@@ -140,9 +140,9 @@ class HoselDelivery:
         return {
             "delivery_model": self.club.delivery_model,
             "label": self.club.label,
-            "adjustment_mode": self.club.adjustment.mode,
+            "adjustment_mode": self.club.adjustment_mode,
             "address_convention": self.club.address_convention,
-            "setup_version": self.club.setup.setup_version,
+            "setup_version": self.club.setup_version,
             "contact_law": "maximum_dissipation_newton",
         }
 
@@ -164,9 +164,10 @@ class HoselDelivery:
         if u or v:
             normal = self.face_rotation @ [1, -u, v] / math.hypot(1, u, v)
         # Difference in the native frame avoids cancellation and keeps flat parity.
+        head = self.club.head
         lever = (
             np.asarray(self.face_center_m)
-            - self.club.head.cg_m
+            - head.cg_m
             + np.asarray(self.address.face_frame) @ [depth, -toe, high]
         )
         return normal, self.head_rotation @ lever, offset
