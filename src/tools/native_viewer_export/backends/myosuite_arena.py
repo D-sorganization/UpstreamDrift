@@ -46,6 +46,7 @@ class MyoSuiteArenaBackend(BuildRecorder):
     engine = "myosuite"
 
     def unavailable_reason(self) -> str | None:
+        """Why this backend cannot run here, or ``None`` when it can."""
         python = myosuite_python()
         if python is None:
             return (
@@ -73,6 +74,7 @@ class MyoSuiteArenaBackend(BuildRecorder):
         indices: Sequence[int],
         overlay: OverlayFeed | None,
     ) -> Iterator[dict[str, Image8]]:
+        """Yield one image per view for each requested swing sample index."""
         python = myosuite_python()
         if python is None:
             raise RuntimeError(

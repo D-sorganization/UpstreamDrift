@@ -123,6 +123,7 @@ class ExportJobQueue:
         return self.status(job_id)
 
     def job_ids(self) -> list[str]:
+        """Identifiers of every submitted job, in submission order."""
         with self._lock:
             return list(self._jobs)
 

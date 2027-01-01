@@ -71,6 +71,7 @@ class DrakeMeshcatBackend(BuildRecorder):
         self._appearance = scene_appearance(self._plain, settings.appearance)
 
     def unavailable_reason(self) -> str | None:
+        """Why this backend cannot run here, or ``None`` when it can."""
         if find_spec("pydrake") is None:
             return "pydrake is not installed"
         return playwright_unavailable_reason()
@@ -167,6 +168,7 @@ class DrakeMeshcatBackend(BuildRecorder):
         indices: Sequence[int],
         overlay: OverlayFeed | None,
     ) -> Iterator[dict[str, Image8]]:
+        """Yield one image per view for each requested swing sample index."""
         from src.engines.physics_engines.drake.python.src.drake_meshcat_sink import (
             DrakeMeshcatSink,
         )
