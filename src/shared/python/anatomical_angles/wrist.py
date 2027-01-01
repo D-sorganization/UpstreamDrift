@@ -289,3 +289,63 @@ def wu_wrist_frame(
     y = y / np.linalg.norm(y)
     rot = np.column_stack([x, y, np.cross(x, y)])
     return AnatomicalFrame(rot, np.asarray(origin_world, float), calibration_id)
+
+
+@dataclass(frozen=True)
+class LandmarkWrist:
+    """One paired-landmark sample and independent diagnostic flags."""
+
+    angles: WristAngles
+    centre_error_m: float
+    range_flag: bool
+
+    @property
+    def centre_flag(self) -> bool:
+        return self.centre_error_m > 0.010
+
+
+def landmark_wrist(
+    side: str,
+    *,
+    elbow: object,
+    radial: object,
+    ulnar: object,
+    index: object,
+    little: object,
+    hinge: object,
+    receipt_path: str,
+) -> LandmarkWrist:
+    """Read one world-space sample in metres. See docs/motion_pipeline/rw3_wrist.md.
+
+    Require elbow midpoint, paired styloids, index and little metacarpal
+    heads and an independently located model hinge. A grip is insufficient.
+    """
+    from dataclasses import replace
+
+    from .wrist_rom import hard_limits_rad, wrist_array
+
+    sign = SIDE_SIGN[check_side(side)][1]
+    points = [
+        wrist_array(p, "landmark") for p in (elbow, radial, ulnar, index, little, hinge)
+    ]
+    if any(p.shape != (3,) for p in points):
+        raise ValueError("Expected world XYZ for each landmark")
+    e, r, u, i, pinky, pivot = points
+    centre = (r + u) / 2
+
+    def frame(y: np.ndarray, across: np.ndarray, name: str) -> AnatomicalFrame:
+        # Cross proximal with anatomical right to obtain volar.
+        return wu_wrist_frame(side, np.cross(y, sign * across), y, centre, name)
+
+    radius = frame(e - centre, r - u, "styloids")
+    hand = frame(centre - (i + pinky) / 2, i - pinky, "metacarpals")
+    result = wrist_angles(radius, hand, side, receipt_path=receipt_path)
+    # #17982 uses radial positive. Its third column is forearm pronation,
+    # which cannot be inferred from the third wrist angle.
+    values = np.array([result.flexion_rad[0], -result.ulnar_deviation_rad[0]])
+    low, high = hard_limits_rad()[:, :2]
+    return LandmarkWrist(
+        replace(result, observability="paired_landmarks"),
+        float(np.linalg.norm(pivot - centre)),
+        not bool(np.all((low <= values) & (values <= high))),
+    )
