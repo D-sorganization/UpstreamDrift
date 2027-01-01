@@ -50,22 +50,27 @@ class PendulumSymbols:
 
     @property
     def q(self) -> sp.Matrix:
+        """Relative joint angles as a 2-vector [q1, q2]."""
         return sp.Matrix([self.q1, self.q2])
 
     @property
     def qd(self) -> sp.Matrix:
+        """Joint angular rates as a 2-vector [qd1, qd2]."""
         return sp.Matrix([self.qd1, self.qd2])
 
     @property
     def qdd(self) -> sp.Matrix:
+        """Joint angular accelerations as a 2-vector [qdd1, qdd2]."""
         return sp.Matrix([self.qdd1, self.qdd2])
 
     @property
     def tau(self) -> sp.Matrix:
+        """Applied joint torques as a 2-vector [tau1, tau2]."""
         return sp.Matrix([self.tau1, self.tau2])
 
     @property
     def arg_order(self) -> tuple[sp.Symbol, ...]:
+        """Fixed argument order shared by every lambdified evaluation."""
         return (
             self.q1,
             self.q2,
@@ -88,6 +93,7 @@ class PendulumSymbols:
 
     @property
     def by_name(self) -> dict[str, sp.Symbol]:
+        """Mapping from printed symbol name to symbol, used to reparse equations."""
         return {symbol.name: symbol for symbol in self.arg_order}
 
 
@@ -116,22 +122,28 @@ class DoublePendulumTree:
         )
 
     def velocity(self, index: int) -> sp.Matrix:
+        """Velocity of link ``index`` centre of mass from the position tree."""
         return sp.Matrix([self._dt(c) for c in self.coms[index]])
 
     def acceleration(self, index: int) -> sp.Matrix:
+        """Acceleration of link ``index`` centre of mass from the position tree."""
         return sp.Matrix([self._dt2(c) for c in self.coms[index]])
 
     def jacobian(self, index: int) -> sp.Matrix:
+        """Partial velocities of link ``index`` centre of mass (columns by q rate)."""
         s = self.symbols
         return sp.Matrix(2, 2, lambda a, r: sp.diff(self.coms[index][a], s.q[r]))
 
     def angular_velocity(self, index: int) -> sp.Expr:
+        """Angular velocity of link ``index``."""
         return self._dt(self.angles[index])
 
     def angular_acceleration(self, index: int) -> sp.Expr:
+        """Angular acceleration of link ``index``."""
         return self._dt2(self.angles[index])
 
     def partial_angular(self, index: int) -> tuple[sp.Expr, sp.Expr]:
+        """Partial angular velocities of link ``index`` with respect to q1 and q2."""
         s = self.symbols
         return (sp.diff(self.angles[index], s.q1), sp.diff(self.angles[index], s.q2))
 

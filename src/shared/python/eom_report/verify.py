@@ -14,6 +14,8 @@ from typing import Any
 import numpy as np
 import sympy as sp
 
+from src.shared.python.core.constants import GRAVITY_M_S2
+
 from .tree import EquationSet, PendulumSymbols, canonical
 
 _SEED, _SAMPLES, _TOL = 18302, 8, 1e-9
@@ -34,9 +36,11 @@ class VerificationReport:
 
     @property
     def passed(self) -> bool:
+        """True when every check passed."""
         return all(check.passed for check in self.checks)
 
     def failed(self) -> tuple[str, ...]:
+        """Names of the checks that failed."""
         return tuple(check.name for check in self.checks if not check.passed)
 
 
@@ -77,7 +81,7 @@ def _samples(symbols: PendulumSymbols) -> list[dict[sp.Symbol, float]]:
                 symbols.lc2: l2 * float(rng.uniform(0.25, 0.75)),
                 symbols.i1: float(rng.uniform(0.005, 0.05)),
                 symbols.i2: float(rng.uniform(0.005, 0.05)),
-                symbols.g: 9.80665,
+                symbols.g: GRAVITY_M_S2,
             }
         )
     return out

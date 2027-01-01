@@ -19,6 +19,8 @@ from pathlib import Path
 
 import sympy as sp
 
+from src.shared.python.core.constants import GRAVITY_M_S2
+
 from .tree import EquationSet, PendulumSymbols, build_equations
 from .verify import MutationOutcome, VerificationReport, mutation_gate, verify_equations
 
@@ -32,7 +34,7 @@ SYNTHETIC_PARAMETERS = {
     "lc2": 0.17,
     "I1": 0.056,
     "I2": 0.021,
-    "g": 9.80665,
+    "g": GRAVITY_M_S2,
 }
 SYNTHETIC_STATE = {
     "q1": 0.37,
@@ -119,6 +121,7 @@ class OutputKind(str, Enum):
 
     @property
     def label(self) -> str:
+        """Title-cased label used in LaTeX section headings."""
         return self.value.title()
 
 
