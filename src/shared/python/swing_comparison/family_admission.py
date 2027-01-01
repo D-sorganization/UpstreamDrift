@@ -35,6 +35,7 @@ class Foot(_Record):
     yaw_rad: float
 
     def violation(self, support: Support) -> str | None:
+        """Return the first contact violation for this foot, or None if admissible."""
         if not self.touching or self.force_n[2] == 0:
             return "unloaded" if any(self.force_n + self.moment_nm) else None
         cone = FrictionCone((0, 1, 2), np.eye(3), support.mu)
@@ -90,6 +91,7 @@ class Halving(_Record):
     failures: tuple[str, ...]
 
     def passes(self) -> bool:
+        """Return whether the timestep-halving report meets every tolerance."""
         return (
             not self.failures
             and self.step_s <= self.step_limit_s
