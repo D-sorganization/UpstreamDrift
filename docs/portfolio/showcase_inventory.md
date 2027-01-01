@@ -52,8 +52,8 @@ Showcase videos already published (see `README.md` and `scripts/build_readme_sho
 | | tests: `tests/unit/shared_python/test_passive_squaring.py` | callers: none found | | | | | |
 | Force-source attribution | `src/shared/python/biomechanics/force_source_attribution.py` | Source attribution via a pinned external contract | no | no | Drift share, synthetic ratio | do-not-show | Double pendulum only; not the fitted body. |
 | | tests: `tests/unit/biomechanics/test_force_source_attribution.py` | callers: scripts/research/proximal_distal_energy/run_force_source_optimization.py | | | | | |
-| PCA | `src/shared/python/analysis/pca_analysis.py` | Principal components; joint peak order | no | no | Peak order duplicates video 06 | do-not-show | The mixin is composed into StatisticalAnalyzer but its methods are never invoked under src or scripts; little meaning from one swing. |
-| | tests: `tests/unit/analysis/test_pca_analysis.py` | callers: none found | | | | | |
+| PCA | `src/shared/python/analysis/pca_analysis.py` | Principal components; joint peak order | no | no | Peak order duplicates video 06 | do-not-show | Called by the joint-loadings helper; little meaning from one swing. |
+| | tests: `tests/unit/analysis/test_pca_analysis.py` | callers: src/shared/python/analysis/pca_joint_loadings.py | | | | | |
 | Nonlinear dynamics | `src/shared/python/analysis/nonlinear_dynamics.py` | Divergence, recurrence, entropy, fractal measures | no | no | None listed | do-not-show | Not defensible on one short transient swing. The earlier missing compute_lyapunov_divergence defect is fixed on main (defined and tested). |
 | | tests: `tests/unit/analysis/test_nonlinear_dynamics.py` | callers: src/shared/python/plotting/renderers/signal.py, src/shared/python/plotting/renderers/stability.py | | | | | |
 | DTW comparison | `src/shared/python/biomechanics/swing_comparison.py` | Time-warped similarity of two swings | no | no | None listed | do-not-show | Needs a second swing. |
