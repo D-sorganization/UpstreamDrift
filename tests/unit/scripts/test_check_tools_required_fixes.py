@@ -8,6 +8,8 @@ import pytest
 
 from scripts.shared_tools import check_tools_required_fixes as fixes
 
+pytestmark = pytest.mark.unit
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _TOOLS_ROOT = _REPO_ROOT / "vendor" / "ud-tools"
 
