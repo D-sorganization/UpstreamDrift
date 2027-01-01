@@ -26,8 +26,13 @@ EDGE = 0.10
 def chest_weight(rest: Array) -> Array:
     """1 on the chest front of the rest-pose shirt (x ahead, y lateral, z up), 0 off it."""
     points = np.asarray(rest, dtype=float)
-    if points.ndim != 2 or points.shape[1:] != (3,) or not len(points):
-        raise ValueError("rest must be a non-empty (n, 3) array")
+    if (
+        points.ndim != 2
+        or points.shape[1:] != (3,)
+        or not len(points)
+        or not np.isfinite(points).all()
+    ):
+        raise ValueError("rest must be a finite non-empty (n, 3) array")
     low, high = points[:, 2].min(), points[:, 2].max()
     if not high > low:
         raise ValueError("rest shirt has no height")
@@ -113,12 +118,18 @@ TRIM = ("placket", "buttons", "crest", "crest_mark")
 
 
 def drape_frames(
-    skins: Sequence[Mapping[str, Any]], frames: Array, rest_shirt: Array
+    skins: Sequence[Mapping[str, Any]],
+    frames: Array,
+    rest_shirt: Array,
+    *,
+    rest_skin: Array | None = None,
 ) -> float:
     """Drape every posed frame in place and return the largest move, metres.
 
     ``skins`` are the render export records (name, va, vn, faces); ``frames`` is
-    (frames, vertices, 3); ``rest_shirt`` is the shirt in its rest pose.
+    (frames, vertices, 3). Rest arrays share the model bind frame and vertex
+    ordering. Skin requires ``rest_skin``: only vertices within 30 mm of the
+    bind chest may follow cloth. A posed forearm near the chest must not follow.
     """
     by_name = {s["name"]: s for s in skins}
     shirt = by_name["body_skin_shirt"]
@@ -127,6 +138,17 @@ def drape_frames(
     if len(weight) != shirt["vn"]:
         raise ValueError("rest shirt does not match the exported shirt")
     faces = np.asarray(shirt["faces"])
+    skin = by_name.get("body_skin_skin")
+    eligible = None
+    if skin is not None:
+        if (
+            rest_skin is None
+            or rest_skin.shape != (skin["vn"], 3)
+            or not np.isfinite(rest_skin).all()
+        ):
+            raise ValueError("rest_skin must match the exported skin and be finite")
+        distance, nearest = cKDTree(rest_shirt).query(rest_skin)
+        eligible = (distance < 0.03) & (weight[nearest] > 0)
     largest = 0.0
     for frame in frames:
         before = np.array(frame[start:end], dtype=float)
@@ -138,10 +160,10 @@ def drape_frames(
                 continue
             part = slice(record["va"], record["va"] + record["vn"])
             points = np.array(frame[part], dtype=float)
-            frame[part] = (
-                carry(points, before, after)
-                if name == "skin"
-                else ride(points, faces, before, after)
-            )
+            if name == "skin":
+                points[eligible] = carry(points[eligible], before, after)
+                frame[part] = points
+            else:
+                frame[part] = ride(points, faces, before, after)
         largest = max(largest, float(np.linalg.norm(after - before, axis=1).max()))
     return largest
