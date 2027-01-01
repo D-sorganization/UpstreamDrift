@@ -7,6 +7,9 @@ from scipy.spatial.transform import Rotation as Ro
 from src.shared.python.anatomical_angles.wrist_rom import evaluate_rom
 
 RB = 0.021335
+# Beyond this distance past the wrist a hand is rigid on the club (metres).
+HAND_BLEND_M = 0.025
+SEATED_TOL_M = 1e-4
 
 
 def unit(v):
@@ -67,15 +70,7 @@ class Golfer:
         }
         start = int(g.kn[0])
         s.trail = s._mean_trail_hand(start)
-        a, n = m.skin_vertadr[s.b0], m.skin_vertnum[s.b0]
-        s.V = m.skin_vert[a : a + n].astype(float)
-        s.side = {
-            q: s._bind_side(q, mesh)
-            for q, mesh in (
-                ("L", "visual_vmesh_0_lead_hand"),
-                ("R", "visual_vmesh_0_trail_hand"),
-            )
-        }
+        s.bind_hands()
         s.G = [
             i
             for i in range(m.ngeom)
@@ -86,7 +81,49 @@ class Golfer:
             and "_hand" not in m.geom(i).name
         ]
         s._unwrap_twist(start)
+        s.check_hands_seated()
         s._place_ball(contact)
+
+    def bind_hands(s):
+        """Bind the forearm skin and both grip-hand meshes to the wrist bones.
+
+        Requires ``m``, ``b0``, ``B``, ``bones`` and ``trail``; sets ``V`` and
+        ``side``. Subclasses that build their own driver call this rather than
+        estimating a pivot from the mesh, then ``check_hands_seated``.
+        """
+        m = s.m
+        a, n = m.skin_vertadr[s.b0], m.skin_vertnum[s.b0]
+        s.V = m.skin_vert[a : a + n].astype(float)
+        s.side = {
+            q: s._bind_side(q, mesh)
+            for q, mesh in (
+                ("L", "visual_vmesh_0_lead_hand"),
+                ("R", "visual_vmesh_0_trail_hand"),
+            )
+        }
+
+    def check_hands_seated(s):
+        """Require both drawn hands to stay where the model authored them on the grip.
+
+        Requires a posed model and ``last``. Leaves ``last`` unchanged.
+
+        Raises:
+            ValueError: if a hand has no vertex past the wrist blend, or one is
+                drawn more than ``SEATED_TOL_M`` from its authored club placement.
+        """
+        Rc, pc = s.d.xmat[s.club].reshape(3, 3), s.d.xpos[s.club]
+        last = dict(s.last)
+        for q in "LR":
+            z = s.side[q]
+            held = (z["hv"] - z["W"]) @ z["ax"] < -HAND_BLEND_M
+            if not held.any():
+                raise ValueError(f"{q} hand has no vertex past the wrist blend")
+            s.last[q] = None
+            gap = s.move(q, z["hv"][held]) - (z["grip"][held] @ Rc.T + pc)
+            worst = np.linalg.norm(gap, axis=1).max()
+            if not worst <= SEATED_TOL_M:
+                raise ValueError(f"{q} hand drawn {worst * 1000:.1f} mm off the grip")
+        s.last = last
 
     def _mean_trail_hand(s, start):
         """Return the trail hand pose in the club frame, averaged to impact."""
@@ -127,6 +164,7 @@ class Golfer:
         return {
             "w": w,
             "hv": (v - pv) @ Rv @ Rb.T + pb,
+            "grip": v,
             "f": m.mesh_face[a : a + n],
             "E": E,
             "W": pb,
@@ -209,7 +247,7 @@ class Golfer:
         return (
             Xw
             + Ro.from_rotvec(hand_weight[:, None] * bend).apply(arm)
-            + sst(-u / 0.025)[:, None] * offset
+            + sst(-u / HAND_BLEND_M)[:, None] * offset
         )
 
     def audit(s, path, samples):

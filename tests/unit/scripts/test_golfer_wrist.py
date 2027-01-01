@@ -97,3 +97,58 @@ def test_audit_checks_both_arms_and_fractional_samples(tmp_path, monkeypatch):
     actor.side["L"]["E"] = elbow * 1.006
     with pytest.raises(ValueError, match="0.0.*L"):
         actor.audit(report, [1.25])
+
+
+def _bound_actor(pivot_error):
+    """One lead hand on a rigid club, bound with its pivot off by ``pivot_error``."""
+    eye = np.eye(3)
+    zero = np.zeros(3)
+    elbow = np.array([0.0, 0.0, 0.283])
+    wrist = np.array([0.1, 0.2, 0.3])
+    club = Rotation.from_rotvec([0.7, 0.0, 0.0]).as_matrix()
+    grip = np.array([[0.01, 0.0, -0.06], [0.0, 0.01, -0.09]])  # authored, club frame
+    actor = Golfer.__new__(Golfer)
+    actor.club = 2
+    actor.B = {"L": (0, 1, 2), "R": (0, 1, 2)}
+    actor.last = {"L": 0.25, "R": -0.25}
+    actor.d = SimpleNamespace(
+        xpos=np.array([wrist + club @ elbow, zero, wrist]),
+        xmat=np.array([club, club, club]),
+    )
+    side = {
+        "E": elbow,
+        "W": pivot_error,
+        "ax": eye[2],
+        "Re": eye,
+        "Rv": eye,
+        "Rh": eye,
+        "ph": zero,
+        "pv": zero,
+        "hv": grip,
+        "grip": grip,
+    }
+    actor.side = {"L": side, "R": dict(side)}
+    return actor
+
+
+@pytest.mark.unit
+def test_seated_hands_keep_their_authored_grip_placement():
+    actor = _bound_actor(np.zeros(3))
+    actor.check_hands_seated()
+    assert actor.last == {"L": 0.25, "R": -0.25}
+
+
+@pytest.mark.unit
+def test_hand_pivot_away_from_the_bone_bind_is_rejected():
+    # A pivot estimated from the mesh shape shifts the whole hand off the grip.
+    with pytest.raises(ValueError, match="L hand .* off the grip"):
+        _bound_actor(np.array([0.0, 0.03, 0.02])).check_hands_seated()
+
+
+@pytest.mark.unit
+def test_hand_with_nothing_past_the_wrist_is_rejected():
+    actor = _bound_actor(np.zeros(3))
+    for side in actor.side.values():
+        side["hv"] = side["grip"] = np.array([[0.0, 0.0, 0.05]])
+    with pytest.raises(ValueError, match="no vertex"):
+        actor.check_hands_seated()

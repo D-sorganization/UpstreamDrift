@@ -51,3 +51,8 @@ deformation axis, not local skin strain. Report flexion, radial deviation and
 pronation as −WInputY, WInputX and −FInput in degrees. The shared #17982
 engineering envelope flags any axis excess or coupled Q above one.
 Outliers remain visible. No fitting, joint limits or dynamics are changed.
+
+A renderer that subclasses `Golfer` must bind through `bind_hands()` and then call
+`check_hands_seated()`. A pivot guessed from the hand mesh, instead of the hand
+bone bind origin, shifts each whole hand off the grip by a different amount: the
+fingers stop wrapping it and the hands separate.
