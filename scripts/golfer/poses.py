@@ -46,7 +46,7 @@ class Golfer:
     """A golfer posed from the kinematic driver."""
 
     last: dict[str, float | None]
-    info: tuple[float, float]
+    info: tuple[np.floating | float, np.floating | float]
 
     def __init__(s, g, contact):
         """Bind the skin to driver ``g`` and place the ball at sample ``contact``."""
