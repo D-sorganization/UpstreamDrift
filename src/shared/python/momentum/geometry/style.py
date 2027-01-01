@@ -78,4 +78,5 @@ def ring_radius(magnitude: float, h_ref: float) -> float:
 
 
 def tube_radius(radius: float) -> float:
+    """Torus tube radius in metres, floored so small rings stay visible."""
     return max(0.16 * radius, 0.012)

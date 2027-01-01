@@ -1,6 +1,7 @@
 """Torus (#18491), tornado and gear stack (#18492) built from payload fields."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -10,6 +11,30 @@ from . import style
 from .mesh import Mesh, arrow, circle, cone, ring_mesh, tube, unit
 
 STACK_ORDER = ("legs", "hips", "torso", "arms", "club")
+
+
+@dataclass(frozen=True)
+class RingLook:
+    """How one ring is drawn; ``teeth > 0`` turns the torus into a gear."""
+
+    estimated: bool = False
+    determinable: bool = True
+    teeth: int = 0
+    theme: str = "default"
+
+
+@dataclass(frozen=True)
+class StackLayout:
+    """Which rings a stack holds and how they are arranged."""
+
+    kind: str = "tornado"
+    mode: str = "system_com"
+    order: Sequence[str] = STACK_ORDER
+    spacing: float = 0.34
+
+    def __post_init__(self) -> None:
+        if self.kind not in ("tornado", "gears"):
+            raise ValueError("kind must be 'tornado' or 'gears'")
 
 
 def _chevrons(
@@ -45,10 +70,7 @@ def torus_glyph(
     group: str,
     phase: float,
     *,
-    estimated: bool = False,
-    determinable: bool = True,
-    teeth: int = 0,
-    theme: str = "default",
+    look: RingLook = RingLook(),
 ) -> list[Mesh]:
     """Ring, direction arrows and axis arrow for one group's angular momentum.
 
@@ -63,9 +85,11 @@ def torus_glyph(
     fraction = magnitude / h_ref
     faded = fraction < style.FADE_FRACTION or angular.axis_held
     alpha = 0.3 if faded else 1.0
-    color = style.shade(style.group_color(group, theme), fraction)
+    color = style.shade(style.group_color(group, look.theme), fraction)
     middle = np.asarray(centre, float)
-    parts = [ring_mesh(middle, axis, radius, color, phase, teeth=teeth, opacity=alpha)]
+    parts = [
+        ring_mesh(middle, axis, radius, color, phase, teeth=look.teeth, opacity=alpha)
+    ]
     reach = axis * (0.8 * radius + 0.08)
     parts += arrow(
         middle - 0.3 * reach,
@@ -76,12 +100,12 @@ def torus_glyph(
         role="axis",
     )
     parts += _chevrons(middle, axis, radius, thick, angular.trend, phase)
-    if estimated:
+    if look.estimated:
         for k in range(12):
             angles = k * np.pi / 6 + np.linspace(0, np.pi / 12, 5)
             path = circle(middle, axis, radius + 3.0 * thick, angles)
             parts.append(tube(path, 0.004, style.DASH_COLOR, role="dashed", sides=6))
-    if not determinable:
+    if not look.determinable:
         for angle in np.linspace(0, 2 * np.pi, 24, endpoint=False):
             ends = [
                 circle(middle, axis, radius - thick, [angle])[0],
@@ -99,10 +123,7 @@ def stack_glyphs(
     h_ref: float,
     base: ArrayLike,
     *,
-    kind: str = "tornado",
-    mode: str = "system_com",
-    order: Sequence[str] = STACK_ORDER,
-    spacing: float = 0.34,
+    layout: StackLayout = StackLayout(),
     phase: float = 0.0,
     theme: str = "default",
 ) -> list[Mesh]:
@@ -111,12 +132,13 @@ def stack_glyphs(
     Each ring tilts to its own momentum axis. A group with no momentum keeps its
     level empty. The top ring is the vector sum, so ring sizes do not add up.
     """
-    if kind not in ("tornado", "gears"):
-        raise ValueError("kind must be 'tornado' or 'gears'")
-    levels = [(name, frame.groups[name]) for name in order] + [("whole", frame.whole)]
+    levels = [(name, frame.groups[name]) for name in layout.order]
+    levels.append(("whole", frame.whole))
     centres = [
-        np.asarray(base, float) + (0.0, 0.0, spacing * i) for i in range(len(levels))
+        np.asarray(base, float) + (0.0, 0.0, layout.spacing * i)
+        for i in range(len(levels))
     ]
+    look = RingLook(teeth=16 if layout.kind == "gears" else 0, theme=theme)
     parts = [
         tube(
             centres,
@@ -128,14 +150,12 @@ def stack_glyphs(
     ]
     for centre, (name, group) in zip(centres, levels, strict=True):
         parts += torus_glyph(
-            group.angular[mode],
+            group.angular[layout.mode],
             h_ref,
             centre,
             name,
             phase,
-            estimated=group.estimated,
-            teeth=16 if kind == "gears" else 0,
-            theme=theme,
+            look=replace(look, estimated=group.estimated),
         )
     return parts
 
