@@ -75,6 +75,7 @@ def copy_receipt(source: Path, folder: Path, part: str) -> None:
 
 
 def main(argv: Sequence[str]) -> int:
+    """Run the manifest CLI to write, copy, or check package receipts."""
     command, args = (argv[0], argv[1:]) if argv else ("", argv)
     if command == "receipt" and len(args) >= 5:
         folder, part, fit, club, *golfer = args

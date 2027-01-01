@@ -8,6 +8,8 @@ import pytest
 
 from scripts.showcase_package import manifest
 
+pytestmark = pytest.mark.unit
+
 
 def receipt(root, part, **change):
     values = {"part": part, "fit": "aa", "club": "iron", "golfer": "g1"} | change
