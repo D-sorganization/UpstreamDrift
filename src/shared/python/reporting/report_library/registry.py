@@ -36,6 +36,10 @@ class ValidatorSpec:
     name: str
     tolerance: Tolerance
 
+    @property
+    def tolerance_absolute(self) -> float:
+        return self.tolerance.absolute
+
     def to_dict(self) -> dict[str, Any]:
         return {"name": self.name, "tolerance": self.tolerance.to_dict()}
 

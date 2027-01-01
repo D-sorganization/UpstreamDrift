@@ -312,7 +312,7 @@ def build_package(request: Mapping[str, Any], *, base_dir: Path) -> dict[str, An
     variance = max(
         _max_abs_diff(first[k], second[k]) for k in first if k.endswith(".csv")
     )
-    tolerance = entry.validator.tolerance.absolute
+    tolerance = entry.validator.tolerance_absolute
     manifest: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "report_data_contract_version": REPORT_DATA_CONTRACT_VERSION,
