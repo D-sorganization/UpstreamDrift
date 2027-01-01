@@ -14,6 +14,13 @@ Array = NDArray[np.float64]
 RADIUS_M = 0.021335
 
 
+def _club(name: object) -> str:
+    aliases = {"driver": "driver", "iron7": "iron7", "7-iron": "iron7", "iron": "iron7"}
+    if not isinstance(name, str) or name.strip().casefold() not in aliases:
+        raise ValueError("Unknown club")
+    return aliases[name.strip().casefold()]
+
+
 @dataclass(frozen=True)
 class SwingEvidence:
     """World positions are metres, Z up. Shoulder rows are protraction, elevation."""
@@ -85,12 +92,15 @@ def check_swing(e: SwingEvidence) -> dict[str, float]:
 
 def record_source(registry: Path, clip: str, club: str, bundle: Path) -> str:
     """Pin each club to one immutable input within a serial package build."""
+    club = _club(club)
     if not clip.strip() or not club.strip() or not bundle.stat().st_size:
         raise ValueError("Missing clip, club or source")
     digest = _digest(bundle)
     sources = (
         json.loads(registry.read_text(encoding="utf-8")) if registry.exists() else {}
     )
+    if any(name != _club(name) for name in sources):
+        raise ValueError("Noncanonical club in motion source registry; rebuild package")
     entry = sources.setdefault(club, {"sha256": digest, "clips": {}})
     if entry["sha256"] != digest:
         raise ValueError(f"Motion source mismatch for {club} in {clip}")
@@ -106,7 +116,9 @@ def fitted_track(
 ) -> Array:
     """Map a matched chain to scalar model coordinates without solving a second shaft."""
     description = spec.get("club")
-    if not isinstance(description, dict) or description.get("name") != club:
+    if not isinstance(description, dict) or _club(description.get("name")) != _club(
+        club
+    ):
         raise ValueError("Unexpected club")
     shaft = description.get("shaft")
     if not isinstance(shaft, dict) or shaft.get("model") != "chain":
@@ -128,6 +140,35 @@ def fitted_track(
     return values[:, [order.index(name) for name in model_order]]
 
 
+def _check_source(path: Path, club: str, evidence: SwingEvidence) -> None:
+    """Validate the decoded bundle before recording any render-source identity."""
+    from src.shared.python.motion_matching.same_input.bundle import InputBundle
+
+    try:
+        source = InputBundle.load(path)
+    except (OSError, KeyError, TypeError) as error:
+        raise ValueError("Invalid fitted motion bundle") from error
+    labels = (
+        source.reference_engine,
+        source.provenance.get("source_kind", ""),
+        source.provenance.get("replay_mode", ""),
+    )
+    if (
+        not source.reference_engine.strip()
+        or not source.provenance
+        or any("demo" in str(label).casefold() for label in labels)
+    ):
+        raise ValueError("Missing fitted provenance or demo source")
+    fitted_track(
+        json.loads(source.spec_bytes),
+        source.reference_q,
+        club,
+        list(source.coordinate_order),
+    )
+    if len(source.reference_q) != len(evidence.grip_m) or source.dt_s != evidence.dt_s:
+        raise ValueError("Motion bundle clock differs from evidence")
+
+
 def _check_ball(
     club: str, frames: list[dict[str, object]], evidence: SwingEvidence
 ) -> None:
@@ -141,7 +182,7 @@ def _check_ball(
     tee = evidence.tee_m
     if club == "driver" and not 0.035 - 1e-6 <= tee <= 0.055 + 1e-6:
         raise ValueError("Driver tee outside address band")
-    if club in {"iron7", "7-iron", "iron"} and abs(tee) > 1e-6:
+    if club == "iron7" and abs(tee) > 1e-6:
         raise ValueError("Iron ball must rest on turf")
 
 
@@ -157,6 +198,7 @@ def admit_timeline(work: Path, key: str) -> None:
         for k in ("bundle", "club", "sha256")
     ):
         raise ValueError("Missing motion evidence for swing")
+    club = _club(motion["club"])
     bundle = work / motion["bundle"]
     path = work / f"quality_{key}.npz"
     with np.load(path, allow_pickle=False) as z:
@@ -182,8 +224,9 @@ def admit_timeline(work: Path, key: str) -> None:
             float(z["tee_m"]),
         )
         check_swing(e)
-        _check_ball(motion["club"], data["frames"], e)
-    record_source(work / "motion_sources.json", key, motion["club"], bundle)
+        _check_ball(club, data["frames"], e)
+        _check_source(bundle, club, e)
+    record_source(work / "motion_sources.json", key, club, bundle)
 
 
 def _digest(path: Path) -> str:
@@ -195,15 +238,17 @@ def seal_timeline(
     work: Path, key: str, club: str, bundle: Path, evidence: SwingEvidence
 ) -> None:
     """Bind a checked motion and exact exported assets to a serial render job."""
+    club = _club(club)
     check_swing(evidence)
     timeline = work / f"tl_{key}.json"
     data = json.loads(timeline.read_text(encoding="utf-8"))
     _check_ball(club, data["frames"], evidence)
+    _check_source(bundle, club, evidence)
     if any(any((work / f"{prefix}_{key}").glob("*/*.png")) for prefix in ("fr", "ks")):
         if "motion" not in data:
             raise ValueError("Existing frames have no motion evidence")
         admit_timeline(work, key)
-        if data["motion"]["club"] != club or data["motion"]["sha256"] != _digest(
+        if _club(data["motion"]["club"]) != club or data["motion"]["sha256"] != _digest(
             bundle
         ):
             raise ValueError("Existing frames belong to another source")

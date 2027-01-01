@@ -1,6 +1,8 @@
 """Synthetic render admission checks. No capture data required."""
 
 from dataclasses import asdict
+import hashlib
+import json
 
 import numpy as np
 import pytest
@@ -8,6 +10,31 @@ import pytest
 from scripts.showcase_frames.quality import SwingEvidence, check_swing, record_source
 
 pytestmark = pytest.mark.unit
+
+
+def fitted_bundle(
+    path, club="driver", model="chain", populated=True, engine="synthetic"
+):
+    from src.shared.python.motion_matching.same_input.bundle import InputBundle
+
+    spec = {
+        "coordinate_order": ["bend", "hip"],
+        "club": {"name": club, "shaft": {"model": model, "coordinates": ["bend"]}},
+    }
+    q = np.full((101, 2), 0.01 if populated else 0.0)
+    InputBundle(
+        spec_bytes=json.dumps(spec).encode(),
+        coordinate_order=("bend", "hip"),
+        dt_s=0.001,
+        q0=q[0],
+        v0=np.zeros(2),
+        efforts=np.zeros((100, 2)),
+        reference_q=q,
+        reference_v=np.zeros_like(q),
+        reference_engine=engine,
+        provenance={"source_kind": "synthetic", "purpose": "unit test"},
+    ).save(path)
+    return path
 
 
 def swing() -> SwingEvidence:
@@ -114,7 +141,8 @@ def test_admission_binds_exact_files(tmp_path):
     import json
 
     bundle = tmp_path / "fit.npz"
-    bundle.write_bytes(b"motion")
+    fitted_bundle(bundle)
+    original = bundle.read_bytes()
     (tmp_path / "tl_test.json").write_text(
         json.dumps({"frames": [{"ball": [0, 0, 0.06]}]})
     )
@@ -126,7 +154,7 @@ def test_admission_binds_exact_files(tmp_path):
     bundle.write_bytes(b"changed")
     with pytest.raises(ValueError, match="source"):
         admit_timeline(tmp_path, "test")
-    bundle.write_bytes(b"motion")
+    bundle.write_bytes(original)
     mesh.write_bytes(b"changed")
     with pytest.raises(ValueError, match="mesh"):
         admit_timeline(tmp_path, "test")
@@ -137,7 +165,7 @@ def test_rejects_stale_frames(tmp_path):
     from scripts.showcase_frames.quality import seal_timeline, admit_timeline
 
     bundle = tmp_path / "fit.npz"
-    bundle.write_bytes(b"new")
+    fitted_bundle(bundle)
     (tmp_path / "tl_player.json").write_text(
         json.dumps({"frames": [{"ball": [0, 0, 0.06]}]})
     )
@@ -163,3 +191,136 @@ def test_timeline_must_show_checked_ball(tmp_path, club, z):
         (tmp_path / file).write_bytes(b"data")
     with pytest.raises(ValueError, match="ball|tee"):
         seal_timeline(tmp_path, "s", club, tmp_path / "fit.npz", swing())
+
+
+def render_files(work):
+    (work / "tl_test.json").write_text(json.dumps({"frames": [{"ball": [0, 0, 0.06]}]}))
+    (work / "static_test.json").write_text("{}")
+    (work / "mesh_test.npz").write_bytes(b"synthetic mesh")
+    return work / "fit.npz"
+
+
+def render_inputs(work):
+    return fitted_bundle(render_files(work))
+
+
+def test_sealing_rejects_demo_archive(tmp_path):
+    from scripts.showcase_frames.quality import seal_timeline
+
+    bundle = render_files(tmp_path)
+    np.savez(bundle, demo=np.zeros((101, 2)))
+    with pytest.raises(ValueError, match="bundle"):
+        seal_timeline(tmp_path, "test", "driver", bundle, swing())
+    assert not (tmp_path / "motion_sources.json").exists()
+
+
+@pytest.mark.parametrize("entry", ["seal", "admit"])
+@pytest.mark.parametrize(
+    "defect",
+    ["rigid", "unpopulated", "wrong_club", "demo", "schema", "clock", "provenance"],
+)
+def test_public_admission_validates_bundle_contents(tmp_path, entry, defect):
+    from scripts.showcase_frames.quality import admit_timeline, seal_timeline
+
+    bundle = render_inputs(tmp_path)
+    seal_timeline(tmp_path, "test", "driver", bundle, swing())
+    fitted_bundle(
+        bundle,
+        club="iron7" if defect == "wrong_club" else "driver",
+        model="rigid" if defect == "rigid" else "chain",
+        populated=defect != "unpopulated",
+        engine="demo" if defect == "demo" else "synthetic",
+    )
+    if defect in {"schema", "clock", "provenance"}:
+        with np.load(bundle, allow_pickle=False) as archive:
+            arrays = dict(archive)
+        manifest = json.loads(str(arrays["manifest"]))
+        if defect == "schema":
+            manifest["schema"] = "unsupported"
+        elif defect == "clock":
+            manifest["dt_s"] = 0.002
+            manifest["policy"]["effort_hold_dt_s"] = 0.002
+        else:
+            manifest["provenance"] = {}
+        arrays["manifest"] = np.array(json.dumps(manifest))
+        np.savez(bundle, **arrays)
+    # Rebind every digest so identity checks alone cannot reject the substitute.
+    digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    timeline = tmp_path / "tl_test.json"
+    data = json.loads(timeline.read_text())
+    data["motion"]["sha256"] = digest
+    timeline.write_text(json.dumps(data))
+    with np.load(tmp_path / "quality_test.npz", allow_pickle=False) as archive:
+        quality = dict(archive)
+    quality.update(
+        source=digest, timeline=hashlib.sha256(timeline.read_bytes()).hexdigest()
+    )
+    np.savez(tmp_path / "quality_test.npz", **quality)
+    (tmp_path / "motion_sources.json").unlink()
+    with pytest.raises(ValueError, match="shaft|club|demo|schema|clock|provenance"):
+        if entry == "seal":
+            seal_timeline(tmp_path, "test", "driver", bundle, swing())
+        else:
+            admit_timeline(tmp_path, "test")
+    assert not (tmp_path / "motion_sources.json").exists()
+
+
+@pytest.mark.parametrize("entry", ["seal", "admit"])
+@pytest.mark.parametrize("club", ["Driver", "DRIVER", "putter"])
+def test_club_spelling_cannot_bypass_tee_check(tmp_path, club, entry):
+    from scripts.showcase_frames.quality import admit_timeline, seal_timeline
+
+    bundle = render_files(tmp_path)
+    bundle.write_bytes(b"unused before ball checks")
+    values = asdict(swing())
+    for field in ("ball_m", "face_m", "address_face_m"):
+        values[field][2] = 0.021335
+    values["tee_m"] = 0.0
+    digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    (tmp_path / "tl_test.json").write_text(
+        json.dumps(
+            {
+                "frames": [{"ball": [0, 0, 0.021335]}],
+                "motion": {"club": club, "bundle": str(bundle), "sha256": digest},
+            }
+        )
+    )
+    np.savez(
+        tmp_path / "quality_test.npz",
+        **values,
+        source=digest,
+        mesh=hashlib.sha256((tmp_path / "mesh_test.npz").read_bytes()).hexdigest(),
+        timeline=hashlib.sha256((tmp_path / "tl_test.json").read_bytes()).hexdigest(),
+        static=hashlib.sha256((tmp_path / "static_test.json").read_bytes()).hexdigest(),
+    )
+    with pytest.raises(ValueError, match="tee|club"):
+        if entry == "seal":
+            seal_timeline(tmp_path, "test", club, bundle, SwingEvidence(**values))
+        else:
+            admit_timeline(tmp_path, "test")
+
+
+def test_legacy_alias_registry_cannot_hide_another_source(tmp_path):
+    source = tmp_path / "source.npz"
+    source.write_bytes(b"new")
+    registry = tmp_path / "motion_sources.json"
+    registry.write_text(json.dumps({"Driver": {"sha256": "old", "clips": {}}}))
+    before = registry.read_bytes()
+    with pytest.raises(ValueError, match="club|source"):
+        record_source(registry, "clip", "driver", source)
+    assert registry.read_bytes() == before
+
+
+def test_club_aliases_share_registry_and_canonical_identity(tmp_path):
+    from scripts.showcase_frames.quality import admit_timeline, seal_timeline
+
+    bundle = render_inputs(tmp_path)
+    seal_timeline(tmp_path, "test", " Driver ", bundle, swing())
+    admit_timeline(tmp_path, "test")
+    assert (
+        json.loads((tmp_path / "tl_test.json").read_text())["motion"]["club"]
+        == "driver"
+    )
+    bundle.write_bytes(b"different source")
+    with pytest.raises(ValueError, match="source"):
+        record_source(tmp_path / "motion_sources.json", "other", "DRIVER", bundle)

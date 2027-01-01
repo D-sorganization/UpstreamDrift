@@ -36,6 +36,22 @@ a replay. An alternate flex needs independent evidence.
    paths, manifests and evidence private. A digest proves file identity,
    not the accuracy of submitted FK.
 
+Both sealing and admission decode the source using the shared
+`InputBundle.load` validator, then enforce `fitted_track` against that bundle's
+own coordinate order. A valid digest cannot admit an unsupported schema, rigid
+shaft, empty bend track, wrong club, missing provenance or declared demo. The
+bundle's native sample count and time step must match the submitted evidence.
+Provenance labels and populated coordinates are screening evidence, not proof
+that a real capture was fitted or that the submitted FK is accurate.
+
+Club names are case-insensitive and trimmed. `iron`, `7-iron` and `iron7` share
+the canonical `iron7` identity; `driver` is the other supported club. Unknown
+names are rejected before placement checks or registry writes. New timelines
+and registry keys use canonical names. Re-export older packages whose registry
+contains alias keys; they are rejected rather than silently sharing two inputs.
+Admission runs on the original assets before the deforming-tube staging from
+#18278, preserving both source screening and continuous-shaft replay.
+
 ## Screening Limits and References
 
 - Require bilateral forward protraction up to 45° and elevation within
