@@ -93,13 +93,13 @@ export function BallSpinImpactPanel({ readout }: { readout: SpinReadout }) {
             ))}
           </dl>
         </div>
-        <p className="mt-3 text-[11px] text-gray-400">Axis tilt and spin rate are the committed launch conditions sent to the flight models that drew this trajectory.</p>
+        <p className="mt-3 text-xs text-gray-400">Axis tilt and spin rate are the committed launch conditions sent to the flight models that drew this trajectory.</p>
       </div>
 
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Impact Compression</h3>
-          <span data-testid="compression-illustrative-badge" className="px-2 py-0.5 rounded bg-amber-900/60 text-amber-300 text-[10px] font-semibold uppercase tracking-wide">Illustrative</span>
+          <span data-testid="compression-illustrative-badge" className="px-2 py-0.5 rounded bg-amber-900/60 text-amber-300 text-xs font-semibold uppercase tracking-wide">Illustrative</span>
         </div>
         <svg
           viewBox="0 0 300 150"
@@ -125,7 +125,7 @@ export function BallSpinImpactPanel({ readout }: { readout: SpinReadout }) {
           )}
         </svg>
         <p className="mt-2 text-xs text-gray-300" data-testid="impact-phase-label">Phase: {IMPACT_PHASE_LABELS[impact.phase]}</p>
-        <p className="mt-1 text-[11px] text-gray-400">Illustrative ball compression: schematic deformation and contact timing, not from a validated contact model.</p>
+        <p className="mt-1 text-xs text-gray-400">Illustrative ball compression: schematic deformation and contact timing, not from a validated contact model.</p>
       </div>
     </section>
   );
