@@ -286,15 +286,29 @@ class _Unavailable(ValueError):
 
 
 def _reference(data: PlotData) -> Built:
+    """Compare scalar angles only when resolved axes and label order agree."""
     spread = {"tour_low_deg", "tour_high_deg"} <= set(data.channels)
     others: tuple[str, ...] = ("tour_mean_deg",)
     if spread:
         others += ("tour_low_deg", "tour_high_deg")
     shape = np.shape(data.channels["swing_deg"])
+    swing = data.columns("swing_deg")
+    labels = data.labels.get("swing_deg", ("",))
+    if swing.shape[2] != 1:
+        raise _Unavailable("swing_deg must have one scalar component per angle")
+    reference: dict[str, Array] = {}
     for name in others:
         if np.shape(data.channels[name]) != shape:
             raise _Unavailable(f"{name} does not match the shape of swing_deg")
-    swing, mean = data.columns("swing_deg"), data.columns("tour_mean_deg")
+        values = data.columns(name)
+        if values.shape != swing.shape:
+            raise _Unavailable(f"{name} does not match the resolved axes of swing_deg")
+        if data.labels.get(name, ("",)) != labels:
+            raise _Unavailable(
+                f"{name} does not match the labels and order of swing_deg"
+            )
+        reference[name] = values
+    mean = reference["tour_mean_deg"]
     x = data.from_impact()
     panels = []
     for i, label in enumerate(data.labels.get("swing_deg", ("angle",))):
@@ -302,9 +316,7 @@ def _reference(data: PlotData) -> Built:
             Line("This swing", x, swing[:, i, 0]),
             Line("Reference", x, mean[:, i, 0], 1),
         ]
-        edges = [
-            data.columns(f"tour_{k}_deg")[:, i, 0] for k in ("low", "high") if spread
-        ]
+        edges = [reference[f"tour_{k}_deg"][:, i, 0] for k in ("low", "high") if spread]
         band = (x, edges[0], edges[1]) if spread else None
         panels.append(Panel(label.title(), "deg", lines, band))
     missing = "The reference has no spread data, so no band is drawn."
