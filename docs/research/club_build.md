@@ -79,7 +79,7 @@ along +Y. A vertical shaft cannot determine this turn. Neither fixture uses
 a fitted loft-to-yaw ratio. Lie is the acute inclination to ground. Loft and
 face angle are the elevation and azimuth of the mounted face normal in degrees.
 
-Run `python3 -m pytest tests/unit/club_data/test_address.py`. The synthetic
+Run `python3 -m pytest tests/unit/club_data/test_club_address.py`. The synthetic
 half-turn sends Y to (1,2,−2)/3. This implies a square-fixture pitch of
 atan(1/4) and a soled yaw of atan(1/2). The level legacy +Y bore gives zero
 lie. These are bench conventions without a contact-pressure or turf model.
