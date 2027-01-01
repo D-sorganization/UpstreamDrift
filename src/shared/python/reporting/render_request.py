@@ -313,11 +313,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             known_feature_ids=known_feature_ids,
         )
     except RenderRequestError as error:
-        print(f"invalid render request: {error}", file=sys.stderr)  # noqa: T201
+        sys.stderr.write(f"invalid render request: {error}\n")
         return 2
-    print(  # noqa: T201
+    sys.stdout.write(
         f"ok source={request.source} preset={request.preset} "
-        f"profile={request.profile} features={','.join(request.feature_ids)}"
+        f"profile={request.profile} features={','.join(request.feature_ids)}\n"
     )
     return 0
 
