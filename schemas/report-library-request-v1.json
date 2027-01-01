@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/report_library/report-library-request-v1.json",
+  "title": "Report Library Core Request",
+  "description": "The one versioned request/result envelope shared by every client of the headless core (#18326, #18328). Clients send JSON; dispatch() returns the same envelope shape with result. This is the core boundary, not the GUI render-request preset schema of #18327.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "operation"],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "operation": {
+      "enum": ["list_features", "validate_options", "build", "verify", "status", "read_ledger"]
+    },
+    "feature_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "options": { "type": "object" },
+    "consent_record": { "$ref": "#/$defs/consent" },
+    "inputs": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/channel" }
+    },
+    "package_dir": { "type": "string", "pattern": "\\S" },
+    "ledger_path": { "type": "string", "pattern": "\\S" },
+    "recorded_utc": { "type": "string", "pattern": "\\S" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "operation": { "const": "validate_options" } }, "required": ["operation"] },
+      "then": { "required": ["feature_id"] }
+    },
+    {
+      "if": { "properties": { "operation": { "const": "build" } }, "required": ["operation"] },
+      "then": { "required": ["feature_id", "inputs", "package_dir", "ledger_path"] }
+    },
+    {
+      "if": { "properties": { "operation": { "const": "verify" } }, "required": ["operation"] },
+      "then": { "required": ["package_dir", "ledger_path"] }
+    },
+    {
+      "if": { "properties": { "operation": { "const": "status" } }, "required": ["operation"] },
+      "then": { "required": ["package_dir"] }
+    },
+    {
+      "if": { "properties": { "operation": { "const": "read_ledger" } }, "required": ["operation"] },
+      "then": { "required": ["ledger_path"] }
+    }
+  ],
+  "$defs": {
+    "consent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["consent_id", "granted", "scope"],
+      "properties": {
+        "consent_id": { "type": "string", "pattern": "\\S" },
+        "granted": { "const": true },
+        "scope": { "const": "report_build" },
+        "recorded_utc": { "type": "string", "pattern": "\\S" }
+      }
+    },
+    "channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["time_s", "values", "units", "frame", "source_class"],
+      "properties": {
+        "time_s": { "type": "array", "items": { "type": "number" }, "minItems": 2 },
+        "values": { "type": "array", "items": { "type": "number" }, "minItems": 2 },
+        "units": { "type": "string", "pattern": "\\S" },
+        "frame": { "type": "string", "pattern": "\\S" },
+        "source_class": { "const": "synthetic" }
+      }
+    }
+  }
+}

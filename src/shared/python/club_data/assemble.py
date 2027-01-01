@@ -10,7 +10,7 @@ from typing import Any, NoReturn, Protocol, runtime_checkable
 
 import numpy as np
 
-from src.shared.python.club_data.address import Address, solve_address
+from src.shared.python.club_data.address import Address, MountedHead, solve_address
 
 logger = logging.getLogger(__name__)
 
@@ -152,13 +152,15 @@ class AssembledClub:
     moi_butt_kg_m2: float
     moi_head_butt_kg_m2: float
     address: Address | None = None
+    mounted_head: MountedHead | None = None
 
     def __eq__(self, other: object) -> bool:
         """Compare scalar fields and read-only profile arrays element-wise."""
         if not isinstance(other, AssembledClub):
             return NotImplemented
         if (
-            self.address != other.address
+            self.mounted_head != other.mounted_head
+            or self.address != other.address
             or self.build_id != other.build_id
             or self.swingweight_code != other.swingweight_code
         ):
@@ -367,6 +369,7 @@ def assemble(build: ClubBuildLike) -> AssembledClub:
 
     # Older axial-only builds have no face or bore fixture.
     address = None
+    mounted_head = None
     setup = getattr(build, "setup", None)
     if setup is not None:
         address = solve_address(
@@ -377,6 +380,7 @@ def assemble(build: ClubBuildLike) -> AssembledClub:
             sole_z_m=head.sole_z_m,
             face_frame=setup.face_frame,
         )
+        mounted_head = address.mount_head(head.mass_kg, head.cg_m, head.inertia_kg_m2)
         head = hosel
 
     trimmed_len, s_arr, ei_arr, gj_arr, rho_arr = _trimmed_profiles(build, shaft)
@@ -426,6 +430,7 @@ def assemble(build: ClubBuildLike) -> AssembledClub:
     return AssembledClub(
         build_id=build_id,
         address=address,
+        mounted_head=mounted_head,
         trimmed_length_m=trimmed_len,
         s_m=s_arr,
         ei_nm2=ei_arr,
@@ -466,7 +471,8 @@ def verify_assembled_club(
         _fail("candidate must be AssembledClub", "FORGED_OR_MISMATCHED_RECORD")
     expected = assemble(build)
     if (
-        candidate.address != expected.address
+        candidate.mounted_head != expected.mounted_head
+        or candidate.address != expected.address
         or candidate.build_id != expected.build_id
         or candidate.swingweight_code != expected.swingweight_code
     ):

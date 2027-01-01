@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +143,46 @@ def test_the_joint_carrier_is_reported_apart_from_the_anatomy() -> None:
     assert audit.carrier_mass_kg == pytest.approx(sum(_solids(document, "joint")))
     assert audit.carrier_mass_kg > 0.0
     assert "joint" not in audit.segment_mass_kg
+
+
+@pytest.mark.parametrize("audit", [audit_trunk_girdle_mass, audit_trunk_girdle_volume])
+@pytest.mark.parametrize("suffix", ["pelvis", "middle_trunk", "upper_trunk"])
+@pytest.mark.parametrize("change", ["move", "move_and_rename", "foreign_prefix"])
+def test_unchanged_mass_cannot_hide_a_trunk_solid_in_the_wrong_frame(
+    audit: Callable[..., object], suffix: str, change: str
+) -> None:
+    document = copy.deepcopy(_compose(GIRDLE_MASS_FROM_UPPER_TRUNK))
+    assert audit_trunk_girdle_mass(document).within_tolerance
+    bodies = {b["name"].rsplit("/", 1)[-1]: b for b in document["bodies"]}
+    source, target = bodies["COMRod"], bodies["LowerTorso"]
+    if suffix == "pelvis":
+        source, target = target, source
+    solid = next(s for s in source["solids"] if s["name"].endswith("/" + suffix))
+    old = solid["name"]
+    if change != "foreign_prefix":
+        source["solids"].remove(solid)
+        target["solids"].append(solid)
+    if change != "move":
+        owner = (
+            target["name"] if change == "move_and_rename" else "other/" + source["name"]
+        )
+        solid["name"] = f"{owner}/{suffix}"
+        shapes = document["visual_hints"]["shapes"]
+        shapes[solid["name"]] = shapes.pop(old)
+
+    with pytest.raises(ValueError, match=suffix):
+        audit(document)
+
+
+@pytest.mark.parametrize("audit", [audit_trunk_girdle_mass, audit_trunk_girdle_volume])
+@pytest.mark.parametrize("joint", [{}, True, None, {"primitives": [None]}])
+def test_invalid_joint_records_cannot_supply_trunk_frames(
+    audit: Callable[..., object], joint: object
+) -> None:
+    document = copy.deepcopy(_compose())
+    document["joints"].append(joint)
+    with pytest.raises(ValueError, match="trunk"):
+        audit(document)
 
 
 def test_the_tolerance_is_a_setting() -> None:
