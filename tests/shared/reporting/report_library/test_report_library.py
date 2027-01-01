@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.unit
+
 from src.shared.python.reporting.report_library import (
     REPORT_DATA_CONTRACT_VERSION,
     ConsentRequiredError,

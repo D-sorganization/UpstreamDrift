@@ -251,14 +251,8 @@ def _append_ledger(path: Path, entry: dict[str, Any]) -> None:
         handle.write(json.dumps(entry, sort_keys=True) + "\n")
 
 
-def build_package(request: Mapping[str, Any], *, base_dir: Path) -> dict[str, Any]:
-    """Build (or cache-hit) one wrapped chart lane package.
-
-    Preconditions: granted consent record; synthetic inputs only.
-    Postconditions: a cache hit writes nothing (no package files, no ledger
-    append); a fresh build writes the package once and appends one ledger
-    entry; a conflicting build into the same directory raises.
-    """
+def _prepare_build(request: Mapping[str, Any], base_dir: Path) -> dict[str, Any]:
+    """Validate a build request and compute its build key and paths."""
     consent = _check_consent(request)
     _validate_document("report-library-request-v1.json", dict(request))
     if request.get("operation") != "build":
@@ -285,6 +279,33 @@ def build_package(request: Mapping[str, Any], *, base_dir: Path) -> dict[str, An
     package_id = f"pkg_{build_key[:16]}"
     package_dir = _relative(base_dir, request["package_dir"])
     ledger_path = _relative(base_dir, request["ledger_path"])
+    return {
+        "consent": consent,
+        "entry": entry,
+        "options": options,
+        "channel": channel,
+        "inputs_sha": inputs_sha,
+        "build_key": build_key,
+        "package_id": package_id,
+        "package_dir": package_dir,
+        "ledger_path": ledger_path,
+    }
+
+
+def build_package(request: Mapping[str, Any], *, base_dir: Path) -> dict[str, Any]:
+    """Build (or cache-hit) one wrapped chart lane package.
+
+    Preconditions: granted consent record; synthetic inputs only.
+    Postconditions: a cache hit writes nothing (no package files, no ledger
+    append); a fresh build writes the package once and appends one ledger
+    entry; a conflicting build into the same directory raises.
+    """
+    plan = _prepare_build(request, base_dir)
+    consent, entry = plan["consent"], plan["entry"]
+    options, channel = plan["options"], plan["channel"]
+    inputs_sha, build_key = plan["inputs_sha"], plan["build_key"]
+    package_id = plan["package_id"]
+    package_dir, ledger_path = plan["package_dir"], plan["ledger_path"]
     manifest_path = package_dir / "manifest.json"
 
     if manifest_path.exists():
