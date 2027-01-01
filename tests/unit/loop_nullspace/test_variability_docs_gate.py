@@ -18,6 +18,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[3]
 GATE = ROOT / "docs/research/loop_nullspace/publication_gate.md"
+REGISTRY = ROOT / "src/config/loop_nullspace_registry.json"
 DV = ROOT / "docs/development/planning/DV-12554.md"
 CATALOG = ROOT / "docs/development/planning/catalog.json"
 HELP = ROOT / "docs/help/loop_nullspace_variability.md"
@@ -25,6 +26,22 @@ PLOTS_HELP = ROOT / "docs/help/grip_wrench_plots.md"
 QMD = ROOT / "manuals/upstreamdrift/chapters/65-loop-null-space.qmd"
 
 SECTION = "## Variability Sensitivity Claims"
+BLOCKERS_SECTION = "## Open Blockers"
+# NSX children closed on main; the gate must not present them as open blockers.
+RESOLVED_CHILDREN = (
+    "NSX-04",
+    "NSX-11",
+    "NSX-30",
+    "NSX-31",
+    "NSX-41",
+    "NSX-42",
+    "NSX-43",
+    "NSX-52",
+    "NSX-55",
+    "NSX-61",
+    "NSX-62",
+    "NSX-99",
+)
 REQUIRED_CLAIMS = {
     "VAR-01": "absolute face-angle dispersion",
     "VAR-02": "variance budget",
@@ -54,16 +71,85 @@ EXPERIMENT_FIELDS = (
 ALLOWED_STATUS = {"BLOCKED", "DEFERRED"}
 
 
+def _gate_text() -> str:
+    return GATE.read_text(encoding="utf-8")
+
+
+def _section(name: str) -> str:
+    text = _gate_text()
+    assert name in text, f"missing section {name!r}"
+    return text.split(name, 1)[1].split("\n## ", 1)[0]
+
+
+def _registry() -> dict:
+    return json.loads(REGISTRY.read_text(encoding="utf-8"))
+
+
+def _items(value: object) -> list[dict]:
+    if isinstance(value, dict):
+        return list(value.values())
+    assert isinstance(value, list), type(value)
+    return value
+
+
 def _rows() -> dict[str, list[str]]:
-    text = GATE.read_text(encoding="utf-8")
-    assert SECTION in text, f"missing section {SECTION!r}"
-    body = text.split(SECTION, 1)[1].split("\n## ", 1)[0]
+    body = _section(SECTION)
     rows: dict[str, list[str]] = {}
     for line in body.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if line.startswith("|") and re.fullmatch(r"VAR-\d\d", cells[0]):
             rows[cells[0]] = cells
     return rows
+
+
+def test_gate_capacity_counts_match_the_registry() -> None:
+    """The gate's torque-capacity status mirrors the live registry inventory."""
+    registry = _registry()
+    entries = _items(registry["torque_capacity"])
+    verified = [e for e in entries if e["verification_status"] == "VERIFIED"]
+    unverified = [e for e in entries if e["verification_status"] == "UNVERIFIED"]
+    assert len(verified) + len(unverified) == len(entries)
+    text = _gate_text()
+    flat = " ".join(text.split())
+    assert "`torque_capacity` is empty" not in text
+    assert f"{len(entries)} entries" in flat
+    assert f"{len(verified)} `VERIFIED`" in flat
+    assert f"{len(unverified)} `UNVERIFIED`" in flat
+    for preset in _items(registry["presets"]):
+        assert "H-TORQUE-CAPACITY" in preset["hypotheses"], preset["id"]
+        assert f"`{preset['id']}`" in text, preset["id"]
+
+
+def test_gate_citation_and_hypothesis_counts_match_the_registry() -> None:
+    """Citations and hypothesis statuses quoted by the gate match the registry."""
+    registry = _registry()
+    citations = _items(registry["citations"])
+    hypotheses = _items(registry["hypotheses"])
+    assert all(c["verification_status"] == "VERIFIED" for c in citations)
+    not_applicable = [
+        h for h in hypotheses if h["verification_status"] == "NOT_APPLICABLE"
+    ]
+    verified = [h for h in hypotheses if h["verification_status"] == "VERIFIED"]
+    assert len(not_applicable) + len(verified) == len(hypotheses)
+    text = _gate_text()
+    flat = " ".join(text.split())
+    assert "six seed hypotheses" not in text
+    assert f"{len(citations)} registry citations" in flat
+    assert f"{len(hypotheses)} hypotheses" in flat
+    assert f"{len(not_applicable)} `NOT_APPLICABLE`" in flat
+    assert f"{len(verified)} `VERIFIED`" in flat
+    for h in verified:
+        assert h["source"].get("citation_id"), h["id"]
+        assert h["id"] in text, h["id"]
+
+
+def test_open_blockers_table_lists_no_closed_child() -> None:
+    """Resolved NSX children are not presented as open blockers."""
+    blockers = _section(BLOCKERS_SECTION)
+    for key in RESOLVED_CHILDREN:
+        assert not re.search(rf"\b{key}\b", blockers), f"{key} is closed"
+    for needle in ("#12724", "#12726", "DV-12554"):
+        assert needle in blockers, needle
 
 
 def test_every_variability_claim_type_has_a_row() -> None:
