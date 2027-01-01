@@ -21,6 +21,8 @@ def assert_subjects_equal(
     assert a.sex == b.sex
     assert a.source_method == b.source_method
     assert a.age_years == b.age_years
+    assert a.hand_length_m == b.hand_length_m
+    assert a.hand_breadth_m == b.hand_breadth_m
     assert len(a.segments) == len(b.segments)
     for (name_a, p_a), (name_b, p_b) in zip(a.segments, b.segments, strict=True):
         assert name_a == name_b
