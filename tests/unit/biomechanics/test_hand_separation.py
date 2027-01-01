@@ -123,6 +123,25 @@ def test_separate_trail_hand_precondition_failures() -> None:
         separate_trail_hand(bad_matrix)
 
 
+@pytest.mark.parametrize("key", ["placement_a", "placement_b"])
+@pytest.mark.parametrize(
+    "bad", [float("nan"), float("inf"), float("-inf"), "1.0", None]
+)
+def test_separate_trail_hand_rejects_invalid_matrix_entries(
+    key: str, bad: object
+) -> None:
+    spec = json.loads(_FIXTURE.read_text(encoding="utf-8"))
+    spec["closure"][key][0][3] = bad
+    with pytest.raises(ValueError, match=f"closure.{key}"):
+        separate_trail_hand(spec)
+
+
+@pytest.mark.parametrize("bad", [None, [], "spec"])
+def test_separate_trail_hand_rejects_non_mapping_spec(bad: Any) -> None:
+    with pytest.raises(ValueError, match="Mapping"):
+        separate_trail_hand(bad)
+
+
 def test_compiled_masses_and_closed_loop_subtree_com_parity() -> None:
     mujoco = pytest.importorskip("mujoco")
     from scipy.optimize import least_squares
