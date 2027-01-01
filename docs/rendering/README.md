@@ -60,6 +60,37 @@ that already exist, and each frame is written to a temporary name first, so an
 interrupted run is safe to restart. Check free disk space and GPU use first;
 run one heavy job at a time.
 
+#### Continuous Chain Shaft
+
+Use the tracked launcher for chain exports. The scene must read its timeline,
+static JSON and posed NPZ from the directory in `SHOWCASE_WORK` and update
+each skin from its `va` and `vn` slice of `V` at the selected sample.
+
+```bash
+python -m scripts.showcase_frames --scene scene.py --work WORK --key KEY --mode keys
+```
+
+The launcher stages a separate resumable copy under `.shaft-v1` and publishes
+checked frames to the usual output folder. Direct Blender calls bypass this
+conversion. Rigid clubs and existing skin-only exports pass through unchanged.
+
+For each sample, `shaft.deform` transforms the two cap centres of each
+`shaft_piece_meshes` frustum into course coordinates (metres) with `X + R p`.
+One ring per station preserves the taper and the solver polyline. Shared
+vertices and interpolated shading normals remove internal caps and seams.
+Ring planes bisect adjacent directions. Transport uses the minimum rotation
+between normals. A reversal or a span no longer than the sum of the two
+rings' axial projections fails the local curvature check. This does not test
+distant self-contact.
+
+Adjacent caps, stored ring centroids, the hosel seat and the tip vector in
+the head frame must agree within 2 �m (float32 export roundoff at course
+scale). The seat is the head vertex coincident with the tip at the first
+sample. These are numerical consistency checks. One-way replay leaves
+the solver, mass, inertia and joint mapping unchanged. It supplies no
+physical validation. Reproduce with synthetic fixtures using
+`python -m pytest tests/unit/scripts/test_showcase_shaft.py`.
+
 ### 3. Overlays
 
 Every overlay is a 3D point projected with the **same** `eye`, `at`, `fov` and
