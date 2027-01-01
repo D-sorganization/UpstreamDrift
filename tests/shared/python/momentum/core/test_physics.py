@@ -88,6 +88,7 @@ def test_balance_and_trusted_range():
     f = result.frames[15]
     a, b = f.interfaces.values()
     assert f.whole.angular["system_com"].axis_held
+    assert f.external_moment_residual is not None
     np.testing.assert_allclose(f.external_moment_residual, 0, atol=1e-9)
     np.testing.assert_allclose(a.force, [2, 0, 0], atol=1e-9, rtol=0)
     np.testing.assert_allclose(a.moment, [0, 0, 2], atol=1e-9, rtol=0)
