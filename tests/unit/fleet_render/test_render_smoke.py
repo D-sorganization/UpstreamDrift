@@ -2,6 +2,9 @@
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -32,6 +35,34 @@ def test_pinned_smoke(tmp_path: Path) -> None:
     data = json.loads(receipt.read_text())
     assert data["status"] == "pass" and data["commit"] == COMMIT
     assert len(data["attempts"]) == 1
+
+
+def test_job_materializes_pinned_tools_before_import() -> None:
+    """The smoke imports ``src``, which needs the pinned Tools tree (#17992)."""
+    workflow = smoke.ROOT / ".github/workflows/render-preset-smoke.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["smoke"]["steps"]
+    uses = [step.get("uses", "") for step in steps]
+    (smoke_step,) = [
+        index
+        for index, step in enumerate(steps)
+        if "scripts.render_preset_smoke " in step.get("run", "")
+    ]
+    assert "./.github/actions/fetch-pinned-tools" in uses[:smoke_step]
+
+
+def test_smoke_runs_without_installed_packages(tmp_path: Path) -> None:
+    """The job installs no dependencies, so the import path stays stdlib-only."""
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    result = subprocess.run(
+        [sys.executable, "-S", "-m", "scripts.render_preset_smoke", tmp_path, COMMIT],
+        cwd=smoke.ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=50,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_only_nightly_replays_and_retains_deadline(
