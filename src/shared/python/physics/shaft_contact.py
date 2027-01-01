@@ -162,9 +162,10 @@ class HoselDelivery:
         if u or v:
             normal = self.face_rotation @ [1, -u, v] / math.hypot(1, u, v)
         # Difference in the native frame avoids cancellation and keeps flat parity.
+        head = self.club.head
         lever = (
             np.asarray(self.face_center_m)
-            - self.club.head.cg_m
+            - head.cg_m
             + np.asarray(self.address.face_frame) @ [depth, -toe, high]
         )
         return normal, self.head_rotation @ lever, offset
