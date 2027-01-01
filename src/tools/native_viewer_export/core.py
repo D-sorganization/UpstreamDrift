@@ -43,6 +43,11 @@ from src.shared.python.video_timing.frame_schedule import (
     speed_suffix,
 )
 from src.shared.python.impact_parameters.panel_model import ImpactCard
+from src.tools.native_viewer_export.clip_plan import (
+    ClipPlan,
+    clip_name,
+    clip_paths_of,
+)
 from src.tools.native_viewer_export.compositor import (
     HudInfo,
     compose_grid,
@@ -749,31 +754,6 @@ class ExportResult:
         return self.skipped_reason is not None
 
 
-def clip_name(swing: SwingInput, engine: str, view: str, suffix: str = "") -> str:
-    """File name of one clip: ``<swing>_<engine>_<view><suffix>.mp4``."""
-    return f"{swing.swing}_{engine}_{view}{suffix}.mp4"
-
-
-@dataclass(frozen=True)
-class ClipPlan:
-    """One clip set: playback ``speed`` over an optional swing ``window``."""
-
-    suffix: str
-    speed: float
-    window: tuple[float, float] | None = None
-    trunk_motion: dict[str, Any] | None = None  # disclosed on frames and sidecar
-
-
-def _clip_paths(
-    swing: SwingInput, engine: str, views: list[str], plan: ClipPlan, out_dir: Path
-) -> dict[str, Path]:
-    """Output path of every view of one clip set, keyed by view and suffix."""
-    return {
-        f"{n}{plan.suffix}": out_dir / clip_name(swing, engine, n, plan.suffix)
-        for n in views
-    }
-
-
 def impact_time_s(swing: SwingInput, settings: ExportSettings) -> float:
     """Impact time: the explicit setting, else the bundle provenance, else the end."""
     if settings.impact_time_s is not None:
@@ -993,7 +973,7 @@ def _export_clip(
     )
     indices = list(range(shown.n_states))
     names = [*settings.views, *([GRID_VIEW] if settings.multiview else [])]
-    paths = _clip_paths(swing, engine, names, plan, out_dir)
+    paths = clip_paths_of(swing, engine, names, plan, out_dir)
     impact = impact_time_s(swing, settings)
     writers: dict[str, ClipWriter] = {}
     glyph_counts: list[int] = []
