@@ -20,6 +20,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Body-Part Visualisation Toolkit
    - Force and Torque Overlay Pipeline
    - Ground-Reaction Analysis Core
+     - [GRF Plausibility Gate](../../src/shared/python/biomechanics/grf_plausibility.py) — `evaluate_ground_reaction_plausibility` (#18313)
    - Impact Parameters
    - Video Timing
    - Bounded One-Step Muscle Allocation
