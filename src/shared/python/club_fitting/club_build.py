@@ -179,6 +179,11 @@ class FaceSetup(_Input):
     neutral_loft_deg: Loft = 0.0
 
     @property
+    def adjustment_mode(self) -> str:
+        """How loft and face angle are set (sleeve or synthetic override)."""
+        return self.adjustment.mode
+
+    @property
     def face_frame(self) -> np.ndarray:
         """Native normal, heel and high directions shared by contact and display."""
         a = self.adjustment
@@ -242,6 +247,16 @@ class ClubBuild(_Input):
     def build_id(self) -> str:
         """SHA-256 of the serialized build inputs."""
         return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+
+    @property
+    def adjustment_mode(self) -> str:
+        """How loft and face angle are set (sleeve or synthetic override)."""
+        return self.adjustment.mode
+
+    @property
+    def setup_version(self) -> str:
+        """Version of the face inputs this build produces."""
+        return self.setup.setup_version
 
     @property
     def metadata(self) -> dict[str, str]:
