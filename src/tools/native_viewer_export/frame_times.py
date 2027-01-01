@@ -14,7 +14,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from src.shared.python.motion_matching.full_body_schema import trunk_motion_record
+from src.shared.python.motion_matching.trunk_motion import trunk_motion_record
 
 __all__ = ["frame_at_time", "frame_times_path", "load_frame_times", "write_frame_times"]
 

@@ -33,7 +33,7 @@ from src.shared.python.motion_matching.anthropometry import (
 from src.shared.python.motion_matching.full_body_migration import (
     TrunkMigrator,
 )
-from src.shared.python.motion_matching.full_body_schema import assumed_trunk_motion
+from src.shared.python.motion_matching.trunk_motion import assumed_trunk_motion
 from src.shared.python.motion_matching.full_body_spec import (
     canonical_sha256,
     upper_body_slice,
