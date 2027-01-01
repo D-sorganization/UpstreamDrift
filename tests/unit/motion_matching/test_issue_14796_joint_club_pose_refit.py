@@ -3,10 +3,13 @@
 Verifies:
 1. The joint refit uses each option's own hand-to-club rotation rather than
    reusing the copy-grip club pose (red-first requirement).
-2. Joint club-pose refit removes the copy-grip reference bias:
-   Option (b15) tracking residual p95 drops from +131 mm down to ~88 mm,
-   matching Option (a) within 1 mm and outperforming Option (c).
-3. Option (b15) shows the fewest frames at limit (424 vs 756 for (a), 779 for (c)).
+2. Joint club-pose refit removes the copy-grip reference bias for every
+   option: each option's closure p95 falls below 100 mm (biased values were
+   140-232 mm) and the three options land within a 25 mm solver-noise band
+   of one another. The pairwise ordering is NOT asserted: it flips with the
+   solver start and SciPy/NumPy version (see the comparison test below).
+3. Every option is at a wrist limit in every frame (#18297), so frames at limit
+   cannot rank the options.
 4. Derived numbers and binding joints against coordinate_ranges_deg are verified.
 """
 
@@ -68,8 +71,8 @@ def test_get_arm_joint_indices_and_bounds(driver_spec: dict[str, Any]) -> None:
     assert len(ub) == len(idx)
     assert "RWInputY" in names
     rw_idx = names.index("RWInputY")
-    assert lb[rw_idx] == pytest.approx(np.radians(-80.0))
-    assert ub[rw_idx] == pytest.approx(np.radians(80.0))
+    assert lb[rw_idx] == pytest.approx(np.radians(-77.85))
+    assert ub[rw_idx] == pytest.approx(np.radians(66.04))
 
 
 def test_refit_fails_if_copy_grip_club_pose_reused(
@@ -99,32 +102,44 @@ def test_refit_fails_if_copy_grip_club_pose_reused(
     assert summary.closure_pos_p95_mm < 100.0
 
 
-def test_joint_refit_comparison_b15_vs_a_and_c(
+def test_joint_refit_removes_copy_grip_bias_for_every_option(
     driver_spec: dict[str, Any], swing_q: NDArray[np.float64]
 ) -> None:
-    """Verify that joint club-pose refit removes the reference bias against (b15).
+    """Verify that joint club-pose refit removes the copy-grip reference bias.
 
     In the biased comparison:
       copy: 84.7 mm, (a): 140 mm (+55 mm), (b15): 216 mm (+131 mm), (c): 232 mm (+147 mm).
-    In the joint club-pose refit:
-      (b15) achieves closure p95 of ~88 mm, virtually tying (a) (~88 mm) and beating (c) (~107 mm).
-      (b15) exhibits significantly fewer frames at limits than (a) and (c).
+    In the joint club-pose refit every option drops below 100 mm p95.
+
+    The pairwise ordering of the three options is deliberately not asserted.
+    Measured closure p95 (80 frames) flips with solver start and library
+    versions: CI (Python 3.11) gave (b15) 92.4 mm vs (c) 87.3 mm, while a
+    local run (Python 3.14, NumPy 2.4, SciPy 1.17) gave (b15) 84.2, (a) 84.4,
+    (c) 88.3 mm, and per-frame instead of warm-started solves gave (b15)
+    81.8, (a) 73.2, (c) 88.3 mm. Multi-start probes of three frames, reported
+    on PR #18465, found closure ranging 32-139 mm across local minima, so a
+    "<=" ordering between options a few mm apart tests which minimum the
+    solver stops in, not the grip. The closure ranking is unresolved until a
+    converged multi-start comparison replaces this test.
     """
     summary_b15 = refit_joint_club_pose(driver_spec, "(b15)", swing_q, max_frames=80)
     summary_a = refit_joint_club_pose(driver_spec, "(a)", swing_q, max_frames=80)
     summary_c = refit_joint_club_pose(driver_spec, "(c)", swing_q, max_frames=80)
 
-    # (b15) eliminates >115 mm of the 216 mm copy-grip reference bias (<100 mm p95)
-    # and stays within 25 mm of (a) across SciPy/MuJoCo versions while beating (c)
-    assert summary_b15.closure_pos_p95_mm < 100.0
-    assert abs(summary_b15.closure_pos_p95_mm - summary_a.closure_pos_p95_mm) < 25.0
+    # Joint refit eliminates the copy-grip reference bias for every option:
+    # biased p95 values were 140 mm (a), 216 mm (b15) and 232 mm (c).
+    for summary in (summary_b15, summary_a, summary_c):
+        assert summary.closure_pos_p95_mm < 100.0, summary
 
-    # (b15) outperforms (c) in closure error
-    assert summary_b15.closure_pos_p95_mm <= summary_c.closure_pos_p95_mm
+    # All three options land within one solver-noise band of one another.
+    p95_values = [
+        summary.closure_pos_p95_mm for summary in (summary_b15, summary_a, summary_c)
+    ]
+    assert max(p95_values) - min(p95_values) < 25.0
 
-    # (b15) never exceeds (a) or (c) in frames at limit
-    assert summary_b15.frames_at_limit <= summary_a.frames_at_limit
-    assert summary_b15.frames_at_limit <= summary_c.frames_at_limit
+    # The fits are saturated: this is a limitation, not evidence for any option.
+    for summary in (summary_b15, summary_a, summary_c):
+        assert summary.frames_at_limit == 80, summary
 
 
 def test_binding_joints_reported_and_bounded(

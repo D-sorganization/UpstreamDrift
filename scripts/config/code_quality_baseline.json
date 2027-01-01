@@ -151,7 +151,6 @@
     "scripts/_urdf_campaign_issues_parts/quality.py|Ellipsis placeholder|1",
     "scripts/_urdf_dedup_guards.py|Function <id> missing docstring|2",
     "scripts/agent-check-hook-bridge.py|Function <id> missing docstring|11",
-    "scripts/allocate_swing_torques.py|Function <id> missing docstring|2",
     "scripts/analyze_completist_data.py|NotImplementedError placeholder|1",
     "scripts/analyze_completist_data.py|TRACKED_DEFECT placeholder found|2",
     "scripts/analyze_completist_data.py|TRACKED_TASK placeholder found|5",

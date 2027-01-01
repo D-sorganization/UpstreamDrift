@@ -1,4 +1,27 @@
 {
   "schema_version": "fleet-render-presets/1",
-  "presets": []
+  "presets": [
+    {
+      "preset_id": "preset_07_tension_compression",
+      "family": "showcase-07",
+      "script_path": "scripts/showcase07.py",
+      "owner": "fleet-render",
+      "status": "canonical",
+      "quirks": ["The host supplies both panes as one composite video."],
+      "issue": 18011,
+      "successor": null,
+      "dependency_locks": {
+        "showcase07.py": "f5872bac23433b3a498eb66d68d50db1929ce91fcf20a169ff4a38f073d34b15",
+        "parkland_fairway_scene.py": "181e1e9e33f550bf11cf0788313edf12d9c2b828cc30229d97bff4d88cb3bec7"
+      },
+      "asset_locks": {
+        "parkland_fairway": "bf9865f793e30dfe75fd426c493e64a817172fa7dfff346b5c4f6f273ab60e60"
+      },
+      "qc_profile": "showcase-07",
+      "receipt_ref": {
+        "path": "src/shared/python/showcase/presets/preset_07_tension_compression.json",
+        "sha256": "3a95d0278d6b51fc08672d7b9eeafe6a733265c3cfce700c13abe10e86d9c332"
+      }
+    }
+  ]
 }

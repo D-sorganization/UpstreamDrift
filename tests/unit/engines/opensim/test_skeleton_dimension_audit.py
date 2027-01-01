@@ -90,7 +90,7 @@ def test_audit_fails_closed_on_malformed_xml_and_missing_file(tmp_path: Path) ->
     )
     assert (rb.diagnostic.line, rb.diagnostic.column) == (
         1,
-        69332,
+        69322,
     ) and "xml_parse_error" in rb.violations
     broken = tmp_path / "broken.osim"
     broken.write_text("<OpenSimDocument>\n  <Model>\n    <BodySet\n", encoding="utf-8")

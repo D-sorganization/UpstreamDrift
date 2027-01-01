@@ -475,6 +475,7 @@ include = [
     "launch_upstream_drift.py",
     "build_hooks.py",
     "scripts/__init__.py",
+    "scripts/showcase07.py",
     "scripts/packaging/pinned_tools_provenance.py",
 ]
 exclude = [
@@ -501,6 +502,8 @@ packages = [
 ]
 
 [tool.hatch.build.targets.wheel.force-include]
+# The preset registry resolves this entrypoint relative to the directory containing src/.
+"scripts/showcase07.py" = "scripts/showcase07.py"
 # NOTE: src/shared/python/sidekick -> sidekick is force-included per file by
 # build_hooks.py. A whole-directory entry here bypasses the `exclude` patterns
 # above (hatchling never applies them to forced files) and shipped the entire

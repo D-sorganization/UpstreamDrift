@@ -192,7 +192,7 @@ def test_independent_wrists_and_reprojection(
 
 def test_golf_ranges_not_barbell_clamps(model: mj.MjModel) -> None:
     qs = np.tile(model.qpos0, (6, 1))
-    qs[:, _idx(model, "RWInputY")] = np.deg2rad([20, -30, 35, 78, -80, 81])
+    qs[:, _idx(model, "RWInputY")] = np.deg2rad([20, -30, 35, 65, -77.85, 67.04])
     audit = wrist_audit(model, qs)["RWInputY"]
     assert audit.near_limit.tolist() == [False, False, False, True, True, True]
     assert audit.above_20 == 5 and audit.above_30 == 4

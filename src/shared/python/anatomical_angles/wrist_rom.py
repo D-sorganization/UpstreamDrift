@@ -34,6 +34,53 @@ def hard_limits_rad() -> Array:
 
 
 @dataclass(frozen=True, slots=True)
+class MatcherBox:
+    """Degree bounds of the full-body model's two wrist coordinates, either hand.
+
+    ``deviation`` bounds ``*WInputX`` (radial positive) and
+    ``flexion_extension`` bounds ``*WInputY`` (extension positive).
+    """
+
+    deviation: tuple[float, float]
+    flexion_extension: tuple[float, float]
+
+
+def matcher_box_deg(
+    hard_deg: Sequence[Sequence[float]] = HARD_LIMITS_DEG,
+) -> MatcherBox:
+    """Box of model wrist coordinates inside the flexion and deviation limits.
+
+    With x = ``*WInputX`` and y = ``*WInputY`` the hand turns Rx(x) Rz(y). The
+    ISB wrist sequence reads that as radial deviation asin(sin x cos y) and
+    flexion -atan(tan y / cos x), the same on both hands. Deviation bounds
+    therefore carry over. A sideways wrist reads more flexion than y, so the y
+    bounds are drawn in until the worst corner meets the flexion limit, then
+    rounded inward to 0.01 degrees.
+
+    ``hard_deg`` starts with the flexion and radial deviation (low, high)
+    pairs; later rows are ignored. Holds only where zero coordinates mean a
+    straight anatomical hand (``zero_wrists_on_hand_anatomy``, #18390).
+    Raises ``ValueError`` unless -90 < low < 0 < high < 90 for both.
+    Postcondition: nothing in the box exceeds either axis limit. The coupled
+    ellipse is no box: score every frame with :func:`evaluate_rom` as well.
+    """
+    limits = np.asarray([tuple(pair) for pair in hard_deg[:2]], dtype=float)
+    if limits.shape != (2, 2) or not (
+        np.all((limits[:, 0] > -90) & (limits[:, 0] < 0))
+        and np.all((limits[:, 1] > 0) & (limits[:, 1] < 90))
+    ):
+        raise ValueError("Expected flexion and deviation limits across zero")
+    (flex_low, flex_high), (ulnar, radial) = limits.tolist()
+    shrink = math.cos(math.radians(max(-ulnar, radial)))
+
+    def inward(limit: float) -> float:
+        y = math.degrees(math.atan(math.tan(math.radians(limit)) * shrink))
+        return math.floor(y * 100) / 100
+
+    return MatcherBox((ulnar, radial), (-inward(flex_high), inward(-flex_low)))
+
+
+@dataclass(frozen=True, slots=True)
 class WristRom:
     """Per-frame dimensionless objective, envelope, and independent axis errors."""
 
