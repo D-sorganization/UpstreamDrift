@@ -21,6 +21,16 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+def _column_count(values: np.ndarray | None) -> int:
+    """Width of a per-step channel; 0 when the channel is unavailable."""
+    return values.shape[1] if values is not None and values.ndim > 1 else 0
+
+
+def _row_json(values: np.ndarray | None, step: int) -> str | None:
+    """One step as JSON, or ``None`` (SQL NULL) when unavailable."""
+    return None if values is None else json.dumps(values[step].tolist())
+
+
 class _DatasetExportMixin:
     """Export methods for DatasetGenerator. Use via DatasetGenerator, not directly."""
 
@@ -89,14 +99,11 @@ class _DatasetExportMixin:
             raise ValueError("sample must be provided")
         s_grp = samples_grp.create_group(f"sample_{sample.sample_id:06d}")
         s_grp.create_dataset("times", data=sample.times, compression="gzip")
-        s_grp.create_dataset("positions", data=sample.positions, compression="gzip")
-        s_grp.create_dataset("velocities", data=sample.velocities, compression="gzip")
-        s_grp.create_dataset(
-            "accelerations", data=sample.accelerations, compression="gzip"
-        )
-        s_grp.create_dataset("torques", data=sample.torques, compression="gzip")
-
         optional_fields = [
+            ("positions", sample.positions),
+            ("velocities", sample.velocities),
+            ("accelerations", sample.accelerations),
+            ("torques", sample.torques),
             ("mass_matrices", sample.mass_matrices),
             ("bias_forces", sample.bias_forces),
             ("gravity_forces", sample.gravity_forces),
@@ -211,8 +218,8 @@ class _DatasetExportMixin:
         if cursor is None:
             raise ValueError("cursor must be provided")
         n_steps = len(sample.times)
-        n_q = sample.positions.shape[1] if sample.positions.ndim > 1 else 0
-        n_v = sample.velocities.shape[1] if sample.velocities.ndim > 1 else 0
+        n_q = _column_count(sample.positions)
+        n_v = _column_count(sample.velocities)
 
         cursor.execute(
             "INSERT INTO samples (sample_id, metadata_json, n_steps, n_q, n_v) "
@@ -232,10 +239,10 @@ class _DatasetExportMixin:
                     sample.sample_id,
                     step,
                     float(sample.times[step]),
-                    json.dumps(sample.positions[step].tolist()),
-                    json.dumps(sample.velocities[step].tolist()),
-                    json.dumps(sample.accelerations[step].tolist()),
-                    json.dumps(sample.torques[step].tolist()),
+                    _row_json(sample.positions, step),
+                    _row_json(sample.velocities, step),
+                    _row_json(sample.accelerations, step),
+                    _row_json(sample.torques, step),
                     ke,
                 )
             )
@@ -265,24 +272,23 @@ class _DatasetExportMixin:
 
         for sample in dataset.samples:
             n_steps = len(sample.times)
-            n_q = sample.positions.shape[1]
-            n_v = sample.velocities.shape[1]
+            # Unavailable channels (None) contribute no columns.
+            channels = [
+                ("q", sample.positions, _column_count(sample.positions)),
+                ("v", sample.velocities, _column_count(sample.velocities)),
+                ("a", sample.accelerations, _column_count(sample.accelerations)),
+                ("tau", sample.torques, _column_count(sample.torques)),
+            ]
 
-            # Build header
             headers = ["time"]
-            headers.extend([f"q_{i}" for i in range(n_q)])
-            headers.extend([f"v_{i}" for i in range(n_v)])
-            headers.extend([f"a_{i}" for i in range(n_v)])
-            headers.extend([f"tau_{i}" for i in range(n_v)])
-            headers.append("kinetic_energy")
-
-            # Build data matrix
             data_cols = [sample.times.reshape(-1, 1)]
-            data_cols.append(sample.positions)
-            data_cols.append(sample.velocities)
-            data_cols.append(sample.accelerations)
-            data_cols.append(sample.torques)
+            for prefix, values, width in channels:
+                if values is None:
+                    continue
+                headers.extend([f"{prefix}_{i}" for i in range(width)])
+                data_cols.append(values)
 
+            headers.append("kinetic_energy")
             ke = sample.energies.get("kinetic", np.zeros(n_steps))
             data_cols.append(ke.reshape(-1, 1))
 

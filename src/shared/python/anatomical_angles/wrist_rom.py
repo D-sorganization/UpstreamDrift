@@ -3,6 +3,7 @@
 See docs/motion_pipeline/rw3_wrist.md for the frame convention and equations.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import math
 
@@ -12,9 +13,24 @@ from numpy.typing import NDArray
 from src.shared.python.biomechanics.conventions import real_array
 
 Array = NDArray[np.float64]
-# Columns are flexion, radial deviation and pronation. Rows are lower and upper.
-_HARD = np.deg2rad([[-70, -35, -85], [80, 20, 80]])
-_FREE = np.deg2rad([[-55, -28, -70], [65, 15, 65]])
+
+#: Provenance of the engineering limits below (panel defaults, not a measured ROM).
+LIMIT_SOURCE = (
+    "Engineering default: panel th_02079bb7e437, merged in #17982 "
+    "(not a measured or literature range)"
+)
+#: Per axis (low, high) degrees; columns are flexion, radial deviation, pronation.
+HARD_LIMITS_DEG = ((-70.0, 80.0), (-35.0, 20.0), (-85.0, 80.0))
+FREE_LIMITS_DEG = ((-55.0, 65.0), (-28.0, 15.0), (-70.0, 65.0))
+COUPLING_COEFFICIENT = 0.6
+COUPLED_ONSET_Q = 0.8
+_HARD = np.deg2rad(np.array(HARD_LIMITS_DEG).T)
+_FREE = np.deg2rad(np.array(FREE_LIMITS_DEG).T)
+
+
+def hard_limits_rad() -> Array:
+    """Copy of the (2,3) hard limits: lower, upper by flexion, deviation, pro."""
+    return np.array(_HARD)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +108,74 @@ def _samples(
     return data
 
 
+def _hard_matrix(hard_deg: Sequence[Sequence[float]]) -> Array:
+    """Validate (3, 2) (low, high) degree hard limits as (2, 3) radians."""
+    hard = np.asarray(hard_deg, dtype=float)
+    if (
+        hard.shape != (3, 2)
+        or not np.isfinite(hard).all()
+        or not (np.all(hard[:, 0] < 0.0) and np.all(hard[:, 1] > 0.0))
+    ):
+        raise ValueError(
+            "Expected finite hard limits with low < 0 < high for three axes"
+        )
+    return np.deg2rad(hard.T)
+
+
+def _coupled_terms(
+    a: Array,
+    *,
+    hard: Array | None = None,
+    coupling: float = COUPLING_COEFFICIENT,
+) -> tuple[Array, Array, Array]:
+    """Return q and dq/d(flexion), dq/d(radial deviation) for validated angles.
+
+    ``hard`` is the (2, 3) radian limit matrix from :func:`_hard_matrix`;
+    ``None`` uses the #17982 engineering defaults.
+    """
+    if not (math.isfinite(coupling) and abs(coupling) < 2.0):
+        raise ValueError("Coupling must be finite with |coupling| < 2")
+    limits = _HARD if hard is None else hard
+    planar = a[:, :2]
+    # Switching denominators abruptly at zero kinks the cross term when the
+    # other angle is near its bound. Blend over ±1° with a C2 quintic.
+    t = np.clip(0.5 + planar / np.deg2rad(2), 0, 1)
+    w = t**3 * (10 - 15 * t + 6 * t**2)
+    scale = (1 - w) * -limits[0, :2] + w * limits[1, :2]
+    dscale = (limits[1, :2] + limits[0, :2]) * 30 * t**2 * (1 - t) ** 2 / np.deg2rad(2)
+    f = planar / scale
+    df = (1 - f * dscale) / scale
+    q = f[:, 0] ** 2 + f[:, 1] ** 2 + coupling * f[:, 0] * f[:, 1]
+    return (
+        q,
+        (2 * f[:, 0] + coupling * f[:, 1]) * df[:, 0],
+        (2 * f[:, 1] + coupling * f[:, 0]) * df[:, 1],
+    )
+
+
+def coupled_ellipse(
+    angles_rad: Array,
+    *,
+    hard_deg: Sequence[Sequence[float]] = HARD_LIMITS_DEG,
+    coupling: float = COUPLING_COEFFICIENT,
+) -> tuple[Array, Array]:
+    """Return coupled q (N,) and gradient dq/d(angle) per radian (N, 3).
+
+    Uses the same sign-blended hard magnitudes as :func:`evaluate_rom`, with
+    optional ``hard_deg`` (three (low, high) pairs, low < 0 < high) and
+    ``coupling`` overrides for envelope sweeps; defaults are the #17982
+    engineering limits. The pronation gradient is zero. Rejects invalid or
+    non-principal angles.
+    """
+    a = _samples(angles_rad, "wrist", (3,))
+    if np.any(np.abs(a) > np.pi):
+        raise ValueError("Expected principal wrist angles in radians")
+    q, dq_flex, dq_dev = _coupled_terms(
+        a, hard=_hard_matrix(hard_deg), coupling=coupling
+    )
+    return q, np.stack((dq_flex, dq_dev, np.zeros_like(dq_flex)), axis=1)
+
+
 def evaluate_rom(angles_rad: Array) -> WristRom:
     """Score (N,3) anatomical flexion, radial deviation and pro_sup in radians.
 
@@ -104,16 +188,11 @@ def evaluate_rom(angles_rad: Array) -> WristRom:
     hi = a >= 0
     hard = np.where(hi, _HARD[1], -_HARD[0])
     free = np.where(hi, _FREE[1], -_FREE[0])
-    # Switching denominators abruptly at zero kinks the cross term when
-    # the other angle is near its bound. Blend over ±1° with a C2 quintic.
-    planar = a[:, :2]
-    t = np.clip(0.5 + planar / np.deg2rad(2), 0, 1)
-    w = t**3 * (10 - 15 * t + 6 * t**2)
-    scale = (1 - w) * -_HARD[0, :2] + w * _HARD[1, :2]
-    f, d = (planar / scale).T
-    q = f * f + d * d + 0.6 * f * d
+    q, _, _ = _coupled_terms(a)
     axis = np.maximum(0, np.abs(a) - free) / (hard - free)
-    penalty = (axis**3).sum(axis=1) + (np.maximum(0, q - 0.8) / 0.2) ** 3
+    penalty = (axis**3).sum(axis=1) + (
+        np.maximum(0, q - COUPLED_ONSET_Q) / (1 - COUPLED_ONSET_Q)
+    ) ** 3
     return WristRom(penalty, q, np.rad2deg(np.maximum(0, np.abs(a) - hard)))
 
 

@@ -866,6 +866,7 @@ class ModelLibrary:
             category=source_entry.category,
             source=RepositorySource.LOCAL,
             urdf_path=dest_urdf,
+            model_format=source_entry.model_format,
             mesh_dir=dest_dir / "meshes" if (dest_dir / "meshes").exists() else None,
             tags=source_entry.tags.copy(),
             link_count=source_entry.link_count,
