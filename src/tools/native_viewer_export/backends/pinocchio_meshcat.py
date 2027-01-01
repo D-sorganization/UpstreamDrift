@@ -78,6 +78,7 @@ class PinocchioMeshcatBackend(BuildRecorder):
         self._appearance = scene_appearance(self._plain, settings.appearance)
 
     def unavailable_reason(self) -> str | None:
+        """Why this backend cannot run here, or ``None`` when it can."""
         for module in ("pinocchio", "meshcat", "coal"):
             if find_spec(module) is None:
                 return f"{module} is not installed"
@@ -143,6 +144,7 @@ class PinocchioMeshcatBackend(BuildRecorder):
         indices: Sequence[int],
         overlay: OverlayFeed | None,
     ) -> Iterator[dict[str, Image8]]:
+        """Yield one image per view for each requested swing sample index."""
         self._apply_settings(settings)
         adapter, viz, _, scene = self._build(swing)
         names = swing.bundle.coordinate_order

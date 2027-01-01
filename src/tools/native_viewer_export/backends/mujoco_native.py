@@ -32,6 +32,7 @@ class MuJoCoRendererBackend(BuildRecorder):
     engine = "mujoco"
 
     def unavailable_reason(self) -> str | None:
+        """Why this backend cannot run here, or ``None`` when it can."""
         if find_spec("mujoco") is None:
             return "mujoco is not installed"
         return None
@@ -47,6 +48,7 @@ class MuJoCoRendererBackend(BuildRecorder):
         indices: Sequence[int],
         overlay: OverlayFeed | None,
     ) -> Iterator[dict[str, Image8]]:
+        """Yield one image per view for each requested swing sample index."""
         yield from render_in_worker(
             self.command(), swing, settings, indices, overlay, worker_env(), self
         )
