@@ -35,13 +35,17 @@ model under the same loads:
 | Bench load | Measured | Model |
 | --- | --- | --- |
 | 6 in butt clamp, 3.9 lbf at 1 in from tip | 87 mm | 96.2 mm (+10.6 %) |
-| 1 in tip clamp, 2 lbf at 1 in from butt | 121-129 mm | 64.8 mm (-47 %) |
+| 1 in tip clamp, 2 lbf at 1 in from butt | 121-129 mm | 133.6 mm (+3.6 % to +10.5 %) |
 | First frequency, 5 in butt clamp | 261 cpm | 258 cpm (calibrated) |
 | First frequency, grip-end clamp (0.265 m) | - | 304.7 cpm |
 
-The rating is met by construction; the head-dominated tip-load compliance is
-within about 10 % of the measured shaft (the EI shape is generic: the model
-butt is about twice as stiff in the tip-clamped case).
+Both bench deflections integrate the moment from the loaded point to the clamp:
+the butt-clamped bench puts the largest moment at the stiff butt, the
+tip-clamped bench at the soft tip, so the model deflects more under the lower
+2 lbf tip-clamped load. The rating is met by construction, and both static
+bench compliances agree with the measured 261 cpm shaft to roughly 10 %
+(butt-clamped +10.6 %, tip-clamped +3.6 % to +10.5 %): the generic EI shape is
+consistent with the measured shafts, not the cause of the excess flex.
 
 ## One-at-a-Time Sensitivity
 
@@ -74,13 +78,18 @@ step-stability number is at most 0.8 (RK4 loses stability near 2.6).
   0.5 to +117 mm at 1.5. A 1.5x stiffer shaft bends more at impact than the
   rated one: the impact value is the phase of a resonant mode, not a static
   compliance.
-- **Head mass.** Within 2 % over 0.15-0.3 kg (121.3-123.5 mm at impact; peak
-  242.8-243.6 mm): `build_shaft_chain` recalibrates E to the flex cpm for the
-  new head mass, so the stiffer shaft cancels the heavier head.
-- **Damping.** Default 0.02 versus undamped differs 10 % (lead 103.0 vs
-  93.3 mm); the peak stays 221-250 mm over zeta 0-0.10 and zeta 0.10 gives
-  lead 61.5 mm. Reaching the tour lead needs zeta well above 0.15. The 2 %
-  default is not measured, not the cause.
+- **Head mass.** Within 2 % for the total impact deflection over 0.15-0.3 kg
+  (121.3-123.5 mm at impact; peak 242.8-243.6 mm): `build_shaft_chain`
+  recalibrates E to the flex cpm for the new head mass, so the stiffer shaft
+  cancels the heavier head. The lead component falls 7 % from 94.8 mm at
+  0.15 kg to 86.7 mm at 0.30 kg.
+- **Damping.** The 2 % default is not measured. Default 0.02 versus undamped
+  changes the impact value by about 10 % (122.2 vs 135.4 mm; lead 93.3 vs
+  103.0 mm). The peak stays 221-250 mm over the tested zeta 0-0.10 sweep, but
+  at zeta 0.10 the impact value falls 35 % (122.2 to 79.7 mm), so damping above
+  2 % cannot be excluded as a contributor. Reaching the tour lead is an
+  extrapolation beyond the tested sweep: even at zeta 0.10 the lead is
+  61.5 mm, and the trend needs zeta well above 0.15.
 - **Link count.** N = 2 vs 4 changes the impact value 19 % (peak 5 %); N = 4
   vs 8 differs 4.4 % at impact (122.2 vs 116.8 mm) and 1.4 % in peak (243.2
   vs 246.6 mm); N = 1 is a single mid-span hinge. Lumping is not the cause.
@@ -136,12 +145,13 @@ maximum.
 
 ## Cause of the Excessive Flex
 
-1. **Not stiffness, mass, damping or lumping.** EI is anchored to the Stiff
-   258 cpm rating and matches a measured 261 cpm shaft's butt-clamped
-   compliance to about 10 %; the grip-end clamp makes the chain stiffer
-   (304.7 cpm). Head mass cancels through calibration, damping 0-2 % moves
-   the lead 10 %, and N = 4 is within 4.4 % of N = 8 at impact. Centrifugal
-   stiffening is large and present.
+1. **Not stiffness, mass or lumping.** EI is anchored to the Stiff 258 cpm
+   rating and matches a measured 261 cpm shaft's static bench compliance to
+   roughly 10 % in both clamp directions; the grip-end clamp makes the chain
+   stiffer (304.7 cpm). Head mass cancels through calibration, and N = 4 is
+   within 4.4 % of N = 8 at impact. Damping above the assumed 2 % is
+   unmeasured and cannot be excluded as a contributor (at zeta 0.10 the impact
+   value falls 35 %). Centrifugal stiffening is large and present.
 2. **A resonantly driven first bending mode, with the input phase setting
    the impact value.** 4.3-5.1 Hz at rest and 6.5-10 Hz at 50 rad/s, 2 %
    damping, rigid grip clamp (no hand or wrist compliance, no golfer

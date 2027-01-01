@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,7 @@ MACKENZIE_SIM_LEAD_MM = 62.5  # simulation, regular flex, 45 m/s
 MACKENZIE_BENCH_BUTT_MM = 87.0  # measured, 6 in butt clamp, 3.9 lbf
 MACKENZIE_BENCH_TIP_MM = (121.0, 129.0)  # measured, 1 in tip clamp, 2 lbf
 NEWMAN_MAX_MM = 75.0  # measured maximum during a typical swing
+BENCH_STATIONS = 4001  # integration stations over the loaded span
 
 
 def showcase_profile() -> dict[str, Any]:
@@ -243,6 +245,36 @@ def run_case(
     return row
 
 
+def cantilever_deflection_m(
+    load_n: float, span_m: float, ei_from_load: Callable[[np.ndarray], np.ndarray]
+) -> float:
+    """Deflection (m) at the loaded point of a cantilever under one end load.
+
+    ``ei_from_load(u)`` is the bending stiffness at distance ``u`` from the
+    load (``u = 0``) toward the clamp (``u = span_m``); the load-point
+    deflection is ``integral(load * u**2 / EI(u) du)`` over the loaded span.
+    """
+    u = np.linspace(0.0, span_m, BENCH_STATIONS)
+    return float(np.trapezoid(load_n * u * u / ei_from_load(u), u))
+
+
+def _ei_from_load(
+    props: Any, ei: np.ndarray, span_m: float, *, starts_at_load: bool
+) -> Callable[[np.ndarray], np.ndarray]:
+    """Sample ``ei`` at distance ``u`` from the load toward the clamp.
+
+    ``starts_at_load`` is True when the tube starts at the loaded point (the
+    tip-clamped bench) and False when it starts at the clamp (the butt-clamped
+    bench, so the load sits ``span_m`` along the tube).
+    """
+
+    def sample(u: np.ndarray) -> np.ndarray:
+        station = u if starts_at_load else span_m - u
+        return np.interp(station, props.station_positions, ei)
+
+    return sample
+
+
 def static_bench_check() -> dict[str, float]:
     """Model against the MacKenzie et al. (2018) Table 1 bench loads (mm, cpm).
 
@@ -256,16 +288,16 @@ def static_bench_check() -> dict[str, float]:
     modulus = cs.calibrated_modulus_pa(DRIVER)
     out = {"youngs_modulus_gpa": modulus / 1e9}
     lbf, inch = 4.4482216152605, 0.0254
-    loads = (
-        ("butt_clamped_mm", 6 * inch, 3.9 * lbf, DRIVER.length_m - 7 * inch),
-        ("tip_clamped_mm", inch, 2.0 * lbf, DRIVER.length_m - 2 * inch),
+    # (name, load, tube start from butt, load-to-clamp span, tube starts at load)
+    benches = (
+        ("butt_clamped_mm", 3.9 * lbf, 6 * inch, DRIVER.length_m - 7 * inch, False),
+        ("tip_clamped_mm", 2.0 * lbf, inch, DRIVER.length_m - 2 * inch, True),
     )
-    for name, clamp, load, lever in loads:
-        props = cs.tube_properties(DRIVER, clamp, modulus)
-        s = np.linspace(0.0, props.length, 4001)
-        ei = np.interp(s, props.station_positions, fs.compute_EI_profile(props))
-        moment = np.where(s < lever, load * (lever - s), 0.0)
-        out[name] = 1e3 * float(np.trapezoid(moment * (lever - s) / ei, s))
+    for name, load, start, span, starts_at_load in benches:
+        props = cs.tube_properties(DRIVER, start, modulus)
+        ei = fs.compute_EI_profile(props)
+        sampling = _ei_from_load(props, ei, span, starts_at_load=starts_at_load)
+        out[name] = 1e3 * cantilever_deflection_m(load, span, sampling)
     for key, props in (
         ("grip_clamped_cpm", cs.span_properties(DRIVER)),
         ("five_inch_cpm", cs.tube_properties(DRIVER, cs.CPM_CLAMP_M, modulus)),
