@@ -40,7 +40,7 @@ import {
   toggleGrid,
   type LessonFocusState,
 } from "./lessonFocus";
-import { PairedView } from "./pairedView/PairedView";
+import { PairedView, type DisplayPose } from "./pairedView/PairedView";
 
 // Lazy so that three.js stays out of the initial chunk.
 const MocapSkeleton3D = lazy(() => import("../visualization/MocapSkeleton3D"));
@@ -70,23 +70,20 @@ type LessonView = View & {
   onToggleGrid: () => void;
 };
 
-function Scene({ data, frame, position, links, start, end, arcs, look, focus, loopStart, onToggleGrid, ribbon }: LessonView & {
+function Scene({ data, frame, position, links, start, end, displayPose, look, focus, loopStart, onToggleGrid, ribbon }: LessonView & {
   position: number;
   links: KinematicsDocument["joints"];
   start: number;
   end: number;
-  arcs: boolean;
+  displayPose: DisplayPose;
   look: Appearance;
   ribbon?: Ribbon;
 }) {
-  const sample = useMemo(() => arcs ? prepareArcs(data) : null, [data, arcs]);
-  const estimate = sample?.(position);
-  const points = estimate?.points ?? scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
   const sweep = useMemo(() => ribbon && { data, place, ...ribbon }, [data, place, ribbon]);
   const joints = links.map((joint, index) => ({
     ...joint,
-    position: place(points[index]),
+    position: place(displayPose.points[index]),
     confidence: 1,
   }));
   const trails = [...new Set([focus.startMarker, focus.endMarker])].map((name) => {
@@ -133,9 +130,7 @@ function Scene({ data, frame, position, links, start, end, arcs, look, focus, lo
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
-        {arcs && frame !== position && (estimate?.fallback
-          ? ` · Linear Fallback on ${estimate.fallback} ${estimate.fallback === 1 ? "Link" : "Links"}`
-          : " · Segment Arcs")}
+        {displayPose.arcLabel && ` · ${displayPose.arcLabel}`}
       </span>
       <label className="absolute bottom-3 left-3 flex min-h-11 items-center gap-2 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         <input type="checkbox" checked={focus.showGrid} onChange={onToggleGrid} />
@@ -359,6 +354,18 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const editor = useMarkerLinks(data.joints);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
+  const useArcs = review.smooth && review.arcs && !reduced;
+  const sampleArcs = useMemo(() => useArcs ? prepareArcs(data) : null, [data, useArcs]);
+  const estimate = position === frame ? undefined : sampleArcs?.(position);
+  const fallback = estimate?.fallback ?? 0;
+  const displayPose: DisplayPose = {
+    points: estimate?.points ?? scenePoints(data.frames, position),
+    arcLabel: !estimate
+      ? null
+      : fallback
+        ? `Linear Fallback on ${fallback} ${fallback === 1 ? "Link" : "Links"}`
+        : "Segment Arcs",
+  };
   const tools = useRibbon(data, start, frame);
   const [saved, save] = useState({ data, style: DEFAULT_MARKERS, open: false });
   if (saved.data !== data) save({ data, style: DEFAULT_MARKERS, open: false });
@@ -374,7 +381,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
     frame,
     position,
     look,
-    arcs: review.smooth && review.arcs && !reduced,
+    displayPose,
     focus,
     loopStart: start,
     ribbon: tools.ribbon,
@@ -400,7 +407,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
     <section aria-label="3D Kinematics" className={BOX}>
       <Views phone={phone} panels={panels} paired={
         <ErrorBoundary key="paired" fallback="Paired Views Unavailable">
-          <PairedView data={data} frame={frame} position={position} />
+          <PairedView data={data} frame={frame} position={position} displayPose={displayPose} />
         </ErrorBoundary>
       } />
       {data.joints.length >= 2 && (
