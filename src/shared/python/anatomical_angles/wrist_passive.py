@@ -11,6 +11,7 @@ not a measured tissue property.
 from __future__ import annotations
 
 import math
+import numbers
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -159,6 +160,21 @@ def passive_wrist_torque(
     return axis + coupled - np.asarray(params.damping_nm_s_rad, dtype=float) * rates
 
 
+def _validate_tolerance(value: float, name: str) -> float:
+    """Return *value* as a finite non-negative float, rejecting bools and non-reals."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{name} must be a real number, not {type(value).__name__}")
+    tol = float(value)
+    if not math.isfinite(tol) or tol < 0.0:
+        raise ValueError(f"{name} must be finite and non-negative")
+    return tol
+
+
+def _validate_tolerances(rtol: float, atol: float) -> tuple[float, float]:
+    """Validate both sensitivity tolerances centrally before classification."""
+    return _validate_tolerance(rtol, "rtol"), _validate_tolerance(atol, "atol")
+
+
 def classify_sensitivity(
     sweep: Mapping[str, Sequence[float]],
     *,
@@ -170,8 +186,7 @@ def classify_sensitivity(
     Needs >= 2 finite values per entry and finite non-negative tolerances;
     range > ``atol + rtol * max|value|`` is ``limit_determined``.
     """
-    if not (math.isfinite(rtol) and math.isfinite(atol)) or rtol < 0.0 or atol < 0.0:
-        raise ValueError("Tolerances must be finite and non-negative")
+    rtol_f, atol_f = _validate_tolerances(rtol, atol)
     if not sweep:
         raise ValueError("Expected at least one swept result")
     labels: dict[str, LimitVerdict] = {}
@@ -180,7 +195,7 @@ def classify_sensitivity(
         if values.ndim != 1 or values.size < 2 or not np.isfinite(values).all():
             raise ValueError(f"Expected at least two finite sweep values for {name}")
         spread = float(values.max() - values.min())
-        threshold = atol + rtol * float(np.abs(values).max())
+        threshold = atol_f + rtol_f * float(np.abs(values).max())
         labels[name] = "limit_determined" if spread > threshold else "limit_independent"
     return labels
 
@@ -292,6 +307,7 @@ def run_sensitivity_sweep(
     defaults, and explicit non-negative tolerances. Out-of-envelope inputs are
     flagged per variant and never clipped silently.
     """
+    rtol_f, atol_f = _validate_tolerances(rtol, atol)
     n = len(envelopes)
     if n < 2 or len(params_list) != n:
         raise ValueError("Expected at least two aligned envelope/params variants")
@@ -314,7 +330,7 @@ def run_sensitivity_sweep(
             metric_rows[f"{axis}_nm"].append(float(np.max(np.abs(tau[:, i]))))
         metric_rows["total_nm"].append(float(np.max(np.linalg.norm(tau, axis=1))))
 
-    verdicts = classify_sensitivity(metric_rows, rtol=rtol, atol=atol)
+    verdicts = classify_sensitivity(metric_rows, rtol=rtol_f, atol=atol_f)
     env_sources = _unique_sources([env.source for env in envelopes])
     param_sources = _unique_sources([p.source for p in params_list])
     results = {
@@ -338,8 +354,8 @@ def run_sensitivity_sweep(
         param_sources=param_sources,
         envelope_violations=tuple(violations),
         any_out_of_envelope=any(v.any_violation for v in violations),
-        rtol=rtol,
-        atol=atol,
+        rtol=rtol_f,
+        atol=atol_f,
     )
 
 

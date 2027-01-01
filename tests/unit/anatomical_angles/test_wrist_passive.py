@@ -306,7 +306,9 @@ def test_audit_envelope_violations_flags_axis_and_coupled_without_clipping() -> 
     assert report.out_of_envelope_indices == (1, 2, 3)
     assert report.axis_violation_counts == (1, 1, 0)
     assert report.coupled_violation_count >= 1
-    assert report.max_axis_excess_deg == pytest.approx((5.0, 5.0, 0.0), abs=1e-9)
+    assert report.max_axis_excess_deg[0] == pytest.approx(5.0, rel=1e-9)
+    assert report.max_axis_excess_deg[1] == pytest.approx(5.0, rel=1e-9)
+    assert report.max_axis_excess_deg[2] == 0.0
     assert report.max_q > 1.0
 
     clean = audit_envelope_violations(np.deg2rad([[0.0, 0.0, 0.0]]), envelope=ENVELOPE)
@@ -402,7 +404,8 @@ def test_sweep_flags_out_of_envelope_errors_without_clipping() -> None:
     assert report.any_out_of_envelope is True
     assert all(v.out_of_envelope_indices == (0,) for v in report.envelope_violations)
     assert all(
-        v.max_axis_excess_deg == pytest.approx((5.0, 0.0, 0.0), abs=1e-9)
+        v.max_axis_excess_deg[0] == pytest.approx(5.0, rel=1e-9)
+        and v.max_axis_excess_deg[1:] == (0.0, 0.0)
         for v in report.envelope_violations
     )
     assert report.results["flexion_nm"].values[0] > 10.0
@@ -451,3 +454,67 @@ def test_sweep_rejects_invalid_inputs_and_invents_no_defaults() -> None:
         (sweep_passive_params, "envelope"),
     ):
         assert inspect.signature(fn).parameters[name].default is inspect.Parameter.empty
+
+
+@pytest.mark.parametrize("param", ("rtol", "atol"))
+@pytest.mark.parametrize(
+    "bad_value",
+    (
+        True,
+        False,
+        np.bool_(True),
+        np.bool_(False),
+        math.nan,
+        np.nan,
+        math.inf,
+        -math.inf,
+        -1e-6,
+        -1.0,
+        "1e-6",
+        None,
+        1 + 0j,
+        [0.0],
+    ),
+)
+def test_sweep_api_rejects_invalid_tolerances(param: str, bad_value: object) -> None:
+    tag_a = SourceTag("caller_supplied", "synthetic damping A")
+    tag_b = SourceTag("caller_supplied", "synthetic damping B")
+    p_a = PassiveWristParams((0.0, 0.0, 0.0), 0.0, (0.2, 0.0, 0.0), tag_a)
+    p_b = PassiveWristParams((0.0, 0.0, 0.0), 0.0, (0.8, 0.0, 0.0), tag_b)
+    widened = replace(
+        ENVELOPE, hard_deg=((-90.0, 100.0), (-50.0, 40.0), (-100.0, 100.0))
+    )
+    angles = np.zeros((1, 3))
+    rates = np.array([[2.0, 0.0, 0.0]])
+    tols: dict[str, object] = {"rtol": 1e-6, "atol": 0.0}
+    tols[param] = bad_value
+
+    with pytest.raises(ValueError):
+        sweep_passive_params(
+            angles,
+            rates,
+            envelope=ENVELOPE,
+            params_list=(p_a, p_b),
+            **tols,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError):
+        sweep_envelope_limits(
+            angles,
+            rates,
+            envelopes=(ENVELOPE, widened),
+            params=p_a,
+            **tols,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError):
+        run_sensitivity_sweep(
+            angles,
+            rates,
+            envelopes=(ENVELOPE, ENVELOPE),
+            params_list=(p_a, p_b),
+            **tols,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError):
+        classify_sensitivity(
+            {"flexion_nm": (0.4, 1.6)},
+            **tols,  # type: ignore[arg-type]
+        )
