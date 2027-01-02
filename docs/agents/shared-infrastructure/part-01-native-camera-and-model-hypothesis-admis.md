@@ -135,6 +135,13 @@ records import identity, fitting compatibility and reproduction checks.
   covariance, keeps tolerance at or above fit uncertainty, never tracks
   accelerations or ground reaction (output only), and refuses a reference
   labelled `GRF_UNVERIFIED` (#18315, #18311 WP6).
+- `lineage_parity_admission_gate.py` — lineage-bound cross-engine parity
+  and #10350 negative-control admission gate. Rejections split into
+  `LineageAdmissionContractError` (numeric, lineage or context invariant)
+  and plain `TypeError` (wrong argument type at a boundary); the
+  `CANONICAL_CEILINGS` mapping is the single source of non-widening
+  ceilings, keyed by policy field name, and the receipt-metric→ceiling map
+  checks every admitted metric against it (#14756).
 - `plot_trajectory_overlay.py`, `plot_error_timecourse.py`,
   `plot_fit_quality_card.py` — canonical fit visualisations.
 - **`diagnostics/`** ← this subpackage is the most often missed.

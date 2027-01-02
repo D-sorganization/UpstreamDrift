@@ -4,6 +4,8 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
 
 ## Parts
 
+- [Anatomical Inertia Mapping](../development/segment_mapping.md) — piecewise elliptic sections and articulated golfer mass properties.
+
 1. [Part 1: Native Camera and Model Hypothesis Admission](shared-infrastructure/part-01-native-camera-and-model-hypothesis-admis.md) through Tools Sidebar (Optional)
    - Native Camera and Model Hypothesis Admission
    - Engine Abstraction
@@ -31,6 +33,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - MyoFullBody Muscle-Driven Swing
    - MOSAIC Model-Aware Matching Estimator
    - Anthropometrics
+     - [Population-Scaled Segment Inertia](../development/segment_solids.md)
    - Plot Style Toolkit
    - Pose Editor (Interactive Joint-Angle UI)
    - Model Appearance (Engine-Agnostic Visuals)
