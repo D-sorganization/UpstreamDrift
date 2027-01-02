@@ -1,4 +1,7 @@
-"""Production wiring for the lineage parity admission gate (#18554)."""
+"""API-only tests for the lineage parity admission gate (#18554).
+
+This module has no production caller; wiring remains open on #18554.
+"""
 
 from __future__ import annotations
 
@@ -46,20 +49,20 @@ def _args(candidate_q):
     return _sub("mujoco", _Q1), _sub("drake", candidate_q), _tau()
 
 
-def test_production_path_admits_conforming_candidate():
+def test_api_admits_conforming_candidate():
     receipt = admit_engine_fit_submission(*_args(_Q1 + 5e-4), H_TIP, 3)
     assert receipt.admitted
     assert gate.verify_admission_receipt_sha256(receipt)
 
 
-def test_production_path_fails_closed_on_gate_rejection():
+def test_api_fails_closed_on_gate_rejection():
     with pytest.raises(
         gate.LineageAdmissionContractError, match="TRAJECTORY_DIVERGENCE"
     ):
         admit_engine_fit_submission(*_args(_Q1 + 0.5), H_TIP, 3)
 
 
-def test_production_path_calls_the_gate():
+def test_api_calls_the_gate():
     rejected = gate.evaluate_lineage_parity_admission(*_args(_Q1 + 0.5), H_TIP, 3)
     assert not rejected.admitted
     with patch(
@@ -72,13 +75,13 @@ def test_production_path_calls_the_gate():
     evaluate.assert_called_once()
 
 
-def test_production_path_forwards_strict_policy():
+def test_api_forwards_strict_policy():
     strict = gate.AdmissionPolicyV1(max_q_pairwise_rms_rad=1e-4)
     with pytest.raises(gate.LineageAdmissionContractError):
         admit_engine_fit_submission(*_args(_Q1 + 5e-4), H_TIP, 3, policy=strict)
 
 
-def test_production_path_forwards_quat_slices():
+def test_api_forwards_quat_slices():
     q_ref = np.zeros((10, 4), dtype=np.float64)
     q_ref[:, 0] = 1.0
     ref, cand = _sub("mujoco", q_ref), _sub("drake", -q_ref)
@@ -90,7 +93,7 @@ def test_production_path_forwards_quat_slices():
     assert receipt.admitted
 
 
-def test_production_path_rejects_forged_receipt_seal():
+def test_api_rejects_forged_receipt_seal():
     with patch(
         "src.shared.python.motion_matching.lineage_parity_admission."
         "verify_admission_receipt_sha256",
@@ -101,3 +104,11 @@ def test_production_path_rejects_forged_receipt_seal():
             match="lineage parity admission rejected",
         ):
             admit_engine_fit_submission(*_args(_Q1 + 5e-4), H_TIP, 3)
+
+
+def test_api_only_is_documented_as_having_no_production_caller():
+    import src.shared.python.motion_matching.lineage_parity_admission as admission
+
+    doc = admission.__doc__ or ""
+    assert "API only" in doc
+    assert "no production caller" in doc
