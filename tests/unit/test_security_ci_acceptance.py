@@ -40,8 +40,7 @@ def test_pillow_cve_2026_137940_waiver_is_owned_and_expiring() -> None:
     matches = [
         waiver
         for waiver in manifest["waivers"]
-        if waiver["package"].lower() == "pillow"
-        and waiver["vuln"] == "CVE-2026-137940"
+        if waiver["package"].lower() == "pillow" and waiver["vuln"] == "CVE-2026-137940"
     ]
 
     assert len(matches) == 1, f"expected exactly one pillow waiver, got {matches}"
