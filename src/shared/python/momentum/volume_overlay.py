@@ -158,6 +158,43 @@ def tapered_solid_points(
     )
 
 
+def _validated_inputs(
+    segments: Mapping[str, dict], ankle_station: float | Mapping[str, float]
+) -> tuple[dict[str, np.ndarray], dict[str, float]]:
+    """Return per-segment dimensions and per-side ankle stations.
+
+    Raises:
+        ValueError: If a segment or station is missing or out of range.
+    """
+    sides = ("upper_arm", "forearm", "hand", "thigh", "shank", "foot")
+    required = ["pelvis", "lumbar", "thorax", "head"]
+    required += [f"{side}_{name}" for side in "lr" for name in sides]
+    missing = sorted(set(required) - set(segments))
+    if missing:
+        raise ValueError(f"segment set is missing {missing}")
+    dimensions = {
+        name: _array(
+            segments[name]["volume"]["dimensions_m"],
+            (5,),
+            f"{name} dimensions",
+            positive=True,
+        )
+        for name in required
+    }
+    stations = {}
+    for side in "lr":
+        if isinstance(ankle_station, Mapping) and side not in ankle_station:
+            raise ValueError(f"missing {side} ankle station")
+        station = (
+            ankle_station[side] if isinstance(ankle_station, Mapping) else ankle_station
+        )
+        if not np.isfinite(station) or station < 0:
+            raise ValueError("ankle station must be finite and nonnegative")
+        stations[side] = station
+
+    return dimensions, stations
+
+
 def place_segments(
     segments: Mapping[str, dict],
     joints: Mapping[str, npt.ArrayLike],
@@ -186,31 +223,7 @@ def place_segments(
             lengths, coordinates are non-finite, directions are zero, or ankle
             stations are not finite nonnegative distances.
     """
-    sides = ("upper_arm", "forearm", "hand", "thigh", "shank", "foot")
-    required = ["pelvis", "lumbar", "thorax", "head"]
-    required += [f"{side}_{name}" for side in "lr" for name in sides]
-    missing = sorted(set(required) - set(segments))
-    if missing:
-        raise ValueError(f"segment set is missing {missing}")
-    dimensions = {
-        name: _array(
-            segments[name]["volume"]["dimensions_m"],
-            (5,),
-            f"{name} dimensions",
-            positive=True,
-        )
-        for name in required
-    }
-    stations = {}
-    for side in "lr":
-        if isinstance(ankle_station, Mapping) and side not in ankle_station:
-            raise ValueError(f"missing {side} ankle station")
-        station = (
-            ankle_station[side] if isinstance(ankle_station, Mapping) else ankle_station
-        )
-        if not np.isfinite(station) or station < 0:
-            raise ValueError("ankle station must be finite and nonnegative")
-        stations[side] = station
+    dimensions, stations = _validated_inputs(segments, ankle_station)
 
     def point(name: str) -> np.ndarray:
         return _array(joints[name], (3,), f"{name} joint")
