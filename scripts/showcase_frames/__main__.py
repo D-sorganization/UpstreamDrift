@@ -23,7 +23,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="showcase_frames", description=__doc__)
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
     parser.add_argument("--blender", type=Path, help="Blender executable")
-    parser.add_argument("--scene", type=Path, required=True, help="scene script")
+    parser.add_argument(
+        "--scene",
+        type=Path,
+        default=Path(__file__).with_name("scene.py"),
+        help="scene script (default: tracked baked-scene consumer with strand hair)",
+    )
     parser.add_argument("--work", type=Path, required=True, help="inputs and frames")
     parser.add_argument("--key", required=True, help="swing name used in file names")
     parser.add_argument("--mode", choices=MODES, default="keys")

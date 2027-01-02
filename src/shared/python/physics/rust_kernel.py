@@ -38,10 +38,39 @@ logger = get_logger(__name__)
 #: 3: drag crisis refitted to Choi et al. 2006 (#15443).
 MIN_PHYSICS_REVISION = 3
 
-_REBUILD_HINT = (
-    "maturin develop (or maturin build --features python --release) "
-    "in rust_core/upstream-physics"
+#: The one install step quoted by every missing or stale kernel report (#18564).
+#: Run from the repository root; ``;`` keeps it valid in PowerShell and bash.
+INSTALL_STEP = (
+    "from the repository root, in the activated virtual environment, run: "
+    "python -m pip install maturin; "
+    "python -m maturin develop --release --features python "
+    "-m rust_core/upstream-physics/Cargo.toml"
 )
+
+
+def describe_kernel_problem(module: Any) -> str | None:
+    """Explain why ``module`` cannot serve as the physics kernel.
+
+    Args:
+        module: The imported ``upstream_physics`` module, or None when the
+            import failed.
+
+    Returns:
+        None for a current kernel, otherwise a message naming the reason, the
+        required revision and :data:`INSTALL_STEP`.  Never raises.
+    """
+    if module is None:
+        reason = "the wheel is not installed"
+    else:
+        installed = getattr(module, "PHYSICS_REVISION", 0)
+        if isinstance(installed, int) and installed >= MIN_PHYSICS_REVISION:
+            return None
+        reason = f"the installed wheel is stale (physics revision {installed})"
+    return (
+        f"upstream_physics Rust kernel not available: {reason}; "
+        f"PHYSICS_REVISION >= {MIN_PHYSICS_REVISION} is required and there is "
+        f"no pure-Python fallback. To install, {INSTALL_STEP}"
+    )
 
 
 def kernel_is_usable(module: Any) -> bool:
@@ -57,31 +86,34 @@ def kernel_is_usable(module: Any) -> bool:
     logger.warning(
         "upstream_physics physics revision %s is older than the required %s "
         "(it lacks recent physics such as spin-dependent drag). "
-        "Rebuild with: %s",
+        "To rebuild, %s",
         installed,
         MIN_PHYSICS_REVISION,
-        _REBUILD_HINT,
+        INSTALL_STEP,
     )
     return False
 
 
 _RUST_AVAILABLE = False
+_KERNEL_PROBLEM = describe_kernel_problem(None)
 
 try:
     import upstream_physics as _rust  # type: ignore[import-untyped]
 
     if kernel_is_usable(_rust):
         _RUST_AVAILABLE = True
+        _KERNEL_PROBLEM = None
         logger.info("upstream_physics Rust kernel loaded successfully")
     else:
+        _KERNEL_PROBLEM = describe_kernel_problem(_rust)
         _rust = None  # type: ignore[assignment]
 except ImportError:
     _rust = None  # type: ignore[assignment]
     logger.warning(
         "upstream_physics Rust wheel not installed — "
         "rust_kernel entry points will raise RuntimeError. "
-        "Rebuild with: %s",
-        _REBUILD_HINT,
+        "To install, %s",
+        INSTALL_STEP,
     )
 
 
@@ -95,20 +127,23 @@ def is_rust_available() -> bool:
     return _RUST_AVAILABLE
 
 
+def kernel_problem() -> str | None:
+    """Return the actionable report for this process's kernel, or None if usable."""
+    if is_rust_available():
+        return None
+    return _KERNEL_PROBLEM or describe_kernel_problem(None)
+
+
 def require_rust_kernel() -> None:
     """Fail cleanly at entry when the Rust wheel is absent or stale (#16535).
 
     Raises:
-        RuntimeError: naming the rebuild command.  There is no
-            pure-Python fallback.
+        RuntimeError: the :func:`kernel_problem` report, including the exact
+            install step.  There is no pure-Python fallback.
     """
-    if not is_rust_available():
-        raise RuntimeError(
-            "upstream_physics Rust kernel not available "
-            f"(required PHYSICS_REVISION >= {MIN_PHYSICS_REVISION}); "
-            f"rebuild with: {_REBUILD_HINT} "
-            "(no pure-Python fallback)"
-        )
+    problem = kernel_problem()
+    if problem is not None:
+        raise RuntimeError(problem)
 
 
 # ── Integrator Config ─────────────────────────────────────────────────────────
@@ -177,7 +212,7 @@ def clamp(value: float, min_val: float, max_val: float) -> float:
     require_rust_kernel()
     if not hasattr(_rust, "clamp"):
         raise RuntimeError(
-            f"upstream_physics Rust kernel lacks clamp; rebuild with: {_REBUILD_HINT}"
+            f"upstream_physics Rust kernel lacks clamp; to rebuild, {INSTALL_STEP}"
         )
     return float(_rust.clamp(value, min_val, max_val))
 
@@ -193,7 +228,7 @@ def lerp(a: float, b: float, t: float) -> float:
     require_rust_kernel()
     if not hasattr(_rust, "lerp"):
         raise RuntimeError(
-            f"upstream_physics Rust kernel lacks lerp; rebuild with: {_REBUILD_HINT}"
+            f"upstream_physics Rust kernel lacks lerp; to rebuild, {INSTALL_STEP}"
         )
     return float(_rust.lerp(a, b, t))
 

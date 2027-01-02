@@ -8,7 +8,10 @@ this directory merged over the base JSONL, and `--check` validates that view.
 
 Feature pull requests do not add a fragment and do not edit the base JSONL
 (#16118). After merge, `divergence-inventory-artifact.yml` publishes the
-current inventory outside the tree. `--shard` remains an optional overlay.
+current inventory outside the tree. A new file that only UpstreamDrift holds
+needs no fragment: `--check` accepts it and `--shard` skips it. When `--check`
+names a path that Tools also holds, or an entry already listed here, add the
+fragment with `--shard`.
 
 From the repository root, once the shared-code change is in the working tree:
 

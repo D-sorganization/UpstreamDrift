@@ -324,8 +324,11 @@ class BallFlightWidget(QWidget):
 
         self._results_text = HoverCopyTextBrowser()
         self._results_text.setReadOnly(True)
+        from src.shared.python.physics.rust_kernel import kernel_problem
+
         self._results_text.setPlainText(
-            "Configure launch conditions and click 'Simulate Flight'.\n\n"
+            kernel_problem()
+            or "Configure launch conditions and click 'Simulate Flight'.\n\n"
             "Aerodynamic forces modeled:\n"
             "  - Drag (Reynolds-dependent Cd)\n"
             "  - Magnus lift (spin-induced)\n"
@@ -547,6 +550,7 @@ class BallFlightWindow(QMainWindow):
         )
 
     def closeEvent(self, event: Any) -> None:
+        """Release the embedded widget's resources before the window closes."""
         self._widget.cleanup()
         super().closeEvent(event)
 
@@ -564,6 +568,7 @@ class _EmbedAdapter:
         self._widget: BallFlightWidget | None = None
 
     def embed_capabilities(self) -> Any:
+        """Describe how the launcher may embed this tool."""
         from src.shared.python.launcher_embed import EmbedCapabilities
 
         return EmbedCapabilities(

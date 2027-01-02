@@ -37,8 +37,8 @@ from src.shared.python.anatomical_angles.swing_wrist_readout import (  # noqa: E
     swing_wrist_readout,
 )
 
-_TITLE = "Swing Wrist and Forearm Read-Out (Model Joint Angles)"
-_COMPARISON_TITLE = "Multi-Player Swing Wrist Comparison"
+_TITLE = "Swing Wrist and Forearm Read-Out (Inferred)"
+_COMPARISON_TITLE = "Multi-Player Swing Wrist Comparison (Inferred)"
 _COMPARISON_COLORS: tuple[str, ...] = (
     "#0d9488",
     "#7c3aed",
@@ -49,6 +49,12 @@ _COMPARISON_COLORS: tuple[str, ...] = (
 )
 #: Group id stamped on every event marker line so tests and callers can find them.
 EVENT_MARKER_GID = "swing-event-marker"
+#: Group id stamped on every shaded ill-conditioned span (#18545).
+ILL_CONDITIONED_GID = "wrist-ill-conditioned-frame"
+#: Legend label for shaded ill-conditioned spans (#18545).
+ILL_CONDITIONED_LABEL = "Ill-conditioned frame"
+#: Half-width of a shaded span when the x-axis has fewer than two samples (frames).
+_SINGLE_FRAME_PAD = 0.5
 #: Re-exported so the read-out's default event set has one definition (#15275).
 DEFAULT_MARKER_EVENTS = event_markers.DEFAULT_MARKER_EVENTS
 
@@ -81,6 +87,8 @@ class PlotSettings:
     marker_width: float = 1.1
     marker_alpha: float = 0.85
     marker_label_size: int = 8
+    ill_conditioned_color: str = "#d62728"
+    ill_conditioned_alpha: float = 0.12
 
 
 def load_bundle_readout(
@@ -146,6 +154,58 @@ def _draw_event_markers(
         )
 
 
+def _conditioned_spans(x: np.ndarray, flagged: np.ndarray) -> list[tuple[float, float]]:
+    """Closed x-intervals covering each contiguous run of flagged frames (#18545).
+
+    Precondition: ``flagged`` is a 1-D bool array shaped like ``x``.
+    Postcondition: one ``(lo, hi)`` per run, padded by half the smallest frame
+    spacing (or half a frame index for a single sample); runs are disjoint.
+    """
+    xs = np.asarray(x, dtype=float)
+    flag = np.asarray(flagged)
+    if flag.dtype != np.bool_ or flag.shape != xs.shape or xs.ndim != 1:
+        raise ValueError("flagged must be a 1-D bool array matching x")
+    if not flag.any():
+        return []
+    diffs = np.diff(xs)
+    positive = diffs[diffs > 0]
+    pad = 0.5 * float(positive.min()) if positive.size else _SINGLE_FRAME_PAD
+    edges = np.diff(np.concatenate(([0], flag.astype(np.int8), [0])))
+    starts = np.flatnonzero(edges == 1)
+    stops = np.flatnonzero(edges == -1) - 1
+    return [
+        (float(xs[a] - pad), float(xs[b] + pad))
+        for a, b in zip(starts, stops, strict=True)
+    ]
+
+
+def _draw_conditioned_spans(
+    axes: Any,
+    x: np.ndarray,
+    flagged: np.ndarray | None,
+    cfg: PlotSettings,
+    *,
+    label: bool,
+) -> bool:
+    """Shade every ill-conditioned frame run on every row; return whether any was drawn."""
+    if flagged is None:
+        return False
+    spans = _conditioned_spans(x, flagged)
+    for ax in axes:
+        for k, (lo, hi) in enumerate(spans):
+            patch = ax.axvspan(
+                lo,
+                hi,
+                color=cfg.ill_conditioned_color,
+                alpha=cfg.ill_conditioned_alpha,
+                lw=0.0,
+                zorder=0,
+                label=ILL_CONDITIONED_LABEL if label and k == 0 else "_nolegend_",
+            )
+            patch.set_gid(ILL_CONDITIONED_GID)
+    return bool(spans)
+
+
 def _prepare_readout(
     ro: SwingWristReadout, cfg: PlotSettings
 ) -> tuple[SwingWristReadout, WristConventionPreset]:
@@ -205,7 +265,11 @@ def build_readout_figure(
     events: AnatomicalEventTable | None = None,
     plot_settings: PlotSettings | None = None,
 ) -> Any:
-    """Build the three-row figure, marking address, top and impact when ``events`` is given."""
+    """Build the three-row figure, marking address, top and impact when ``events`` is given.
+
+    Frames flagged ill-conditioned by the read-out are shaded on every row
+    (#18545); the plotted angles are never altered.
+    """
     cfg = PlotSettings() if plot_settings is None else plot_settings
     ro, p = _prepare_readout(readout, cfg)
     markers = event_marker_positions(ro, events, plot_settings=cfg) if events else {}
@@ -224,6 +288,7 @@ def build_readout_figure(
     )
     lbls = (f"Lead Wrist ({ro.lead_side})", f"Trail Wrist ({ro.trail_side})")
     _plot_pair(axes, p, x, ro, styles, lbls, cfg.line_width)
+    _draw_conditioned_spans(axes, x, ro.ill_conditioned, cfg, label=True)
     for ax in axes:
         ax.legend(loc="upper left", ncol=cfg.legend_cols, framealpha=cfg.legend_alpha)
     axes[-1].set_xlabel("Time (s)" if ro.time_s is not None else "Frame Index")
@@ -231,13 +296,12 @@ def build_readout_figure(
     return fig
 
 
-def plot_wrist_comparison(
+def build_comparison_figure(
     readouts: Mapping[str, SwingWristReadout],
-    output_path: Path | str,
     *,
     plot_settings: PlotSettings | None = None,
-) -> Path:
-    """Render a multi-player overlay plot in a shared wrist-angle convention."""
+) -> Any:
+    """Build the multi-player overlay figure with ill-conditioned frames shaded."""
     if not isinstance(readouts, Mapping) or not readouts:
         raise ValueError("readouts must be a non-empty mapping of player labels")
     cfg = PlotSettings() if plot_settings is None else plot_settings
@@ -250,6 +314,7 @@ def plot_wrist_comparison(
         prepared.append((label, ro))
     use_time = all(ro.time_s is not None for _, ro in prepared)
     fig, axes = _init_wrist_axes(p, cfg, f"{_COMPARISON_TITLE} ({p.display_name})")
+    labelled = False
     for idx, (label, ro) in enumerate(prepared):
         x = ro.time_s if (use_time and ro.time_s is not None) else ro.frame_index
         c = _COMPARISON_COLORS[idx % len(_COMPARISON_COLORS)]
@@ -262,11 +327,27 @@ def plot_wrist_comparison(
             (f"{label} Lead", f"{label} Trail"),
             cfg.line_width,
         )
+        if _draw_conditioned_spans(
+            axes, x, ro.ill_conditioned, cfg, label=not labelled
+        ):
+            labelled = True
     for ax in axes:
         ax.legend(loc="upper left", ncol=cfg.legend_cols, framealpha=cfg.legend_alpha)
     axes[-1].set_xlabel("Time (s)" if use_time else "Frame Index")
+    return fig
+
+
+def plot_wrist_comparison(
+    readouts: Mapping[str, SwingWristReadout],
+    output_path: Path | str,
+    *,
+    plot_settings: PlotSettings | None = None,
+) -> Path:
+    """Render a multi-player overlay plot in a shared wrist-angle convention."""
+    cfg = PlotSettings() if plot_settings is None else plot_settings
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
+    fig = build_comparison_figure(readouts, plot_settings=cfg)
     try:
         fig.savefig(out, dpi=cfg.dpi)
     finally:

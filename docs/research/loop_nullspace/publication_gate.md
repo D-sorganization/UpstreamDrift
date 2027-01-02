@@ -4,7 +4,7 @@ This checklist defines what must be true before any NSX result is published
 externally. It implements NSX-74 (#12592) under epic #12593 and applies the
 binding rules R1 to R14 of that epic. Every item names the file, test or
 command that checks it. Where no automated check exists yet, the item says so
-and names the child issue that will add one.
+explicitly and names the tracking issue where one exists.
 
 A passing check is not publication approval. A successful render, a green test
 run or a passing governance gate does not establish scientific, semantic,
@@ -16,8 +16,10 @@ Authority).
 - [ ] Applies to every externally published NSX result: reports, figures, plots,
   papers, web or PyQt output and exported data.
 - [ ] Current status: **publication blocked**. External validation is deferred,
-  design-manual release is blocked, and several NSX children that the
-  checklist depends on are open (see Open Blockers below).
+  design-manual release is blocked, and the remaining open NSX children are
+  #12721 (NSX-92, `do-not-automate`), #12724 (NSX-95), #12726 (NSX-97,
+  blocked on private captures) and the Stage 2 sub-epic #14917 (see Open
+  Blockers below).
 
 ## Verified Citations
 
@@ -31,22 +33,29 @@ Authority).
   Check: `tests/config/loop_nullspace_registry/test_registry_seed.py`
   (`test_statements_never_rest_on_unverified_sources`).
 - [ ] Every citation in the registry is VERIFIED and has a readable DOI or URL.
-  Registry citations: `CIT-STANEV-2019`, `CIT-CHOI-PARK-2020` and
-  `CIT-NESBIT-SERRANO-2005`. Check: `src/config/loop_nullspace_registry.json`
-  (`citations`).
+  Check: `src/config/loop_nullspace_registry.json` (`citations`). Status: all
+  24 registry citations are `VERIFIED` with a DOI or URL.
 - [ ] Each hypothesis with no empirical claim is `NOT_APPLICABLE` and cites no
   source, as the registry `schema_note` requires. Check:
   `src/config/loop_nullspace_registry.json` (`schema_note`, `hypotheses`).
-  Status: the six seed hypotheses are all `NOT_APPLICABLE`. The literal reading
-  of "VERIFIED with a readable source" would fail for all six, so the schema
-  rule above is the operative one until the owner decides otherwise.
+  Status: 16 hypotheses: 13 `NOT_APPLICABLE` with no citation, and 3
+  `VERIFIED` (`H-NOISE-SIGNAL-DEPENDENT`, `H-DECLARED-JOINT-IMPEDANCE` and
+  `H-MUSCLE-SHORT-RANGE-STIFFNESS`), each citing a VERIFIED citation. The
+  literal reading of "VERIFIED with a readable source" would fail for the
+  `NOT_APPLICABLE` modelling choices, so the schema rule above is the operative
+  one until the owner decides otherwise.
 - [ ] Every torque capacity used in a published figure has a verified source.
   Entries without one carry `assumed = true` and `UNVERIFIED`. Check:
-  `src/config/loop_nullspace_registry.json` (`torque_capacity`) and
-  `docs/research/loop_nullspace/contracts.md` (section `NSX-04 Torque Capacity`).
-  Status: open. `torque_capacity` is empty until NSX-04 (#12553), and the
-  presets `envelope_only`, `capacity_min_effort` and `smooth_capacity` all use
-  `H-TORQUE-CAPACITY`.
+  `src/config/loop_nullspace_registry.json` (`torque_capacity`),
+  `docs/research/loop_nullspace/contracts.md` (section `NSX-04 Torque
+  Capacity`), `docs/research/loop_nullspace/NSX-04_verification_status.md` and
+  `tests/unit/loop_nullspace/test_nsq04_verification_status_12553.py`, which
+  pins the registry inventory to the status doc. Status: NSX-04 (#12553) is
+  closed. The registry has 94 entries: 60 `VERIFIED` and 34 `UNVERIFIED` (all
+  `assumed = true`, disclosed in the status doc). All four presets
+  (`envelope_only`, `envelope_grf_observed`, `capacity_min_effort` and
+  `smooth_capacity`) use `H-TORQUE-CAPACITY`, so a published figure that relies
+  on one of the 34 assumed rows stays blocked on verified source evidence.
 - [ ] Every preset shown in a figure resolves to existing hypothesis and
   convention IDs. Check: `tests/config/loop_nullspace_registry/test_registry_seed.py`
   (`test_presets_reference_existing_ids`).
@@ -57,16 +66,17 @@ Authority).
 - [ ] No UNVERIFIED or REMOVED reference from that table appears in any
   published text. The table lists the Thornton 2025, Mehta 2024 and Sorokin 2025
   percentages and the Nesbit "two-thirds" statement as UNVERIFIED, and the SPAR
-  and Bosch dead-zone claims as REMOVED. Check (manual, until the NSX-11 gate
-  exists): `git grep -n -i "thornton\|mehta\|sorokin\|two-thirds\|SPAR\|dead zone"`
+  and Bosch dead-zone claims as REMOVED. Check (manual):
+  `git grep -n -i "thornton\|mehta\|sorokin\|two-thirds\|SPAR\|dead zone"`
   on the figure source and report text.
 - [ ] The runtime display gate exists and is enforced. Check:
   `require_verified_for_display` and `load_registry` in
   `src/shared/python/loop_nullspace/registry.py`, specified in
   `docs/research/loop_nullspace/contracts.md` (section `NSX-11 Registry
   Loader`), and `git grep -n require_verified_for_display -- src` for callers.
-  Status: the gate exists (NSX-11, #12556, merged in PR #12613) but is not yet
-  enforced: no figure or report path under `src/` calls it.
+  Status: the gate exists (NSX-11, #12556) and `src/` calls it from
+  `allocation.py`, `feasible_set.py`, `output_policy_integration.py` and
+  `trajectory_system.py`.
 - [ ] Hypothesis IDs in the external validation record match the registry. Check:
   `git grep -n "H-TORQUE-CAPACITY-BOX\|H-GRIP-FRICTION-CONE" -- docs`.
   Status: discrepancy. `docs/development/planning/DV-12554.md` uses
@@ -118,10 +128,10 @@ Authority).
   `python3 -m pytest tests/integration/cross_engine/test_loop_nullspace_conformance.py -n 0 -q --timeout=300`.
   Harness: `tests/integration/cross_engine/test_loop_nullspace_conformance.py`
   and `tests/integration/cross_engine/loop_nullspace_conformance_support.py`.
-  Status on this branch: the NSX unit and conformance selection gives
-  231 passed and 19 skipped. The skips are MyoSuite only, because the `myosuite`
-  package is not installed on this host. MyoSuite conformance is therefore not
-  verified here.
+  Status: the MyoSuite parametrization is marked `requires_myosuite` and skips
+  when the `myosuite` package is absent from the host, so MyoSuite conformance
+  must be run on a host where it is installed before a figure names that
+  engine.
 - [ ] Track N tolerances are registered per engine pair and per metric, each with
   a rationale. Check: `tests/integration/cross_engine/divergence_registry.yaml`
   (`check: closed_loop_snapshot_conformance`) and the test
@@ -138,10 +148,10 @@ Authority).
   bound. Check: `test_a_perturbed_engine_fails_track_n_and_stays_inside_the_track_s_bound`.
 - [ ] Engines that were skipped, unavailable or fail-closed are named in the
   figure. Simscape has no native snapshot: `test_simscape_native_adapter_fails_closed`
-  asserts this. NSX-55 (#12583) stays open until R2025b golf-model export evidence
-  lands; the honest deferral path is the published planning record
-  `docs/development/planning/DV-12583.md` and its `docs/development/planning/catalog.json`
-  entry (`DV-12583`). Check: `tests/unit/repo_hygiene/test_dv_12583_catalog_entry.py`.
+  asserts this. NSX-55 (#12583) is closed with the deferred planning record
+  `docs/development/planning/DV-12583.md` (status `deferred`, board decision
+  `pending`) and its `docs/development/planning/catalog.json` entry
+  (`DV-12583`). Check: `tests/unit/repo_hygiene/test_dv_12583_catalog_entry.py`.
 - [ ] Agreement between engines is stated as numerical conformance only, not
   physical validation (`docs/research/loop_nullspace/contracts_trajectory.md`, section
   `NSX-56 Conformance`).
@@ -152,8 +162,11 @@ Authority).
 
 - [ ] Each published figure states its non-claims. The minimum set is the
   Non-Claims section of `docs/research/loop_nullspace/README.md` and section
-  `sec:nonclaims` in `docs/research/loop_nullspace/loop_nullspace.tex`. Automated
-  enforcement is open under NSX-41 (#12573).
+  `sec:nonclaims` in `docs/research/loop_nullspace/loop_nullspace.tex`. Check:
+  `NON_CLAIMS` in `src/shared/python/loop_nullspace/facade.py` and the display
+  gate `display_decision` in
+  `src/shared/python/loop_nullspace/output_policy_integration.py` (NSX-41,
+  #12573), covered by `tests/unit/loop_nullspace/test_output_policy_integration.py`.
 - [ ] Each quantity states its `allocation_dependence`: `INVARIANT`,
   `FAMILY_DEPENDENT` or `UNAVAILABLE`. Check: the `AllocationDependence` enum
   and `QuantityRecord` in `src/shared/python/loop_nullspace/evidence.py`, and
@@ -169,14 +182,22 @@ Authority).
   `__post_init__` and tests.
 - [ ] Each figure lists the binding hypotheses and conventions, plus its
   `validation_status`, which must read `UNVALIDATED` until external validation
-  passes (epic rule R1). Check (manual, until NSX-42 #12574 and NSX-43 #12575
-  add the plot model and tabs).
+  passes (epic rule R1). Check: `display_decision` in
+  `output_policy_integration.py` puts `VALIDATED` or `UNVALIDATED` in the
+  decision badges, `DecisionView` in `plot_model.py` carries the badges and
+  hypothesis chips (NSX-42, #12574), and `tests/unit/loop_nullspace/test_plot_model.py`
+  and `tests/unit/loop_nullspace/test_output_policy_integration.py` cover them.
 - [ ] Replay results separate open-loop replay from feedback-assisted tracking,
-  and the feedback torque budget is shown on its own line (R10). Check (manual,
-  until NSX-31 #12571).
+  and the feedback torque budget is shown on its own line (R10). Check:
+  `replay.py` (NSX-31, #12571) and `tests/unit/loop_nullspace/test_replay.py`
+  (`test_mode_labels_are_enforced`,
+  `test_feedback_torque_is_separate_from_the_allocated_torque` and
+  `test_reports_carry_their_mode_and_never_present_feedback_as_validation`).
 - [ ] Constrained counterfactual totals are shown as lambda-invariant, and
-  per-actuator attributions as `FAMILY_DEPENDENT` (R9). Check (manual, until
-  NSX-30 #12570).
+  per-actuator attributions as `FAMILY_DEPENDENT` (R9). Check:
+  `constrained_dynamics.py` and `tests/unit/loop_nullspace/test_constrained_dynamics.py`
+  (NSX-30, #12570) cover the KKT projector and lambda gauge; the attribution
+  labels remain a manual check.
 - [ ] No figure claims a single "true" hand split. The product maps the feasible
   family (epic section 1). Check (manual).
 - [ ] No figure infers stiffness, co-contraction or muscle force from net joint
@@ -188,10 +209,11 @@ Authority).
 
 ## Design-Manual Governance
 
-- [ ] The governance gate passes and states that release is blocked. Command:
-  `python3 -m scripts.check_design_manual_governance`. Current output:
-  "66 QMD sources, 0 registered calculations, release=blocked-inventory-required."
-  Config: `scripts/config/design_manual_governance.json`.
+- [ ] The governance gate passes and reports the current inventory state.
+  Command: `python3 -m scripts.check_design_manual_governance`. Current
+  output: "75 QMD sources, 11 registered calculations,
+  release=inventory-partial." Publication itself remains blocked (see the
+  next item). Config: `scripts/config/design_manual_governance.json`.
 - [ ] A passing gate is not approval. The config keeps publication at
   `deny-until-approved` and `public_projection_allowed: false`. Check:
   `scripts/config/design_manual_governance.json` (`publication`).
@@ -238,12 +260,17 @@ Authority).
   derivative method). Check: `ModelProvenance` and `InputProvenance` in
   `src/shared/python/loop_nullspace/evidence.py`.
 - [ ] Every published figure records the commit SHA and the exact command used
-  to produce it. Check (manual). No automated check exists yet; the NSX report
-  schema (#12572) is the intended place for it.
-- [ ] Every stochastic output records its seed. Check (manual). The seeded
-  ensembles for NSX-61 and NSX-62 are not yet implemented
-  (`docs/research/loop_nullspace/contracts_trajectory.md`, section `NSX-61 and NSX-62
-  Ensembles`).
+  to produce it. Check (manual; tracked under epic #12593, no child currently
+  adds this check). No automated check exists: neither NSX report
+  schema (`schemas/loop-nullspace-report-v1.json` or
+  `schemas/loop-nullspace-report-v2.json`; NSX-40, #12572) records a commit
+  SHA or the command.
+- [ ] Every stochastic output records its seed. Check: `kinematic_ensemble` in
+  `src/shared/python/loop_nullspace/ensemble.py` (NSX-61, #12586) and the
+  parameter ensemble in `src/shared/python/loop_nullspace/parameter_ensemble.py`
+  (NSX-62, #12587) require an integer `seed` and record it on the result;
+  tests `tests/unit/loop_nullspace/test_ensemble.py` and
+  `tests/unit/loop_nullspace/test_parameter_ensemble.py`.
 - [ ] Private captures are anonymised. Participants are replaced by salted
   SHA-256 subject tokens at ingest (`DV-12554.md`, section `Data Provenance and
   Anonymization Requirements`). Native capture files are never tracked. Check:
@@ -275,8 +302,8 @@ experiments are preregistered in `docs/development/planning/DV-12554.md`
 
 | ID | Claim | Required Evidence | Status | Blocking Item | Unblocked By |
 | --- | --- | --- | --- | --- | --- |
-| VAR-01 | Absolute face-angle dispersion (SD) of a golfer's swings under the linear model | A real-engine `sensitivity_provider`, measured noise amplitudes, and calibrated independent face and launch measurement on held-out swings | BLOCKED | No real-engine provider wired (#12728); amplitudes declared; DV-12554 deferred | EXP-V1 |
-| VAR-02 | Variance budget shares by input class describe real golfer variability | Provider plus measured per-class noise and a perturbation or intervention test of each class | BLOCKED | Provider not wired (#12728); DV-12554 deferred | EXP-V1, EXP-V3 |
+| VAR-01 | Absolute face-angle dispersion (SD) of a golfer's swings under the linear model | A real-engine `sensitivity_provider`, measured noise amplitudes, and calibrated independent face and launch measurement on held-out swings | BLOCKED | No real-engine provider wired (#12728 closed; pendulum fixture only); amplitudes declared; DV-12554 deferred | EXP-V1 |
+| VAR-02 | Variance budget shares by input class describe real golfer variability | Provider plus measured per-class noise and a perturbation or intervention test of each class | BLOCKED | Provider not wired (#12728 closed; pendulum fixture only); DV-12554 deferred | EXP-V1, EXP-V3 |
 | VAR-03 | A minimum-variance allocation describes or predicts how a golfer shares load | Held-out measured hand loads compared with the predicted allocation, with the noise model fitted on training sessions only | DEFERRED | No instrumented-grip data; DV-12554 deferred | EXP-V2 |
 | VAR-04 | Grip preload and hand-split choice (S5) reduces face dispersion in practice | Measured per-hand wrenches plus a randomized intervention on grip loading | DEFERRED | No instrumented grip; DV-12554 deferred | EXP-V2, EXP-V5 |
 | VAR-05 | Co-contraction or joint impedance (S2, S3) reduces face dispersion | Perturbation-derived impedance, EMG co-contraction ratios as an activation proxy, and an intervention test | DEFERRED | Impedance is declared, not measured (#12722); DV-12554 deferred | EXP-V3, EXP-V4, EXP-V5 |
@@ -294,22 +321,17 @@ Enforced by `tests/unit/loop_nullspace/test_variability_docs_gate.py`.
 
 ## Open Blockers
 
-These children must land, or be recorded as deferred, before the matching item
-can pass.
+Each item below must be resolved or recorded as deferred before the matching
+checklist item can pass. Closed NSX children are not listed here.
 
 | Blocker | Issue | Items affected |
 | --- | --- | --- |
-| Torque capacity table | NSX-04 (#12553) | Verified citations (capacity) |
-| Typed registry loader and display gate | NSX-11 (#12556) | Verified citations (display gate) |
-| Output policy and report surface | NSX-41 (#12573), NSX-40 (#12572) | Non-claims, commit provenance |
-| Plot model and UI tabs | NSX-42 (#12574), NSX-43 (#12575) | Non-claims, validation status display |
-| Replay and counterfactual labelling | NSX-30 (#12570), NSX-31 (#12571) | Non-claims |
-| MyoSuite conformance run | NSX-52 (#12580) | Cross-engine conformance |
-| Simscape snapshot or deferred record | NSX-55 (#12583) | Cross-engine conformance |
-| Seeded ensembles | NSX-61 (#12586), NSX-62 (#12587) | Reproducibility |
-| Real-engine sensitivity provider | NSX-99 (#12728) seam, no provider | Variability sensitivity claims (VAR-01, VAR-02) |
-| Strategy catalogue completion | NSX-95 (#12724), partial | Variability sensitivity claims (VAR-09) |
-| Real-capture variability report | NSX-97 (#12726), partial | Variability sensitivity claims (VAR-07) |
-| Hypothesis ID reconciliation | DV-12554 and registry | Verified citations |
-| External validation | NSX-05 (#12554), board decision, equipment | External validation |
+| External validation: no held-out dataset and board decision pending | DV-12554 (deferred); no open child | External validation |
+| Assumed torque-capacity rows (34 of 94 `UNVERIFIED`) | No open child; disclosed in `NSX-04_verification_status.md` | Verified citations (capacity) |
+| Hypothesis ID reconciliation between DV-12554 and the registry | DV-12554 and registry; no open child | Verified citations |
+| Real-engine sensitivity provider (only a pendulum test fixture exists) | No open child | Variability sensitivity claims (VAR-01, VAR-02) |
+| Strategy catalogue completion (S4, S6, S9, S11, S12 not implemented; S10 unavailable) | NSX-95 (#12724), open | Variability sensitivity claims (VAR-09) |
+| Real-capture variability report (private captures unavailable) | NSX-97 (#12726), open, blocked | Variability sensitivity claims (VAR-07) |
+| NSX-92 scope marked `do-not-automate` | #12721 (NSX-92), open | Scope and current status |
+| Stage 2 sub-epic open | #14917, open | Scope and current status |
 | Design-manual inventory and approval | UP-NSX-loop-nullspace-exploration, UP-D5, UP-D7, UP-D8 | Design-manual governance |

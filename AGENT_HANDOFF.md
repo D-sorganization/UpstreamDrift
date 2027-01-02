@@ -5,6 +5,7 @@ Move finished items to the [handoff archive](docs/development/AGENT_HANDOFF_ARCH
 
 ## Must-Read Pointers
 
+- #18506: swing-versus-reference kinetics is software-only; see the [calculation reference](manuals/upstreamdrift/chapters/74-swing-reference-kinetics.qmd).
 - #15848/#15853/#15854/#15909/#15966: Period hair, hats, frame inertia and Watson's 1980 palette; see the [player model reference](docs/development/player-models.tex).
 - `AGENTS.md`, `CLAUDE.md`: binding policy, discovery workflow and the shared-infrastructure directory.
 - `docs/development/DEVELOPMENT_LOG.md`: one `DL-#<issue>` state row per feature. `docs/development/HANDOFF.md`: canonical fleet handoff.
@@ -145,5 +146,4 @@ Motion matching and tour baselines:
 - Tour baselines (exact-capture matching, fail-closed qualification): #10829, #10830, #10831, #10799, #10800, #10844, #10849; TB-12 #10597 merged.
 - Hip-calibrated receipt provenance #10271; GolfSwingVisualizer MATLAB consolidation #9225; docs-consistency cross-repo paths #10743.
 - Tiger 2000 and Ben Hogan baselines: see the archive section of that name.
-
 - #15821/#15919: Stature and limb-inertia calibration are sized-candidate estimates; see [limb inertia](docs/development/player-limb-inertia.tex). New anatomy requires refitting.

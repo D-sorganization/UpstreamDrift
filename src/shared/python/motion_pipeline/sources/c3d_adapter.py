@@ -289,7 +289,8 @@ class C3DAdapter(MocapSourceAdapter):
             )
         if not _HAS_EZC3D:
             raise RuntimeError(
-                "No C3D backend available (install upstream-mocap-io or ezc3d)"
+                "No C3D backend available (install ezc3d, or build "
+                "upstream_mocap_io locally: see CONTRIBUTING.md)"
             )
         try:
             c = _load_ezc3d().c3d(str(path))
@@ -333,7 +334,8 @@ class C3DAdapter(MocapSourceAdapter):
         """Load marker trajectories from a C3D file via the Rust or ezc3d backend."""
         if not _HAS_C3D_BACKEND:
             raise RuntimeError(
-                "No C3D backend available (install upstream-mocap-io or ezc3d)"
+                "No C3D backend available (install ezc3d, or build "
+                "upstream_mocap_io locally: see CONTRIBUTING.md)"
             )
         p = Path(path)
         if not p.exists():

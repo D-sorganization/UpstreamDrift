@@ -124,6 +124,25 @@ def test_spec_export_emits_valid_grip_binding_manifest(preset_id: str) -> None:
             assert len(binding.sites) == len(topo.sites)
 
 
+def test_left_handed_character_binds_its_right_hand_as_lead() -> None:
+    """The manifest follows the side the spec declares, not a fixed right-hander."""
+    character = spec_export.compile_character(
+        "tour_average_male", {"handedness": "left"}
+    )
+    manifest = spec_export.build_grip_binding_manifest(character)
+    assert manifest["handedness"] == "left"
+    assert manifest["side_roles"] == {"right": "lead", "left": "trail"}
+    assert manifest["lead_hand_body"] == "hand_r"
+    assert manifest["trail_hand_body"] == "hand_l"
+    assert spec_export.build_summary(character)["grip_binding"] == manifest
+
+    _, urdf_meta = export_full_body_urdf(character.json_text.encode("utf-8"))
+    assert urdf_meta["grip_binding"]["lead_hand_body"] == "hand_r"
+
+    explicit = spec_export.build_grip_binding_manifest(character, handedness="right")
+    assert explicit["lead_hand_body"] == "hand_l"
+
+
 def test_exporters_embed_and_write_grip_binding_sidecar(tmp_path: Path) -> None:
     """model_bundle, full_body_urdf, full_body_mjcf, character_builder, and urdf_exporter emit grip-binding/v1."""
     from src.engines.physics_engines.mujoco.python.full_body_mjcf import (

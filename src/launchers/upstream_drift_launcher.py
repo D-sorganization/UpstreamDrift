@@ -53,7 +53,10 @@ from src.launchers.launcher_layout_persistence import (
     save_layout_state,
 )
 from src.launchers.launcher_model_handlers import ModelHandlerRegistry
-from src.launchers.launcher_orchestrator import LauncherOrchestrator
+from src.launchers.launcher_orchestrator import (
+    LauncherOrchestrator,
+    OrchestratorDelegationMixin,
+)
 from src.launchers.launcher_process_cleanup_worker import ProcessCleanupWorker
 from src.launchers.launcher_process_manager import ProcessManager
 from src.launchers.launcher_shutdown import cleanup_embedded_tools
@@ -120,7 +123,7 @@ __all__ = [
 ]
 
 
-class UpstreamDriftLauncher(QMainWindow):
+class UpstreamDriftLauncher(OrchestratorDelegationMixin, QMainWindow):
     """Main application window for the launcher.
 
     Composes focused mixins for UI setup, theme management,
@@ -133,52 +136,6 @@ class UpstreamDriftLauncher(QMainWindow):
     _sidekick_needs_initial_sizing: bool
     _sidekick_action_service: Any | None
     _sidekick_action_service_host: Any | None
-
-    @property
-    def docker_available(self) -> bool:
-        return self.orchestrator.docker_available
-
-    @docker_available.setter
-    def docker_available(self, value: bool) -> None:
-        self.orchestrator.docker_available = value
-
-    @property
-    def registry(self) -> Any:
-        return self.orchestrator.registry
-
-    @registry.setter
-    def registry(self, value: Any) -> None:
-        self.orchestrator.registry = value
-
-    @property
-    def engine_manager(self) -> Any:
-        return self.orchestrator.engine_manager
-
-    @engine_manager.setter
-    def engine_manager(self, value: Any) -> None:
-        self.orchestrator.engine_manager = value
-
-    @property
-    def available_models(self) -> dict:
-        return self.orchestrator.available_models
-
-    @available_models.setter
-    def available_models(self, value: dict) -> None:
-        self.orchestrator.available_models = value
-
-    @property
-    def special_app_lookup(self) -> dict:
-        return self.orchestrator.special_app_lookup
-
-    @special_app_lookup.setter
-    def special_app_lookup(self, value: dict) -> None:
-        self.orchestrator.special_app_lookup = value
-
-    def _get_model(self, model_id: str) -> Any:
-        return self.orchestrator.get_model(model_id)
-
-    def get_model(self, model_id: str) -> Any:
-        return self.orchestrator.get_model(model_id)
 
     def __getattr__(self, name: str) -> Any:
         # Check managers to forward attributes dynamically (maintaining mixin-compatibility)
@@ -367,8 +324,20 @@ class UpstreamDriftLauncher(QMainWindow):
         # window's icon. The AppUserModelID is what fixes the Windows taskbar
         # icon; setting only the window icon (as before) was not enough.
         candidates = [ASSETS_DIR / name for name in CANONICAL_ICON_CANDIDATES]
+        app = QApplication.instance()
+        platform_name = getattr(app, "platformName", None)
+        if (
+            app is not None
+            and callable(platform_name)
+            and platform_name() == "offscreen"
+        ):
+            # Headless run (e.g. CI): there is no taskbar to brand, and
+            # QApplication.setWindowIcon segfaulted under the offscreen
+            # Qt platform inside apply_window_icon (#18571). Passing
+            # app=None keeps the window icon and skips the app-level call.
+            app = None
         apply_window_icon(
-            app=QApplication.instance(),
+            app=app,
             window=self,
             icon_candidates=candidates,
             app_id=_APP_USER_MODEL_ID,
@@ -1184,6 +1153,7 @@ class UpstreamDriftLauncher(QMainWindow):
 
 
 def main() -> None:
+    """Launch the UpstreamDrift launcher application."""
     from src.launchers.upstream_drift_launcher_main import main as launcher_main
 
     launcher_main()

@@ -27,7 +27,7 @@ from __future__ import annotations
 import copy
 import json
 import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - construction only; parsing is defused
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -356,8 +356,16 @@ def _iso_cut(
     weighted mean of the corners of one old face, in texture coordinate and, by
     one bone of its own per bone of those corners, in position at every pose;
     so the new faces cover the old ones exactly, posed or not.
+
+    Smoothing is softened for this skin when it would wash a segment the raw
+    weights hold below one half at every vertex, so no piece is lost.
     """
+    present = set(int(c) for c in np.unique(weights.argmax(axis=1)))
     field = _smoothed(skin, weights, settings)
+    for rounds in range(settings.cut_smooth_rounds - 1, -1, -1):
+        if present <= {int(c) for c in np.unique(field.argmax(axis=1))}:
+            break
+        field = _smoothed(skin, weights, replace(settings, cut_smooth_rounds=rounds))
     labels, cross, corners, share = _crossings(
         skin.faces, field, settings.cut_snap_fraction
     )

@@ -64,7 +64,6 @@ from src.shared.python.motion_matching.pipeline.constants import (
     NEUTRAL_LOCKS,
     PRIOR,
     RIGHT_AXIS,
-    SCALE_GRID,
     STATIC_FRAMES,
     TRAIL_WRIST_ADDRESS_DEG,
     UP_AXIS,
@@ -82,11 +81,6 @@ from src.shared.python.motion_matching.tour_capture_contract import (
 
 if TYPE_CHECKING:
     from src.shared.python.motion_matching.pipeline.lane import Lane
-
-from src.shared.python.motion_matching.segment_scale_search import (
-    scaled_offsets,
-    search_segment_scales,
-)
 
 _log = logging.getLogger(__name__)
 
