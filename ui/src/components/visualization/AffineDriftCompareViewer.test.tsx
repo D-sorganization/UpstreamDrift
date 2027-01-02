@@ -296,4 +296,148 @@ describe('AffineDriftCompareViewer', () => {
     render(<AffineDriftCompareViewer data={distinct} />);
     expect(screen.getAllByTestId(/^skeleton-run-/)).toHaveLength(2);
   });
+
+  it('rejects a whitespace-only run id', () => {
+    const bad = cloneFixture();
+    bad.runs[0].id = '   ';
+    expectRejected(bad, /runs\[0\]\.id/);
+  });
+
+  it('rejects run ids that are equal after trimming', () => {
+    const bad = cloneFixture();
+    bad.runs[1].id = ` ${bad.runs[0].id} `;
+    expectRejected(bad, /runs\[1\]\.id/);
+  });
+
+  it('rejects a "__proto__" run id, including space-padded', () => {
+    const plain = cloneFixture();
+    plain.runs[0].id = '__proto__';
+    expectRejected(plain, /runs\[0\]\.id/);
+    const padded = cloneFixture();
+    padded.runs[1].id = ' __proto__ ';
+    expectRejected(padded, /runs\[1\]\.id/);
+  });
+
+  it('rejects a "__proto__" joint name instead of assigning onto the prototype', () => {
+    const bad = cloneFixture();
+    Object.defineProperty(bad.runs[0].frames[0], '__proto__', {
+      value: [0, 0],
+      enumerable: true,
+    });
+    expectRejected(bad, /__proto__/);
+  });
+
+  it('rejects booleans and numeric strings where a number is expected', () => {
+    const boolAngle = cloneFixture();
+    boolAngle.runs[0].trunk_angle_deg[0] = true as unknown as number;
+    expectRejected(boolAngle, /finite/);
+    const stringTime = cloneFixture();
+    stringTime.time_s[0] = '0' as unknown as number;
+    expectRejected(stringTime, /finite/);
+  });
+
+  it('rejects trunk angles whose per-frame delta overflows to Infinity', () => {
+    const bad = cloneFixture();
+    bad.runs[0].trunk_angle_deg[0] = -1e308;
+    bad.runs[1].trunk_angle_deg[0] = 1e308;
+    expectRejected(bad, /trunk_angle_deg delta/);
+  });
+
+  it('rejects a time range that overflows to Infinity', () => {
+    const bad = cloneFixture();
+    bad.time_s = [-1e308, 1e308];
+    bad.markers.top_of_swing = { label: 'Top of Swing', frame_index: 0, time_s: -1e308 };
+    bad.markers.impact = { label: 'Impact', frame_index: 1, time_s: 1e308 };
+    for (const run of bad.runs) {
+      run.frames = run.frames.slice(0, 2);
+      run.trunk_angle_deg = run.trunk_angle_deg.slice(0, 2);
+    }
+    expectRejected(bad, /time_s range/);
+  });
+
+  it('rejects a joint coordinate too large to project as a decimal coordinate', () => {
+    const bad = cloneFixture();
+    bad.runs[0].frames[0].pelvis = [1e21, 0];
+    expectRejected(bad, /finite coordinates/);
+  });
+
+  it('shows the "Ask Claude about this frame" payload only on request, naming the clicked event', () => {
+    render(<AffineDriftCompareViewer data={cloneFixture()} />);
+    expect(screen.queryByTestId('claude-handoff-payload')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /impact/i }));
+    fireEvent.click(screen.getByRole('button', { name: /ask claude about this frame/i }));
+
+    const idx = fixtureData.markers.impact.frame_index;
+    const payload = JSON.parse(screen.getByTestId('claude-handoff-payload').textContent as string);
+    expect(payload).toEqual({
+      event: 'impact',
+      eventTimeS: fixtureData.markers.impact.time_s,
+      timeS: fixtureData.time_s[idx],
+      frameIndex: idx,
+      anglesDeg: {
+        coupled_trunk: fixtureData.runs[0].trunk_angle_deg[idx],
+        free_trunk: fixtureData.runs[1].trunk_angle_deg[idx],
+      },
+      deltaDeg: Number(
+        (fixtureData.runs[1].trunk_angle_deg[idx] - fixtureData.runs[0].trunk_angle_deg[idx]).toFixed(2),
+      ),
+    });
+  });
+
+  it('resets the handoff event to "scrub" when the slider moves and hides the payload for a new fixture', () => {
+    const { rerender } = render(<AffineDriftCompareViewer data={cloneFixture()} />);
+    fireEvent.click(screen.getByRole('button', { name: /top of swing/i }));
+    fireEvent.click(screen.getByRole('button', { name: /ask claude about this frame/i }));
+    expect(JSON.parse(screen.getByTestId('claude-handoff-payload').textContent as string).event).toBe(
+      'topOfSwing',
+    );
+
+    fireEvent.change(screen.getByRole('slider', { name: /frame scrub/i }), { target: { value: '1' } });
+    const payload = JSON.parse(screen.getByTestId('claude-handoff-payload').textContent as string);
+    expect(payload.event).toBe('scrub');
+    expect(payload.eventTimeS).toBeNull();
+    expect(payload.timeS).toBe(fixtureData.time_s[1]);
+
+    rerender(<AffineDriftCompareViewer data={cloneFixture()} />);
+    expect(screen.queryByTestId('claude-handoff-payload')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['before the first sample', 'top_of_swing', -9999],
+    ['after the last sample', 'impact', 9999],
+  ] as const)('rejects a marker time %s instead of snapping it to the end', (_label, name, time) => {
+    const bad = cloneFixture();
+    bad.markers[name].time_s = time;
+    bad.markers[name].frame_index = time < 0 ? 0 : bad.time_s.length - 1;
+    expectRejected(bad, new RegExp(`markers\\.${name}\\.time_s .* outside the sampled range`));
+  });
+
+  it.each([
+    ['inverted', 6, 2],
+    ['coincident', 6, 6],
+  ])('rejects %s Top of Swing and Impact markers', (_label, top, impact) => {
+    const bad = cloneFixture();
+    bad.markers.top_of_swing = { label: 'Top of Swing', frame_index: top, time_s: bad.time_s[top] };
+    bad.markers.impact = { label: 'Impact', frame_index: impact, time_s: bad.time_s[impact] };
+    expectRejected(bad, /top_of_swing must precede markers\.impact/);
+  });
+
+  it('never prints "-0.0" or "-0.00" for tiny negative angles and times', () => {
+    const tiny = cloneFixture();
+    const idx = tiny.markers.impact.frame_index;
+    tiny.time_s[idx] = -0.001;
+    tiny.markers.impact.time_s = -0.001;
+    tiny.runs[0].trunk_angle_deg[idx] = -0.04;
+    tiny.runs[1].trunk_angle_deg[idx] = -0.001;
+    const { container } = render(<AffineDriftCompareViewer data={tiny} />);
+    expect(container.textContent).not.toMatch(/-0\.0+(?!\d)/);
+    expect(screen.getByTestId('active-time-readout')).toHaveTextContent('t = 0.00 s');
+  });
+
+  it('rejects a bone naming a joint that only exists on the object prototype', () => {
+    const bad = cloneFixture();
+    bad.skeleton_bones = [...bad.skeleton_bones, ['pelvis', 'constructor']];
+    expectRejected(bad, /missing joint constructor/);
+  });
 });
