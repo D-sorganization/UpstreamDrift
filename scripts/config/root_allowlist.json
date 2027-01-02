@@ -29,6 +29,7 @@
     "CITATION.cff",
     "CLAUDE.md",
     "CONTRIBUTING.md",
+    "Cargo.lock",
     "Cargo.toml",
     "Dockerfile",
     "Dockerfile.heavy_test",

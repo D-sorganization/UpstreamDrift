@@ -151,3 +151,21 @@ def test_reference_carry_is_pinned_to_the_required_revision() -> None:
         json.loads(REFERENCE.read_text(encoding="utf-8"))["physics_revision"]
         == required
     )
+
+
+def test_windows_jobs_check_out_only_what_they_need() -> None:
+    """The full tree has paths beyond Windows MAX_PATH."""
+    for job in _load(WHEEL_WORKFLOW)["jobs"].values():
+        checkout = next(
+            index
+            for index, step in enumerate(job["steps"])
+            if step.get("uses", "").startswith("actions/checkout@")
+        )
+        assert "core.longpaths true" in job["steps"][checkout - 1]["run"]
+        assert job["steps"][checkout]["with"]["sparse-checkout"].split()
+
+
+def test_committed_lock_is_an_allowed_root_entry() -> None:
+    allowlist = REPO_ROOT / "scripts" / "config" / "root_allowlist.json"
+
+    assert '"Cargo.lock"' in allowlist.read_text(encoding="utf-8")

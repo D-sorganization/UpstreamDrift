@@ -40,8 +40,12 @@ jobs:
       '["self-hosted","Windows"]') }}
     timeout-minutes: 30
     steps:
+      # The full tree has paths beyond Windows MAX_PATH.
+      - run: git config --global core.longpaths true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          sparse-checkout: |
+            rust_core
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
@@ -83,8 +87,13 @@ jobs:
       matrix:
         python: ["3.10", "3.11", "3.13"]
     steps:
+      # The full tree has paths beyond Windows MAX_PATH.
+      - run: git config --global core.longpaths true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          sparse-checkout: |
+            src
+            scripts
           submodules: recursive
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
