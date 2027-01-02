@@ -88,6 +88,8 @@ class RW3TableManifest(RW3StructuralManifest):
     malformed_rows: int | None = Field(ge=0)
     sample_count_delta: int | None
     column_count_delta: int | None
+    wrist_angle_channels: int | None = Field(ge=0)
+    has_digitize_points: bool
 
 
 _DATA_SECTION = re.compile(rb"^[ \t]*\[data\][ \t]*\r?$", re.MULTILINE | re.IGNORECASE)
@@ -151,6 +153,19 @@ def _is_numeric_label(label: bytes) -> bool:
     except ValueError:
         return False
     return True
+
+
+_DIGITIZE_SECTION = re.compile(
+    rb"^[ \t]*\[digitize points\][ \t]*\r?$", re.MULTILINE | re.IGNORECASE
+)
+
+
+def _wrist_channels(raw: bytes, start: int) -> int:
+    """Count data columns named as a wrist quantity. Labels are never emitted."""
+    stream = BytesIO(raw)
+    stream.seek(start)
+    names = next((line for line in stream if line.strip()), b"")
+    return sum(b"wrist" in cell.lower() for cell in names.split(b"\t"))
 
 
 def _table_counts(raw: bytes, start: int) -> tuple[int | None, int | None, int | None]:
@@ -217,6 +232,10 @@ def _inspect_table(raw: bytes, digest: str) -> RW3TableManifest | None:
         malformed_rows=bad,
         sample_count_delta=sample_delta,
         column_count_delta=column_delta,
+        wrist_angle_channels=(
+            None if width is None else _wrist_channels(raw, marker.end())
+        ),
+        has_digitize_points=bool(_DIGITIZE_SECTION.search(raw, 0, marker.start())),
         frame_count_hint=observed if trusted else None,
         channel_count_hint=width if column_delta == 0 else None,
     )

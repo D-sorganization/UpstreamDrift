@@ -74,6 +74,12 @@ including `average` (1.75 m, 75.0 kg), `athletic` (1.80 m, 80.0 kg),
 | `grip_roll_deg`                              | deg, -180 to 180                                                                                          | Hand roll about the shaft.                                                                                                                  |
 | `club`                                       | `driver` or `iron7`                                                                                       | Copied into the spec with its mass properties.                                                                                              |
 
+From Python, `SpecCharacterParameters(handedness="left")` builds the
+left-handed golfer: the exact sagittal mirror of the right-handed spec
+(#15682). `params_from_spec` recovers the side, and the grip-binding manifest
+makes the right hand the lead hand. The desktop form, the web panel and the
+API do not offer the side yet; they build right-handed characters.
+
 Outputs: the specification (sorted-key JSON, byte-identical for equal inputs,
 SHA-256 shown in the summary), a URDF, an MJCF, an OpenSim model and a glTF
 skinned mesh (see below). API: `GET /character-builder/presets`,

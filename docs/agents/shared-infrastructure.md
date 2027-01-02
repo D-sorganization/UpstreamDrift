@@ -138,6 +138,7 @@ CI fails when this index is stale.
 - [Swing Family Comparison](shared-infrastructure/swing-family-comparison.md)
 - [Swing Family Dynamics Admission](shared-infrastructure/swing-family-dynamics-admission.md)
 - [Swing Family Requests and Library Records](shared-infrastructure/swing-family-requests-and-library-records.md)
+- [Swing Kinetics Pair](shared-infrastructure/swing-kinetics-pair.md)
 - [Swing Lesson PDF](shared-infrastructure/swing-lesson-pdf.md)
 - [Swing Operator Composition](shared-infrastructure/swing-operator-composition.md)
 - [Swing Operator Phase Windows](shared-infrastructure/swing-operator-phase-windows.md)

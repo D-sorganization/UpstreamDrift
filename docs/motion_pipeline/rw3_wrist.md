@@ -34,6 +34,35 @@ Z, again reversing on the left. Normalize axes and take X = Y × Z.
 Apply the hand motion's rotation to that calibrated frame. Reject norms
 below 1e−8 in metres for lengths or dimensionless for normalized directions.
 
+## Wrist Angles Derived From Digitized Landmarks (#18583)
+
+The inspected RW3 captures have no wrist-angle channel and no forearm sensor.
+`inspect_rw3` reports `wrist_angle_channels` and `has_digitize_points`. Their
+upper-arm and hand sensor mounts are all zero, so `rw3_wrist` above cannot run
+on them. `[Digitize Points]` holds, per segment, pairs of triplets: a digitized
+position, then the same landmark in the sensor frame. The units are the file's.
+
+`load_digitize_points` returns the sensor-local triplets in metres.
+`anatomical_angles.rw3_wrist_landmarks.rw3_derived_wrist` places each one at
+`p(t) + R(t) l` from the `UprArm` and `Hand` poses. Then it applies the frames
+and YZX decomposition of this page. The result is labelled
+`derived_from_digitized_landmarks`. Pronation stays
+`inferred_model_dependent`: it is hand roll relative to the epicondylar line.
+
+The file stores no landmark names. The reading used is upper arm
+`ELa, ELb` and hand `WRa, WRb, MCa, MCb`, with `a` radial. This order is an
+assumption from the point layout, not a recorded fact. If `a` and `b` are
+swapped the angle signs and neutral change, so confirm it before interpreting
+absolute values. `forearm_length_m` is not used for the angles. A large spread
+within one capture shows a wrong reading or a moving sensor.
+
+`wrist_difference_rms` gives wrapped per-channel RMS differences in radians.
+To compare a matched motion, build the same two poses from the model's predicted
+sensor positions and rotations (`SensorFit`) and pass them to `derived_wrist`.
+The matcher does not yet use these angles as a fit target, and no held-out
+accuracy is claimed. Run
+`python3 -m pytest tests/unit/anatomical_angles/test_rw3_wrist_landmarks.py`.
+
 ## Decomposition and Sensitivity
 
 For ulna frame U and bore-sighted hand H, solve the principal intrinsic
