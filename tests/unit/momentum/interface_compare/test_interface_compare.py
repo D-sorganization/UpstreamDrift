@@ -1,6 +1,7 @@
 """Lower-on-upper interface wrench comparison (synthetic data only, #18504)."""
 
 import json
+from importlib.util import find_spec
 
 import numpy as np
 import pytest
@@ -10,9 +11,53 @@ from src.shared.python.momentum.interface_compare import series as s
 pytestmark = pytest.mark.unit
 
 
-@pytest.fixture(scope="module")
-def wire():
-    return json.loads(json.dumps(s.synthetic_comparison()))
+def _wire_sample():
+    """Independent wire contract with a gap and a known 3-4-5 vector."""
+    traces = []
+    for quantity, unit, scale in (
+        ("force", "N", "body weight"),
+        ("moment", "N m", "body weight x height"),
+    ):
+        for axis, value in zip(("x", "y", "z", "magnitude"), (3, 4, 0, 5), strict=True):
+            traces.append(
+                {
+                    "key": f"thoracic.{quantity}.{axis}",
+                    "unit": unit,
+                    "normalised_unit": scale,
+                    "estimated": True,
+                    "subject": [None] + [2 * value] * 10,
+                    "reference": [None] + [value] * 10,
+                    "subject_normalised": [None] + [value / 50] * 10,
+                    "reference_normalised": [None] + [value / 100] * 10,
+                    "difference_normalised": [None] + [value / 100] * 10,
+                    "uncertainty_normalised": [None] + [0.01] * 10,
+                }
+            )
+    load = {"determinable": True, "estimated": True}
+    return {
+        "phase": np.linspace(0, 1, 11).tolist(),
+        "events": ["address", "impact"],
+        "limits": ["Synthetic data"],
+        "upper_lower_interface": "thoracic",
+        "subject": {"frames": [{"interfaces": {}}, {"interfaces": {"thoracic": load}}]},
+        "traces": traces,
+    }
+
+
+_providers = [_wire_sample]
+if find_spec("src.shared.python.momentum.core.compare") is not None:
+    _providers.append(s.synthetic_comparison)
+
+
+@pytest.fixture(scope="module", params=_providers)
+def wire(request):
+    return json.loads(json.dumps(request.param(), allow_nan=False))
+
+
+def test_wire_component_order_and_difference():
+    load = s.extract(_wire_sample())["force"]
+    np.testing.assert_array_equal(load.subject[:, 1], [6, 8, 0, 10])
+    np.testing.assert_allclose(load.difference_normalised[:, 1], [0.03, 0.04, 0, 0.05])
 
 
 def test_extract_gives_aligned_components_for_both_swings(wire):

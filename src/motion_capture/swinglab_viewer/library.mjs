@@ -41,7 +41,13 @@ function setupLibrary() {
     return index;
   }
   function compare(preserve = false) {
-    const other = entries[Number(ref.value)];
+    // Only a distinct, pinnable take can supply a comparison clock.
+    for (const option of ref.options) option.disabled = option.value===main.value;
+    if (!ref.value || ref.value===main.value)
+      ref.value = [...ref.options].find(option=>!option.disabled)?.value ?? '';
+    const other = entries[ref.value];
+    ref.disabled = mode.disabled = !other || !swing.pins;
+    if (mode.disabled) mode.value = 'solo';
     swing.sync = comparisonPins(swing);
     if (!preserve) removeGhost();
     if (!preserve && mode.value !== 'solo' && other && swing.pins) {
@@ -50,7 +56,7 @@ function setupLibrary() {
     }
     if (!preserve) $('split').checked = mode.value==='split' && Boolean(ghost);
     $('libraryStatus').textContent = [...warnings,
-      !swing.pins ? 'Comparison needs ten frames.' : (swing.sync!==swing.pins ? 'Estimated top & impact' : 'P1–P10 pins')+' · adjust in Analysis'].join(' · ');
+      !swing.pins ? 'Comparison needs ten frames.' : !other ? 'Open another swing to compare.' : (swing.sync!==swing.pins ? 'Estimated top & impact' : 'P1–P10 pins')+' · adjust in Analysis'].join(' · ');
     updatePins(); fitStage(); resize(); seek(swing.frame);
   }
   function select(index) {
@@ -59,8 +65,6 @@ function setupLibrary() {
     load(item.parsed,item.label);
     main.value = String(index);
     swing.pins = item.pins;
-    if (ref.value===main.value && ref.options.length>1)
-      ref.value = [...ref.options].find(o=>o.value!==main.value).value;
     mixer.enter(); compare(); aim($('mixCamera').value);
   }
   $('openSwing').onclick = ()=>$('file').click();
@@ -89,9 +93,8 @@ function setupLibrary() {
   }
   if (!entries.length) {
     add(demoCapture(),'Synthetic swing');
-    add(parseRW3(syntheticReferenceRW3()),'Synthetic reference');
+    add(parseRW3(demoClubRW3(syntheticReferenceRW3())),'Synthetic reference');
   }
-  ref.selectedIndex = Math.min(1,ref.options.length-1);
   function include(parsed) {
     const index = entries.findIndex(e=>e.parsed===parsed);
     return index<0 ? add(parsed,'Swing '+(entries.length+1)) : index;

@@ -10,7 +10,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..core import Interface, MomentumVisuals
-from ..core.compare import AXES, Swing, compare, synthetic_pair, to_wire
+
+AXES = ("x", "y", "z", "magnitude")
 
 QUANTITIES = ("force", "moment")
 NOT_DETERMINABLE = "Not Determinable"
@@ -85,6 +86,8 @@ def shared_references(loads: Mapping[str, Wrench]) -> tuple[float, float]:
 
 def synthetic_comparison() -> dict:
     """Analytic two-swing payload with a thoracic load and an unknown start."""
+
+    from ..core.compare import Swing, compare, synthetic_pair, to_wire
 
     def loaded(swing: Swing, gain: float) -> Swing:
         frames = []

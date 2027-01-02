@@ -1034,6 +1034,19 @@ def _attach_turn_block(
     )
 
 
+def _settle_neural_receipt(
+    receipt: dict[str, Any], proposal: dict[str, Any] | None
+) -> None:
+    """Record what actually seeded the run in the receipt's ``neural`` block."""
+    from src.tools.motion_matching.neural_cli import reconcile_neural_receipt
+
+    block = receipt.get("neural")
+    if isinstance(block, dict):
+        reconcile_neural_receipt(block, proposal)
+    elif proposal is not None:
+        receipt["neural"] = {"proposal": proposal}
+
+
 def _apply_trajectory_optimiser(
     args: argparse.Namespace,
     out_dir: Path,
@@ -1047,12 +1060,16 @@ def _apply_trajectory_optimiser(
 
     An optimised reference is rescored through the shared ``sim`` so its
     numbers are comparable with the unoptimised and shooting runs; a stage
-    that reports success without writing the reference is an error.
+    that reports success without writing the reference is an error. The
+    receipt's ``neural`` block is settled to the proposal outcome, so it
+    never claims a preview that did not seed the run (and strict preview
+    fails closed when no proposal was applied).
     """
     trajectory_optimiser = validate_trajectory_optimiser(
         getattr(args, "trajectory_optimiser", "none")
     )
     if trajectory_optimiser == "none":
+        _settle_neural_receipt(receipt, None)
         return
     # The MJX exporter reads receipt.json, so write it once before the stage;
     # the caller writes it again with the stage summary.
@@ -1061,6 +1078,20 @@ def _apply_trajectory_optimiser(
     method: Literal["adam", "lbfgs"] = "lbfgs" if raw_method == "lbfgs" else "adam"
     neural_mode = getattr(args, "neural_mode", "classical")
     allow_fallback = not bool(getattr(args, "no_neural_fallback", False))
+    proposal_initializer = None
+    checkpoint = getattr(args, "neural_checkpoint", None)
+    if neural_mode == "preview" and checkpoint is not None:
+        from src.shared.python.motion_matching.inverse.ood_rejection import (
+            try_load_regressor_initializer,
+        )
+        from src.shared.python.motion_matching.proposal_initializer import (
+            UnavailableProposalInitializer,
+        )
+
+        loaded, error = try_load_regressor_initializer(checkpoint)
+        proposal_initializer = loaded or UnavailableProposalInitializer(
+            error or "invalid regressor checkpoint"
+        )
     opt_summary = run_trajectory_optimiser(
         trajectory_optimiser,
         out_dir,
@@ -1068,6 +1099,7 @@ def _apply_trajectory_optimiser(
         method=method,
         neural_mode=neural_mode,
         allow_fallback=allow_fallback,
+        proposal_initializer=proposal_initializer,
     )
     if opt_summary is not None:
         npz_path = out_dir / "mjx_optimised_reference.npz"
@@ -1078,10 +1110,7 @@ def _apply_trajectory_optimiser(
             lane, kin, sim, q_opt, tracking_backend=getattr(args, "tracking", "kkt")
         )
         receipt["trajectory_optimiser"] = opt_summary
-        if "neural_proposal" in opt_summary:
-            receipt.setdefault("neural", {})["proposal"] = opt_summary[
-                "neural_proposal"
-            ]
+        _settle_neural_receipt(receipt, opt_summary.get("neural_proposal"))
 
 
 def _feasibility_filters(

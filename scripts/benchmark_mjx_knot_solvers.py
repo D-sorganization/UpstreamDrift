@@ -40,8 +40,6 @@ EVIDENCE = REPO / FULL_BODY / "evidence/mjx_benchmark"
 # The L-BFGS rows the warm-start arm is judged against (40.8 / 42.6 mm).
 LBFGS60_EVIDENCE = REPO / FULL_BODY / "evidence/mjx_benchmark_lbfgs60"
 LBFGS60_MJX_ITERATIONS = 60
-# ML-WS-6/7/8: the surrogate and the warm-start solver the arm needs to run.
-WARM_START_BLOCKERS = (13783, 13784, 13785)
 # The canonical calibrated runs (CANONICAL_RUN.md, section 2A).
 CAPTURES: dict[str, list[str]] = {
     "driver": [
@@ -127,11 +125,16 @@ def warm_start_arm_budget(
     }
 
 
-def warm_start_solver_args(capture: str, *, mjx_iterations: int) -> list[str]:
-    """The L-BFGS ``mjx-knots`` flags seeded from the warm-start proposal."""
+def warm_start_solver_args(
+    capture: str, *, mjx_iterations: int, checkpoint: Path | str
+) -> list[str]:
+    """L-BFGS ``mjx-knots`` flags seeded from ``checkpoint`` (all parser-valid)."""
     warm_start_arm_budget(capture, mjx_iterations=mjx_iterations)
+    if not str(checkpoint).strip():
+        raise ValueError("warm-start arm needs a regressor checkpoint path")
     lbfgs = solver_args("mjx-lbfgs", shooting_passes=0, mjx_iterations=mjx_iterations)
-    return [*lbfgs, "--mjx-warm-start-proposal"]
+    preview = ["--neural-mode", "preview", "--neural-checkpoint", str(checkpoint)]
+    return [*lbfgs, *preview]
 
 
 def warm_start_row_from_receipt(
@@ -141,11 +144,30 @@ def warm_start_row_from_receipt(
     wall_clock_s: float,
     budget: dict[str, Any],
 ) -> dict[str, Any]:
-    """Score a warm-start run on the shared-simulator replay RMS alone.
+    """Score an accepted warm-start run on the shared-simulator replay RMS alone.
 
-    The MJX plant and surrogate RMS fields never reach the row. Raises
-    ``KeyError`` when the receipt has no ``shared_simulator_replay``.
+    A run whose neural proposal was not accepted (for example a classical
+    fallback) is recorded as ``unavailable`` with the ``fallback_reason``; a
+    missing ``neural_proposal`` block counts as not accepted, and a receipt
+    whose ``neural.executed_mode`` disagrees with an accepted proposal is
+    refused as inconsistent. The MJX plant and surrogate RMS fields never
+    reach the row. Raises ``KeyError`` when an accepted receipt has no
+    ``shared_simulator_replay``.
     """
+    stage = receipt.get("trajectory_optimiser")
+    raw = stage.get("neural_proposal") if isinstance(stage, dict) else None
+    proposal = raw if isinstance(raw, dict) else {}
+    neural = receipt.get("neural")
+    executed = neural.get("executed_mode") if isinstance(neural, dict) else None
+    accepted = proposal.get("accepted") is True
+    if not accepted or executed not in (None, "preview"):
+        detail = (
+            f"receipt neural.executed_mode is {executed!r}"
+            if accepted
+            else proposal.get("fallback_reason") or "no accepted proposal"
+        )
+        reason = f"neural proposal not accepted: {detail}"
+        return unavailable_row(capture, WARM_START_SOLVER, reason)
     row = row_from_receipt(
         capture, WARM_START_SOLVER, receipt, wall_clock_s=wall_clock_s
     )
@@ -156,8 +178,8 @@ def warm_start_row_from_receipt(
 
 
 def warm_start_unavailable_reason() -> str:
-    blockers = ", ".join(f"#{n}" for n in WARM_START_BLOCKERS)
-    return f"warm-start proposal not available until {blockers} land"
+    """Why the warm-start arm cannot run without a checkpoint."""
+    return "no warm-start checkpoint; pass --warm-start-checkpoint <checkpoint>"
 
 
 def blocked_reason(solver: str) -> str:
@@ -180,7 +202,19 @@ def ipopt_unavailable_reason() -> str | None:
 
 
 def run_case(capture: str, solver: str, args: argparse.Namespace) -> None:
+    """Run one (capture, solver) pipeline case and record its evidence."""
     out = Path(args.work) / f"{capture}_{solver}"
+    if solver == WARM_START_SOLVER:
+        ckpt = Path(args.warm_start_checkpoint)
+        flags = warm_start_solver_args(
+            capture, mjx_iterations=args.mjx_iterations, checkpoint=ckpt
+        )
+    else:
+        flags = solver_args(
+            solver,
+            shooting_passes=args.shooting_passes,
+            mjx_iterations=args.mjx_iterations,
+        )
     command = [
         sys.executable,
         "-m",
@@ -188,11 +222,7 @@ def run_case(capture: str, solver: str, args: argparse.Namespace) -> None:
         *CAPTURES[capture],
         "--out",
         str(out),
-        *solver_args(
-            solver,
-            shooting_passes=args.shooting_passes,
-            mjx_iterations=args.mjx_iterations,
-        ),
+        *flags,
     ]
     start = time.perf_counter()
     with open(
@@ -256,20 +286,22 @@ def load_rows_for_case(
     rows: list[dict[str, Any]] = []
     for case_dir in matching:
         case = _resolve_case(case_dir)
-        if solver in ("ipopt", WARM_START_SOLVER):
+        run_path = case / "run.json"
+        if solver == "ipopt" or not run_path.is_file():
             note = case / "unavailable.json"
+            default = (
+                "no IPOPT binding"
+                if solver == "ipopt"
+                else warm_start_unavailable_reason()
+                if solver == WARM_START_SOLVER
+                else "no run.json"
+            )
             reason = (
                 json.loads(note.read_text(encoding="utf-8"))["reason"]
                 if note.is_file()
-                else "no IPOPT binding"
-                if solver == "ipopt"
-                else warm_start_unavailable_reason()
+                else default
             )
             rows.append(unavailable_row(capture, solver, reason))
-            continue
-        run_path = case / "run.json"
-        if not run_path.is_file():
-            rows.append(unavailable_row(capture, solver, "no run.json"))
             continue
         run = json.loads(run_path.read_text(encoding="utf-8"))
         if run.get("returncode", 0) != 0 or not (case / "receipt.json").is_file():
@@ -281,24 +313,35 @@ def load_rows_for_case(
                 )
             )
             continue
-        mjx_path = case / "mjx_optimisation_receipt.json"
         receipt = json.loads((case / "receipt.json").read_text(encoding="utf-8"))
-        row = row_from_receipt(
-            capture,
-            solver,
-            receipt,
-            wall_clock_s=float(run["wall_clock_s"]),
-            mjx_receipt=(
-                json.loads(mjx_path.read_text(encoding="utf-8"))
-                if mjx_path.is_file()
-                else None
-            ),
-        )
+        if solver == WARM_START_SOLVER:
+            row = warm_start_row_from_receipt(
+                capture,
+                receipt,
+                wall_clock_s=float(run["wall_clock_s"]),
+                budget=warm_start_arm_budget(
+                    capture, mjx_iterations=LBFGS60_MJX_ITERATIONS
+                ),
+            )
+        else:
+            mjx_path = case / "mjx_optimisation_receipt.json"
+            row = row_from_receipt(
+                capture,
+                solver,
+                receipt,
+                wall_clock_s=float(run["wall_clock_s"]),
+                mjx_receipt=(
+                    json.loads(mjx_path.read_text(encoding="utf-8"))
+                    if mjx_path.is_file()
+                    else None
+                ),
+            )
         rows.append(row)
     return rows
 
 
 def load_row(capture: str, solver: str, evidence: Path) -> dict[str, Any]:
+    """Return the single aggregated result row for one (capture, solver)."""
     rows = load_rows_for_case(capture, solver, evidence)
     if len(rows) == 1:
         return rows[0]
@@ -309,6 +352,7 @@ def load_row(capture: str, solver: str, evidence: Path) -> dict[str, Any]:
 
 
 def render(evidence: Path, *, allow_synthetic: bool = False) -> list[dict[str, Any]]:
+    """Write rows.json and REPORT.md from receipts and return promotion decisions."""
     run = json.loads((evidence / "provenance.json").read_text(encoding="utf-8"))
     # The notes describe the method, not the run, so they come from this file.
     provenance = {**run, "notes": list(SOLVER_NOTES)}
@@ -343,6 +387,7 @@ def _git_head() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse CLI arguments, run the requested solver cases, and render decisions."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", help="scratch directory for full run outputs")
     parser.add_argument("--evidence", default=str(EVIDENCE))
@@ -354,6 +399,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--shooting-passes", type=int, default=8)
     parser.add_argument("--mjx-iterations", type=int, default=40)
+    parser.add_argument(
+        "--warm-start-checkpoint",
+        type=Path,
+        default=None,
+        help="trained inverse-regressor checkpoint_best.json for the warm-start arm",
+    )
     parser.add_argument(
         "--seeds",
         type=int,
@@ -393,7 +444,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         for capture in args.captures:
             for solver in args.solvers:
-                if solver in ("ipopt", WARM_START_SOLVER):
+                if solver == "ipopt" or (
+                    solver == WARM_START_SOLVER and args.warm_start_checkpoint is None
+                ):
                     case = evidence / f"{capture}_{solver}"
                     case.mkdir(parents=True, exist_ok=True)
                     reason = blocked_reason(solver)

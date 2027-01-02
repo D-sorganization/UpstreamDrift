@@ -57,10 +57,14 @@ def request_content(
     body_key: str = "content",
     file_key: str = "file",
 ) -> str | None:
-    """Read content from the JSON body first, then from the uploaded file."""
-    body = request_body(request)
-    body_content = body.get(body_key)
-    return body_content or request_file_text(request, file_key=file_key)
+    """Read content from the JSON body first, then from the uploaded file.
+
+    A body value that is not a string is treated as missing content.
+    """
+    body_content = request_body(request).get(body_key)
+    if not body_content:
+        return request_file_text(request, file_key=file_key)
+    return body_content if isinstance(body_content, str) else None
 
 
 def download_requested(request: APIRequest) -> bool:

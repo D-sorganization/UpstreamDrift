@@ -66,7 +66,7 @@ def wrench_figure(wire: Mapping[str, Any], load: Wrench) -> Image.Image:
     phase = np.asarray(wire["phase"], dtype=np.float64)
     events = list(wire["events"])
     figure = Figure(figsize=(19.2, 10.8), dpi=_DPI, facecolor=BACKGROUND)
-    axes = figure.subplots(4, 3, sharex=True)
+    axes = figure.subplots(4, 3, sharex=True, squeeze=False)
     for row, (label, index) in enumerate(zip(_ROWS, _ORDER, strict=True)):
         absolute, normal, difference = axes[row]
         _curves(
