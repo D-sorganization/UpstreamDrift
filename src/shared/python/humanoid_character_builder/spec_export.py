@@ -55,11 +55,12 @@ class CompiledCharacter:
 def build_grip_binding_manifest(
     character_or_spec: CompiledCharacter | Mapping[str, Any],
     *,
-    handedness: str = "right",
+    handedness: str | None = None,
     attachment_mode: str = "contact",
 ) -> dict[str, Any]:
     """Build and validate a ``grip-binding/v1`` manifest for a character or spec.
 
+    ``handedness=None`` uses the side the spec declares.
     Fails closed with :class:`SchemaFeatureUnavailableError` if no club is composed.
     """
     if isinstance(character_or_spec, CompiledCharacter):

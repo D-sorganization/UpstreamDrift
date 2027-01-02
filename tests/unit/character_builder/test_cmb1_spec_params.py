@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -15,6 +16,9 @@ from src.shared.python.humanoid_character_builder.spec_params import (
 from src.shared.python.motion_matching.full_body_spec import (
     canonical_sha256,
     upper_body_slice,
+)
+from src.shared.python.motion_matching.mirrored_spec import (
+    mirror_spec_to_left_handed,
 )
 from tests.support.real_engines import real_module
 
@@ -127,6 +131,70 @@ class TestCompile:
     def test_params_from_spec_rejects_foreign_document(self) -> None:
         with pytest.raises(ValueError, match="subject"):
             params_from_spec({"schema_version": "full-body-v1"})
+
+
+class TestHandedness:
+    """A left-handed character stays left-handed through spec and back (#15648)."""
+
+    LEFT = replace(PARAMS, grip_roll_deg=5.0)
+
+    @pytest.fixture(scope="class")
+    def left_params(self) -> SpecCharacterParameters:
+        return replace(self.LEFT, handedness="left")
+
+    @pytest.fixture(scope="class")
+    def left_spec(self, left_params: SpecCharacterParameters) -> dict:
+        return compile_full_body_spec(left_params)
+
+    def test_params_from_spec_keeps_a_left_handed_golfer_left(self, spec: dict) -> None:
+        """The defect: the side was dropped, so a rebuild came back right-handed."""
+        left = mirror_spec_to_left_handed(spec)
+        rebuilt = compile_full_body_spec(params_from_spec(left))
+        assert rebuilt["subject"]["handedness"] == "left"
+        assert serialize_spec(rebuilt) == serialize_spec(left)
+
+    def test_left_compile_is_the_exact_mirror_of_the_right_one(
+        self, left_spec: dict
+    ) -> None:
+        right = compile_full_body_spec(self.LEFT)
+        assert left_spec == mirror_spec_to_left_handed(right)
+
+    def test_left_handed_golfer_holds_the_club_in_the_right_wrist(
+        self, spec: dict, left_spec: dict
+    ) -> None:
+        def club_parent(document: dict) -> str:
+            closing = document["closure"]["body_b"]
+            (joint,) = [j for j in document["joints"] if j["child"] == closing]
+            return joint["name"]
+
+        assert "Left Wrist" in club_parent(spec)
+        assert "Right Wrist" in club_parent(left_spec)
+
+    def test_left_parameters_round_trip(
+        self, left_params: SpecCharacterParameters, left_spec: dict
+    ) -> None:
+        recovered = params_from_spec(left_spec)
+        assert recovered == left_params
+        assert serialize_spec(compile_full_body_spec(recovered)) == serialize_spec(
+            left_spec
+        )
+        assert SpecCharacterParameters.from_dict(left_params.to_dict()) == left_params
+
+    def test_right_is_the_default_and_leaves_the_spec_unchanged(
+        self, spec: dict
+    ) -> None:
+        assert PARAMS.handedness == "right"
+        assert "handedness" not in spec["subject"]
+        assert "handedness_mirror" not in spec
+        assert params_from_spec(spec).handedness == "right"
+
+    @pytest.mark.parametrize("side", ["Left", "both", "", None])
+    def test_unknown_side_rejected(self, spec: dict, side: object) -> None:
+        with pytest.raises(ValueError, match="handedness"):
+            SpecCharacterParameters(handedness=side)  # type: ignore[arg-type]
+        labelled = {**spec, "subject": {**spec["subject"], "handedness": side}}
+        with pytest.raises(ValueError, match="handedness"):
+            params_from_spec(labelled)
 
 
 class TestEngineExporters:
