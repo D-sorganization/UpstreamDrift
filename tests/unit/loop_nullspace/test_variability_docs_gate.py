@@ -102,6 +102,45 @@ def _rows() -> dict[str, list[str]]:
     return rows
 
 
+def _assert_count(flat: str, count: int, suffix: str) -> None:
+    """Assert ``count`` preceded the suffix as a whole number, not a suffix."""
+    pattern = rf"(?<!\d){count} {re.escape(suffix)}(?!\d)"
+    assert re.search(pattern, flat), f"expected anchored {count} {suffix!r}"
+
+
+@pytest.mark.parametrize(
+    ("flat", "count", "suffix"),
+    [
+        ("194 entries", 94, "entries"),
+        ("160 `VERIFIED`", 60, "`VERIFIED`"),
+        ("124 registry citations", 24, "registry citations"),
+        ("113 `NOT_APPLICABLE`", 13, "`NOT_APPLICABLE`"),
+        ("34 `UNVERIFIED`", 4, "`UNVERIFIED`"),
+    ],
+)
+def test_count_pin_rejects_prefixed_numbers(flat: str, count: int, suffix: str) -> None:
+    """A correct count embedded in a larger wrong number must not pass."""
+    with pytest.raises(AssertionError):
+        _assert_count(flat, count, suffix)
+
+
+def test_design_manual_governance_status_matches_live_inventory() -> None:
+    """The governance section quotes the current gate output, not a stale one."""
+    registry = json.loads(
+        (ROOT / "manuals/upstreamdrift/calculation-registry.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    qmd_count = len(list((ROOT / "manuals/upstreamdrift").rglob("*.qmd")))
+    flat = " ".join(_gate_text().split())
+    expected = (
+        f"{qmd_count} QMD sources, {len(registry['calculations'])} "
+        f"registered calculations, release={registry['release_status']}."
+    )
+    assert expected in flat
+    assert "states that release is blocked" not in flat
+
+
 def test_gate_capacity_counts_match_the_registry() -> None:
     """The gate's torque-capacity status mirrors the live registry inventory."""
     registry = _registry()
@@ -112,9 +151,9 @@ def test_gate_capacity_counts_match_the_registry() -> None:
     text = _gate_text()
     flat = " ".join(text.split())
     assert "`torque_capacity` is empty" not in text
-    assert f"{len(entries)} entries" in flat
-    assert f"{len(verified)} `VERIFIED`" in flat
-    assert f"{len(unverified)} `UNVERIFIED`" in flat
+    _assert_count(flat, len(entries), "entries")
+    _assert_count(flat, len(verified), "`VERIFIED`")
+    _assert_count(flat, len(unverified), "`UNVERIFIED`")
     for preset in _items(registry["presets"]):
         assert "H-TORQUE-CAPACITY" in preset["hypotheses"], preset["id"]
         assert f"`{preset['id']}`" in text, preset["id"]
@@ -134,10 +173,10 @@ def test_gate_citation_and_hypothesis_counts_match_the_registry() -> None:
     text = _gate_text()
     flat = " ".join(text.split())
     assert "six seed hypotheses" not in text
-    assert f"{len(citations)} registry citations" in flat
-    assert f"{len(hypotheses)} hypotheses" in flat
-    assert f"{len(not_applicable)} `NOT_APPLICABLE`" in flat
-    assert f"{len(verified)} `VERIFIED`" in flat
+    _assert_count(flat, len(citations), "registry citations")
+    _assert_count(flat, len(hypotheses), "hypotheses")
+    _assert_count(flat, len(not_applicable), "`NOT_APPLICABLE`")
+    _assert_count(flat, len(verified), "`VERIFIED`")
     for h in verified:
         assert h["source"].get("citation_id"), h["id"]
         assert h["id"] in text, h["id"]

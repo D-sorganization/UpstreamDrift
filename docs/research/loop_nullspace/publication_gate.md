@@ -4,7 +4,7 @@ This checklist defines what must be true before any NSX result is published
 externally. It implements NSX-74 (#12592) under epic #12593 and applies the
 binding rules R1 to R14 of that epic. Every item names the file, test or
 command that checks it. Where no automated check exists yet, the item says so
-and names the child issue that will add one.
+explicitly and names the tracking issue where one exists.
 
 A passing check is not publication approval. A successful render, a green test
 run or a passing governance gate does not establish scientific, semantic,
@@ -66,8 +66,8 @@ Authority).
 - [ ] No UNVERIFIED or REMOVED reference from that table appears in any
   published text. The table lists the Thornton 2025, Mehta 2024 and Sorokin 2025
   percentages and the Nesbit "two-thirds" statement as UNVERIFIED, and the SPAR
-  and Bosch dead-zone claims as REMOVED. Check (manual, until the NSX-11 gate
-  exists): `git grep -n -i "thornton\|mehta\|sorokin\|two-thirds\|SPAR\|dead zone"`
+  and Bosch dead-zone claims as REMOVED. Check (manual):
+  `git grep -n -i "thornton\|mehta\|sorokin\|two-thirds\|SPAR\|dead zone"`
   on the figure source and report text.
 - [ ] The runtime display gate exists and is enforced. Check:
   `require_verified_for_display` and `load_registry` in
@@ -209,10 +209,11 @@ Authority).
 
 ## Design-Manual Governance
 
-- [ ] The governance gate passes and states that release is blocked. Command:
-  `python3 -m scripts.check_design_manual_governance`. Current output:
-  "66 QMD sources, 0 registered calculations, release=blocked-inventory-required."
-  Config: `scripts/config/design_manual_governance.json`.
+- [ ] The governance gate passes and reports the current inventory state.
+  Command: `python3 -m scripts.check_design_manual_governance`. Current
+  output: "74 QMD sources, 10 registered calculations,
+  release=inventory-partial." Publication itself remains blocked (see the
+  next item). Config: `scripts/config/design_manual_governance.json`.
 - [ ] A passing gate is not approval. The config keeps publication at
   `deny-until-approved` and `public_projection_allowed: false`. Check:
   `scripts/config/design_manual_governance.json` (`publication`).
@@ -259,7 +260,8 @@ Authority).
   derivative method). Check: `ModelProvenance` and `InputProvenance` in
   `src/shared/python/loop_nullspace/evidence.py`.
 - [ ] Every published figure records the commit SHA and the exact command used
-  to produce it. Check (manual). No automated check exists: neither NSX report
+  to produce it. Check (manual; tracked under epic #12593, no child currently
+  adds this check). No automated check exists: neither NSX report
   schema (`schemas/loop-nullspace-report-v1.json` or
   `schemas/loop-nullspace-report-v2.json`; NSX-40, #12572) records a commit
   SHA or the command.
@@ -330,4 +332,6 @@ checklist item can pass. Closed NSX children are not listed here.
 | Real-engine sensitivity provider (only a pendulum test fixture exists) | No open child | Variability sensitivity claims (VAR-01, VAR-02) |
 | Strategy catalogue completion (S4, S6, S9, S11, S12 not implemented; S10 unavailable) | NSX-95 (#12724), open | Variability sensitivity claims (VAR-09) |
 | Real-capture variability report (private captures unavailable) | NSX-97 (#12726), open, blocked | Variability sensitivity claims (VAR-07) |
+| NSX-92 scope marked `do-not-automate` | #12721 (NSX-92), open | Scope and current status |
+| Stage 2 sub-epic open | #14917, open | Scope and current status |
 | Design-manual inventory and approval | UP-NSX-loop-nullspace-exploration, UP-D5, UP-D7, UP-D8 | Design-manual governance |
