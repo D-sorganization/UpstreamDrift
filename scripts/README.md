@@ -33,6 +33,28 @@ This directory contains utility and maintenance scripts for the UpstreamDrift pr
 
 - **`analysis/`** — Data analysis and reporting (reserved for future use)
 
+## Pre-PR Checks (Patch Lanes)
+
+Patch lanes must run the one-command repository check before opening a PR
+(issue 18429):
+
+```powershell
+python -m scripts.pre_pr_checks
+```
+
+With no arguments it checks the Python files changed against `origin/main`
+(plus the working tree). Explicit files are also accepted, as are
+`--max-lines N` (default 1500) and `--no-mypy` (annotation check only):
+
+```powershell
+python -m scripts.pre_pr_checks path/to/file.py --no-mypy
+```
+
+It runs the docstring, typing (annotations + mypy), divergence-record
+(shared-tree inventory), file-size and attribute-chain (Law of Demeter)
+checks, prints one PASS/FAIL line per check, and exits 1 when any check
+fails. Tests: `tests/scripts/test_pre_pr_checks.py`.
+
 ## Root-level Entry Points
 
 These scripts are intentionally at the repository root as they are primary entry points:
