@@ -183,9 +183,13 @@ globalThis.THREE=createRequire(import.meta.url)('./src/apps/putting_studio/vendo
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const assets=JSON.parse(readFileSync(0,'utf8'));
 // INSERT_FIT_MODULES
-assert.ok(wristResidual('RWInputY',1)>2*wristLever);
-assert.ok(Math.abs(wristResidual('LWInputY',-1)+wristResidual('RWInputY',1))<1e-12);
-assert.equal(wristResidual('LWInputY',0),0);
+// Wrist angles carry no penalty away from the joint stops (PR 18552 review).
+const rad=Math.PI/180;
+for(const name of ['LWInputX','LWInputY','RWInputX','RWInputY']){
+  const [lo,hi]=limits[name];
+  for(const deg of [lo+3,lo/2,0,hi/2,hi-3])assert.equal(wristResidual(name,deg*rad),0);
+  assert.ok(wristResidual(name,lo*rad)<0 && wristResidual(name,hi*rad)>0);
+}
 const ring=[new V(1,0,0),new V(0,1,0),new V(-1,0,0),new V(0,-1,0)];
 const shrunken=ring.map(p=>p.clone().multiplyScalar(.25));
 restoreRadius(shrunken,ring);
@@ -225,6 +229,70 @@ for(const name of ['LWInputX','LWInputY','RWInputX','RWInputY']){
   assert.ok(angle>=lo-1e-10 && angle<=hi+1e-10);
 }
 assert.deepEqual(fitFrame({},normalize,fit.pose,4,true).pose,fit.pose);
+
+// A known lead wrist angle is recovered from markers and face corners.
+const base=fitFrame(address,normalizer([address]),seed,24,true).pose;
+function recloseTrailArm(pose){
+  const arm=jointNames.filter(k=>/^R(Scap|S|E|F|W)/.test(k));
+  const gap=()=>{
+    const [a,b]=weldSites(fk(pose).bodies).map(m=>m.elements);
+    return [0,1,2,4,5,6,8,9,10,12,13,14].map(i=>a[i]-b[i]);
+  };
+  const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+  for(let it=0;it<80;it++){
+    const r=gap();
+    const jac=arm.map(k=>{
+      const old=pose[k];pose[k]+=1e-6;const v=gap();pose[k]=old;
+      return v.map((x,j)=>(x-r[j])/1e-6);
+    });
+    const a=jac.map((v,i)=>[...jac.map((w,j)=>dot(v,w)+(i===j?1e-5:0)),-dot(v,r)]);
+    for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length;j++){
+      const f=a[j][i]/a[i][i];
+      for(let k=i;k<=a.length;k++)a[j][k]-=f*a[i][k];
+    }
+    const d=[];
+    for(let i=a.length-1;i>=0;i--){
+      let t=a[i][a.length];for(let j=i+1;j<a.length;j++)t-=a[i][j]*d[j];
+      d[i]=t/a[i][i];
+    }
+    arm.forEach((k,j)=>{
+      const [lo,hi]=limits[k]||[-Infinity,Infinity];
+      pose[k]=THREE.MathUtils.clamp(pose[k]+d[j],lo*rad,hi*rad);
+    });
+  }
+  assert.ok(Math.hypot(...gap().slice(9))<1e-4);
+}
+function wristCapture(deg){
+  const truth={...base,LWInputX:deg*rad};
+  recloseTrailArm(truth);
+  const world=fk(truth),head=new M().fromArray(world.frames.Clubhead);
+  const capture=Object.fromEntries(['Hip','LS','LE','LW','Head','Clubhead'].map(k=>
+    [k,(world.frames[k]||world.bodies[k]).slice(12,15)]));
+  const n=vec(faceAxis).transformDirection(head);
+  const u=new V(1,0,0).cross(n).normalize(),v=n.clone().cross(u);
+  capture.cornerA=capture.Clubhead;
+  capture.cornerB=vec(capture.cornerA).addScaledVector(u,.05).toArray();
+  capture.cornerC=vec(capture.cornerA).addScaledVector(v,.05).toArray();
+  return {truth,capture};
+}
+for(const deg of [-30,-25,18]){
+  const {truth,capture}=wristCapture(deg);
+  const found=solveFrame(capture,p=>p,truth,60,true);
+  assert.ok(Math.abs(found.pose.LWInputX/rad-deg)<1,deg+' fitted '+found.pose.LWInputX/rad);
+  assert.doesNotMatch(found.label,/joint limit/);
+}
+// A wrist resting on a stop is disclosed rather than hidden.
+const stopped=wristCapture(-35);
+assert.match(solveFrame(stopped.capture,p=>p,stopped.truth,60,true).label,/Wrist at joint limit/);
+
+// Reach outside the physical range keeps native geometry and says so.
+for(const tip of [[.43,.045,.40],[3,0,.06],[1120,0,60]]){
+  const bad={...address,Clubhead:tip};
+  const norm=normalizer([bad]);
+  assert.equal(norm.implement,undefined);
+  assert.match(fitFrame(bad,norm,seed,4,true).label,
+    /Club native \\(inferred reach [\\d.]+ m outside 0\\.60-1\\.30 m, tip discrepancy \\d+ mm\\)/);
+}
 
 const partial=fitFrame(trailOnly,normalizer([address]),fit.pose,4,true);
 assert.match(partial.label,/Club adjusted/);

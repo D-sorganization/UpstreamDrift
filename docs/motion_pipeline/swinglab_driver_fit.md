@@ -28,15 +28,16 @@ Compute wrist zero with the shared skinned-hand cuff alignment. For old and
 aligned child-to-follower rotations A and B, postmultiply each wrist after both
 joint rotations by B transpose times A. This keeps the original local skin
 bindings and carries the shaft with the hand. Ordinary manifest replay retains
-the original axes. Both wrist channels per hand are prior-dominated. Penalize
-departure from neutral in radians times the reference wrist-to-grip lever in
-metres, retaining native bounds. The initial trail deviation follows the
-address prior in motion matching.
-
-Multiply each wrist residual by 1 + (angle / scale)^4. The empirical
-scales are 0.16 rad for X and π/4 rad for Y. They discourage stop
-saturation and sharp folds without excluding any legal angle. Keep X fixed in weld-only corrections. If X reaches a stop, repeat the solve once from that pose with twice the X penalty and retain the
-retry only within the existing weld limit. No range changes.
+the original axes. Wrist angles carry no penalty inside the native range
+except within 2 degrees of a stop, where the residual is the angle's excess
+past that margin in radians times the reference wrist-to-grip lever in metres.
+A wider prior returned about -10 degrees for a true lead wrist X of -25 degrees
+with marker errors near 1 mm, so it hid frame, sign and grip errors. Native
+bounds are unchanged. Every solve still has the weak damping toward the seed
+pose, which holds wrist channels that the markers cannot observe. The label
+reports `Wrist at joint limit` when a fitted wrist lies inside a stop margin.
+If wrist X reaches a stop, the solve repeats once from that pose with the same
+objective and the retry is kept only within the existing weld limit.
 The viewer removes each hand cap and bridges its perimeter to the forearm
 boundary by minimum squared distance over winding and cyclic offset. Sixteen
 neighbor averaging passes blend two forearm rings and five hand rings.
@@ -57,7 +58,12 @@ Do not infer impact from a shadow.
 
 Fit the original distal cluster directly. A shaft cluster alone cannot locate
 a head. Infer effective implement reach L from the median scaled lead wrist
-to tip distance, falling back to the welded trail wrist if needed. With d
+to tip distance, falling back to the welded trail wrist if the lead data are
+missing. L must lie from 0.60 to 1.30 model metres. The upper value clears the
+1.219 m (48 inch) maximum club length and the lower one the shortest putters.
+Outside that range, as with a millimetre file read as metres or a mislabelled
+marker, keep native geometry, do not try the other wrist, and label the frame
+`Club native (inferred reach ... outside 0.60-1.30 m, ...)`. With d
 from wrist to flexible shaft root and u from root to tip in the reference,
 solve ||d + q u|| = L for the larger positive root. Scale all link translations
 relative to that root by q and render each link along local Y at the same
@@ -91,7 +97,7 @@ remaining excess. These are numerical penalty weights and iteration caps.
 Translation alone cannot certify rotational closure.
 
 Run the synthetic and native checks below. Require agreement with aligned native
-sites, known scale recovery, wrist bounds, gap holding and synthetic address
+sites, known scale recovery, wrist angle recovery, reach fallback, wrist bounds, gap holding and synthetic address
 closure below 2 mm and one degree. Inspect real data locally for elbow, cuff and
 club errors before accepting a fit.
 

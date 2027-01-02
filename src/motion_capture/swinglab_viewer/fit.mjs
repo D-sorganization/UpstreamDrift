@@ -27,6 +27,10 @@ function fk(pose,implement){
 const xyz=k=>(reference.frames[k]||reference.bodies[k]).slice(12,15);
 const wristLever=vec(xyz('Grip')).distanceTo(vec(xyz('LW')));
 const closureLimitM=.002; // refit_gate_receipt.CLOSURE_TOL_MM
+// Effective lead wrist to clubhead reach, metres. The upper bound clears the
+// 1.219 m (48 in) maximum club length; the lower one the shortest putters.
+const reachRangeM=[.6,1.3];
+const stopMarginDeg=2;
 function weldSites(bodies){
   return weld.map(([name,t])=>new M().fromArray(bodies[name]).multiply(t));
 }
@@ -97,6 +101,9 @@ function normalizer(frames){
     const length=(lengths[lengths.length>>1]+lengths[(lengths.length-1)>>1])/2;
     const d=root.clone().sub(origin),projection=d.dot(axis)/axis.length();
     const ratio=(Math.sqrt(length**2-d.lengthSq()+projection**2)-projection)/axis.length();
+    // Do not try the other wrist: that could hide a marker or unit error.
+    if(!(length>=reachRangeM[0]&&length<=reachRangeM[1]))
+      return Object.assign(normalize,{scale,offsets,rejectedReachM:length});
     if(ratio>0&&Number.isFinite(ratio)){
       const restarts=new WeakSet(frames.filter((_,i)=>i%10===0));
       return Object.assign(normalize,{scale,offsets,restarts,implement:{length,ratio,key}});
@@ -125,13 +132,14 @@ function step(jac,r,prior){
   }
   return delta;
 }
+const wristJoints=['LWInputX','LWInputY','RWInputX','RWInputY'];
 const targetWeights={Clubhead:20,Grip:5,LE:10,RE:7,Head:9,Hip:5,LW:8,RW:7,LS:4,RS:4};
 function fitFrame(frame,normalize,previous,iterations,club){
   const fit=trackFrame(frame,normalize,previous,iterations,club);
   // A contact with a stop can be a transient solver stall. Resume from
-  // that pose with the same bounds and priors before accepting saturation.
+  // that pose with the same bounds and penalties before accepting saturation.
   if(['LWInputX','RWInputX'].some(k=>limits[k].some(deg=>fit.pose[k]===deg*Math.PI/180))){
-    const retry=solveFrame(frame,normalize,fit.pose,iterations,club,true);
+    const retry=solveFrame(frame,normalize,fit.pose,iterations,club);
     if(retry.gapM<=closureLimitM)return retry;
   }
   return fit;
@@ -150,7 +158,7 @@ function trackFrame(frame,normalize,previous,iterations,club){
   }
   return alternatives.sort((a,b)=>score(a)-score(b))[0];
 }
-function solveFrame(frame,normalize,previous,iterations,club,retry=false){
+function solveFrame(frame,normalize,previous,iterations,club){
   const {cornerA,cornerB,cornerC,...landmarks}=frame;
   let normal;
   if(cornerA&&cornerB&&cornerC){
@@ -176,7 +184,7 @@ function solveFrame(frame,normalize,previous,iterations,club,retry=false){
       }
     }
     if(weighted){
-      for(const k of ['LWInputX','LWInputY','RWInputX','RWInputY'])r.push(wristResidual(k,pose[k])*(retry&&k.endsWith('X')?2:1));
+      for(const k of wristJoints)r.push(wristResidual(k,pose[k]));
       if(normal){
         const n=vec(faceAxis).transformDirection(new M().fromArray(frames.Clubhead));
         r.push(...n.cross(normal).multiplyScalar(.18).toArray());
@@ -237,10 +245,14 @@ function solveFrame(frame,normalize,previous,iterations,club,retry=false){
   const twistRad=rotation(hand).angleTo(rotation(grip));
   const clubErrorM=frame.Clubhead?vec(normalize(frame.Clubhead)).distanceTo(vec(final.frames.Clubhead.slice(12,15))):null;
   const rms=targets.length?Math.round(1000*Math.hypot(...residual)/Math.sqrt(targets.length))+' mm target RMS':'Gap · pose held';
-  const clubLabel=implement&&frame.Clubhead?
-    'Club adjusted (inferred reach, tip discrepancy '+Math.round(1000*clubErrorM/normalize.scale)+' mm)':'Club fitted';
+  const tip=()=>'tip discrepancy '+Math.round(1000*clubErrorM/normalize.scale)+' mm';
+  const {rejectedReachM}=normalize;
+  const clubLabel=!frame.Clubhead?'':implement?'Club adjusted (inferred reach, '+tip()+')':
+    rejectedReachM!==undefined?'Club native (inferred reach '+rejectedReachM.toFixed(2)+' m outside '+
+      reachRangeM.map(m=>m.toFixed(2)).join('-')+' m, '+tip()+')':'Club fitted';
   const source=!club?'No club data':normal?clubLabel+' · face plane adjusted':frame.Clubhead?clubLabel+' · face inferred':'Club and face inferred';
-  const warning=gapM>closureLimitM?' · Grip closure unresolved':'';
+  const warning=(gapM>closureLimitM?' · Grip closure unresolved':'')+
+    (wristJoints.some(k=>wristResidual(k,pose[k])!==0)?' · Wrist at joint limit':'');
   return {pose,club,implement,segments,gapM,twistRad,clubErrorM,label:rms+warning+' · '+source+' · Joint centers inferred · wrists prior-dominated'};
 }
 function cuffLoop(edges){
@@ -255,9 +267,11 @@ function cuffLoop(edges){
   return ring;
 }
 
+// Zero inside the native range, so the penalty cannot mask a frame, sign or
+// grip error. It acts only within stopMarginDeg of a stop.
 function wristResidual(key,angle){
-  const scale=key.endsWith('X') ? .16:Math.PI/4;
-  return wristLever*angle*(1+(angle/scale)**4);
+  const [lo,hi]=limits[key].map(deg=>deg*Math.PI/180),margin=stopMarginDeg*Math.PI/180;
+  return wristLever*(angle-THREE.MathUtils.clamp(angle,lo+margin,hi-margin));
 }
 
 // Preserve the average cross section lost to Laplacian smoothing.
