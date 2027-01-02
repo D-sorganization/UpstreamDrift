@@ -6,7 +6,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 import numpy as np
-import pyvista as pv
 from numpy.typing import NDArray
 from PIL import Image
 
@@ -31,6 +30,8 @@ _TREND_NOTE = "Arrows: green gaining, white steady, red losing"
 
 
 def _tube(points: NDArray[np.float64], radius: float, closed: bool = False) -> object:
+    import pyvista as pv  # viz3d extra: drawing only
+
     path = np.vstack([points, points[:1]]) if closed else points
     return pv.lines_from_points(path).tube(radius=radius)
 
@@ -55,6 +56,8 @@ def _outward(
 
 def _meshes(items: Sequence[Glyph]) -> list[Mesh]:
     """Adapt lane B's numpy meshes to the stage."""
+    import pyvista as pv  # viz3d extra: drawing only
+
     result = []
     for item in items:
         vertices = np.asarray(item.vertices, dtype=np.float64)
@@ -293,6 +296,8 @@ def _side_by_side(context: Context, row: int) -> Image.Image:
 
 
 def _surfboard(context: Context, row: int) -> Image.Image:
+    import pyvista as pv  # viz3d extra: drawing only
+
     joints = {name: track[row] for name, track in context.joints.items()}
     base = (joints["left_hips"] + joints["right_hips"]) / 2
     board = shoulder_board(
@@ -324,6 +329,8 @@ def _add_hands_moment(
     context: Context, row: int, mid: NDArray[np.float64], meshes: list[Mesh]
 ) -> tuple[str, ...]:
     """Draw the combined two-hand moment arc; return its label for the notes."""
+    import pyvista as pv  # viz3d extra: drawing only
+
     loads = [f.interfaces.get("hands") for f in context.payload.frames]
     reference = max((_size(i.moment) for i in loads if i), default=0.0)
     load = loads[row]

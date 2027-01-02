@@ -10,7 +10,6 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
-import pyvista as pv
 from PIL import Image
 
 from .layout import BACKGROUND, MAIN_WIDTH, VIEW_SIZE
@@ -69,6 +68,8 @@ class Camera:
 
 
 def _capsule(limb: Limb) -> list[Any]:
+    import pyvista as pv  # viz3d extra: drawing only
+
     start, end = np.asarray(limb.start, float), np.asarray(limb.end, float)
     parts = [pv.Sphere(radius=limb.radius_m, center=p) for p in (start, end)]
     axis = end - start
@@ -93,6 +94,8 @@ def render_stage(
     size: tuple[int, int] = (MAIN_WIDTH, VIEW_SIZE[1]),
 ) -> Image.Image:
     """Render ``stage`` off screen and return an RGB image of ``size``."""
+    import pyvista as pv  # viz3d extra: drawing only
+
     view = camera or Camera()
     plotter = pv.Plotter(off_screen=True, window_size=list(size))
     try:

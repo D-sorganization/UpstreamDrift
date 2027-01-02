@@ -6,7 +6,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import numpy as np
-import pyvista as pv
 
 from ..geometry import glyphs, linear
 from ..geometry.mesh import Mesh as Glyph
@@ -117,6 +116,8 @@ def _links(context: Context, row: int) -> list[Mesh]:
 
 
 def _shoulders(pair: Pair, context: Context, row: int, sample: int) -> Stage:
+    import pyvista as pv  # viz3d extra: drawing only
+
     joints = _joints(context, row)
     board = shoulder_board(
         joints["left_shoulders"],
