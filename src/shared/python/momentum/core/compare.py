@@ -36,9 +36,11 @@ def _finite(name: str, value: object) -> float:
     return float(value)
 
 
-def _positive(name: str, value: object) -> None:
-    if _finite(name, value) <= 0:
+def _positive(name: str, value: object) -> float:
+    number = _finite(name, value)
+    if number <= 0:
         raise ValueError(f"{name} must be positive")
+    return number
 
 
 def _non_negative(name: str, value: object) -> None:
@@ -53,8 +55,9 @@ class BodyScale:
     estimated: bool
 
     def __post_init__(self) -> None:
-        _positive("mass_kg", self.mass_kg)
-        _positive("height_m", self.height_m)
+        # native floats keep the wire form strict JSON for NumPy inputs
+        for name in ("mass_kg", "height_m"):
+            object.__setattr__(self, name, _positive(name, getattr(self, name)))
 
 
 @dataclass(frozen=True)
@@ -273,10 +276,12 @@ def compare(
     ):
         raise TypeError("samples_per_phase must be an integer")
     _positive("samples_per_phase", samples_per_phase)
+    # a narrow NumPy integer would wrap in the grid size arithmetic
+    count = int(samples_per_phase)
     frames = (*subject.visuals.frames, *reference.visuals.frames)
     if len({_partition(f) for f in frames}) != 1:
         raise ValueError("both swings need the same groups with the same members")
-    phase = np.linspace(0, len(EVENTS) - 1, samples_per_phase * (len(EVENTS) - 1) + 1)
+    phase = np.linspace(0, len(EVENTS) - 1, count * (len(EVENTS) - 1) + 1)
     lo, hi = (EVENTS.index(w) for w in window)
     inside = (phase >= lo) & (phase <= hi)
     a, b = _Sampler(subject, phase), _Sampler(reference, phase)

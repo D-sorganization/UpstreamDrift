@@ -273,3 +273,23 @@ def test_numpy_scalars_are_valid_numbers():
     )
     two = np.int64(2)
     assert compare(swing, reference, samples_per_phase=two).traces  # type: ignore[arg-type]
+
+
+def test_narrow_numpy_sample_count_keeps_every_event_knot():
+    pair = synthetic_pair()
+    narrow = compare(*pair, samples_per_phase=np.int8(60))  # type: ignore[arg-type]
+    assert narrow.phase == compare(*pair, samples_per_phase=60).phase
+    assert len(narrow.phase) == 60 * (len(EVENTS) - 1) + 1
+    assert narrow.phase[::60] == tuple(range(len(EVENTS)))
+
+
+def test_numpy_body_scale_survives_strict_json():
+    subject, reference = synthetic_pair()
+    swing = replace(subject, scale=BodyScale(np.float32(80), np.int64(2), False))  # type: ignore[arg-type]
+    result = compare(swing, reference, samples_per_phase=2)
+    wire = json.loads(json.dumps(to_wire(result), allow_nan=False))
+    assert wire["subject_scale"] == {
+        "mass_kg": 80.0,
+        "height_m": 2.0,
+        "estimated": False,
+    }
