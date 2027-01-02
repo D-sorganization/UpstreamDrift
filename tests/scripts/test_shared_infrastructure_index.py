@@ -97,3 +97,11 @@ def test_main_write_regenerates_the_index(
     monkeypatch.setattr(sii, "ROOT", tmp_path)
     assert sii.main(["--write"]) == 0
     assert sii.check(tmp_path) == []
+
+
+def test_migration_keeps_every_entry_of_the_former_directory() -> None:
+    """Titles from the three part files and the index-only bullets (#18430)."""
+    listing = Path(__file__).parent / "data/shared_infrastructure_migrated_titles.txt"
+    wanted = set(listing.read_text(encoding="utf-8").splitlines())
+    have = {entry.title for entry in sii.collect_entries(sii.ROOT)}
+    assert wanted - have == set()

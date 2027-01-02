@@ -8,3 +8,5 @@ Masked numeric entries and non-real NumPy scalars raise `GRFPayloadError`; fill 
 drop missing samples before injection. Roles, plate IDs, frame and units must be
 plain nonblank `str` values (not `str` enums or NumPy strings), and the verifier
 rejects metadata of any other type.
+
+[Measured Force-Plate GRF Injection](../../../src/shared/python/motion_matching/measured_grf_injection.py)

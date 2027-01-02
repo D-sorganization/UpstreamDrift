@@ -1,0 +1,153 @@
+Active joint strength surfaces
+AffineDrift Comparison Fixtures
+Anatomical Inertia Mapping
+Angular Travel Timing
+Anthropometrics
+Assembly and Address Fixtures
+Authenticated Replay Impact and Local Research Golf
+Authored Source Contact Phases
+Batch Swing Family Generation
+Bilateral Grip Frame Refit
+Bilateral Wrist and Bushing Limits
+Blender Shaft Overlay
+Body-Part Visualisation Toolkit
+Bounded Hermite Coordinate Domain
+Bounded One-Step Muscle Allocation
+Bounded Wrist Tracking
+CI Runner Routing Evaluator
+Capacity-Weighted Inverse Dynamics
+Capture Evidence Integrity
+Closed-Form Weld Reference
+Comparison Preset
+Compiled Historical Model Resources
+Cross-Engine Pose Interchange
+Data Processing Provider Boundary
+Detector JSON Values
+Direct RW3 Wrist Angles
+Double-Pendulum Equations-of-Motion Report
+Downswing Coordination
+Engine Abstraction
+Explicit Fitting Coordinates and Stored Overlay Recall
+Fleet Render
+Flexible-shaft step convergence
+Flight and Rollout Unit Gate
+Force and Torque Overlay Pipeline
+Forward torque QP
+GRF Plausibility Gate
+Golf View Presets and Bundle Overlay Provider
+Grip Load Reports
+Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)
+Ground-Reaction Analysis Core
+Hand Path Comparison
+Held-Out Swing Validation
+Historical Authored Generalized Efforts
+Historical Research Fit Jobs
+Historical Research Refit Controls
+Historical Research Video Captions
+Impact Parameters
+Impact-Aligned Coaching Sheet
+Impact-Aligned Flex Overlays
+Launch Monitor Analytics
+Launcher Base
+Launcher Embedding + Cross-Tool IPC
+Lift Pack Parity Audit
+Local GolfMetrics Plots
+Logging / Config
+MAP Hip Joint Calibration
+MOSAIC Model-Aware Matching Estimator
+Matched-Swing Manifest
+Matched-Swing Partition Isolation
+Measured Force-Plate GRF Injection
+Measured Prediction Loop
+Measured QP Rollout Receipts
+Measured v2 anatomical ROM
+Mocap Data Loading
+Model Appearance (Engine-Agnostic Visuals)
+Motion Capture Conversion
+Motion Capture Pose Contracts
+Motion Datasets (Canonical Swing Schema and `ud-swing` Inspector)
+Motion Layers
+Motion Matching (The Big One)
+MyoFullBody Muscle-Driven Swing
+Native Camera and Model Hypothesis Admission
+Native OpenSim Marker Geometry
+Native Simscape Marker Frames
+Observed Marker Pairs
+Optical Club Delivery
+Optical Club Studies
+Orientation Replay
+Paired Turn Comparisons
+Parametric Hosel Delivery
+Pelvis Shift and Contact Margins
+Pelvis and Chest Motion
+Phase Sync
+Plot Style Toolkit
+Population-Scaled Segment Inertia
+Pose Editor (Interactive Joint-Angle UI)
+Preset 07
+Putting Analytics
+Raw Shaft Fragment Derivative Diagnostics
+Read-Only Flex Panel
+Record-Backed Flex Comparison
+Recorded Swing Audit
+Regional Trunk Replay
+Render Preset Registry
+Render QC
+Render Request Schema
+Report Library Core
+Repository Python Worker Environments
+Rigid Marker Cluster Reconstruction
+Rotation Directions
+Rust Kernels
+Sampled Head Pose and Contact
+Segmental Spine
+Shaft Figure
+Shaft Replay Sweeps
+Shaft Replay Sweeps and Pareto Ranking
+Shaft Report Adapter
+Shaft Visuals
+Shared Model and Video Analysis
+Shared Quasistatic Muscle Force Evaluation
+Shot Lab
+Shot Pattern Experiments
+Shot Presets
+Shot Sampling
+Shoulder Girdle at Address
+Showcase Package Regeneration
+Sidekick (AI Chat / Agentic Assistant)
+Signal Provider Boundary
+Simulation Backends (GPU-Ready, Backend-Agnostic)
+Sourced Wrist Limits and Passive Torque
+Speed Peak Sensitivity
+Stance Frame
+Stance-Relative Waist Paths
+Support Polygon Geometry
+Swing Face Rotation
+Swing Family Comparison
+Swing Family Dynamics Admission
+Swing Family Requests and Library Records
+Swing Lesson PDF
+Swing Operator Composition
+Swing Operator Phase Windows
+Swing Plane Tilt
+Swing Repeatability
+Swing Report Capture Manifest
+Swing Report Plot Choices
+Swing Variation Bundle v1
+Swing variation comparison view
+Synthetic Club Builds
+Synthetic Shaft EI Records
+Tagged C3D Pose Decoding
+Theme / Typography
+Tool Contract
+Tools Ground-Model Consumer Boundary
+Tools Sidebar (Optional)
+Twelve-Sensor RW3 Inverse Kinematics
+Two-Schema Angular-Speed and Energy-Transfer Reporting
+Unified Mocap Coordinate Frames
+Verification Runs Protocol
+Vertical Force Plates
+Video Timing
+Viewport Rendering Parity Contracts
+Wrist Lag and Release
+Zero-Feedback Shooting Audit
