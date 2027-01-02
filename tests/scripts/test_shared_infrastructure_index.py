@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scripts import shared_infrastructure_index as sii
+
+pytestmark = pytest.mark.unit
 
 
 def _entry(root: Path, filename: str, title: str, body: str = "Body.") -> Path:

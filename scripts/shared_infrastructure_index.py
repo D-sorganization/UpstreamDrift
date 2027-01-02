@@ -55,14 +55,17 @@ class Entry:
 
     @property
     def slug(self) -> str:
+        """Return the heading slug used as the entry filename stem."""
         return slugify_heading(self.title)
 
 
 def entries_dir(root: Path) -> Path:
+    """Return the directory holding one file per entry under ``root``."""
     return root / ENTRIES_REL
 
 
 def index_path(root: Path) -> Path:
+    """Return the generated index path under ``root``."""
     return root / INDEX_REL
 
 
@@ -112,6 +115,7 @@ def render_index(entries: list[Entry]) -> str:
 
 
 def write_index(root: Path) -> Path:
+    """Regenerate the index under ``root`` and return its path."""
     path = index_path(root)
     path.write_text(render_index(collect_entries(root)), encoding="utf-8")
     return path
@@ -176,6 +180,7 @@ def check(root: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the CLI: regenerate with --write, otherwise freshness-check."""
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--write", action="store_true", help="regenerate the index")
