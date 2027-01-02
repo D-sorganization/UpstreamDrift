@@ -17,10 +17,9 @@ from ..overlays import (
     shoulder_series,
 )
 from .layout import MAIN_WIDTH, VIEW_SIZE
-from .pose import PoseTrack, group_of
+from .pose import PoseTrack, group_of, radius_of
 from .stage import Camera, Limb, Point, fit_camera
 
-_RADII = {"legs": 0.055, "hips": 0.085, "torso": 0.08, "arms": 0.04, "club": 0.012}
 # joint -> (segment suffix, which end); prefixes are l_ / r_
 _JOINTS = {
     "knees": ("thigh", 1),
@@ -236,7 +235,7 @@ class Context:
                     name,
                     _point(start),
                     _point(end),
-                    _RADII[group_of(name)],
+                    radius_of(name),
                     hex_colour(group),
                     opacity * shown.alpha(group_of(name)),
                 )

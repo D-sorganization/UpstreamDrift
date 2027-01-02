@@ -14,6 +14,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 EVENTS = ("top", "delivery", "impact")
+_HAND_KEYS = ("lead_hand_com", "trail_hand_com")
 GROUPS: Mapping[str, tuple[str, ...]] = {
     "legs": ("thigh", "shank", "talus", "heel", "toes", "foot"),
     "hips": ("pelvis", "lumbar"),
@@ -21,6 +22,10 @@ GROUPS: Mapping[str, tuple[str, ...]] = {
     "arms": ("upper_arm", "forearm", "hand", "wrist_link"),
     "club": ("shaft", "club"),
 }
+GRIP_RADIUS_M = 0.013
+HAND_RADIUS_M = 0.028
+BUTT_BEYOND_LEAD_HAND_M = 0.06  # half a hand breadth plus the butt cap
+_RADII = {"legs": 0.055, "hips": 0.085, "torso": 0.08, "arms": 0.04, "club": 0.012}
 
 
 def group_of(body: str) -> str:
@@ -31,6 +36,15 @@ def group_of(body: str) -> str:
         if any(key in body for key in keys):
             return group
     raise ValueError(f"unknown body {body!r}")
+
+
+def radius_of(segment: str) -> float:
+    """Drawn capsule radius of a segment in metres."""
+    if segment == "club_grip":
+        return GRIP_RADIUS_M
+    if segment in ("lead_hand", "trail_hand"):
+        return HAND_RADIUS_M
+    return _RADII[group_of(segment)]
 
 
 @dataclass(frozen=True)
@@ -62,6 +76,7 @@ def load_pose(path: Path) -> PoseTrack:
         face = data["face_pos"]
         time = data["t"]
         grip = data["grip_R"] if "grip_R" in data.files else None
+        hands = {k: data[k] for k in _HAND_KEYS if k in data.files}
         events = {
             str(n): int(round(float(f)))
             for n, f in zip(data["ev_names"], data["ev_frames"], strict=True)
@@ -77,7 +92,41 @@ def load_pose(path: Path) -> PoseTrack:
         for number, end in enumerate(ends):
             key = body if number == 0 else f"{body}#{number}"
             segments[key] = np.stack([origin, end], axis=1)
+    if "hands_grip" in child:
+        _split_hands_grip(
+            segments, {name: i for i, name in enumerate(child)}, joints, hands
+        )
     return PoseTrack(time, segments, events, synthetic=False, grip_rotation=grip)
+
+
+def _split_hands_grip(
+    segments: dict[str, NDArray[np.float64]],
+    index: Mapping[str, int],
+    joints: NDArray[np.float64],
+    hands: Mapping[str, NDArray[np.float64]],
+) -> None:
+    """Replace the lumped hands-and-grip body with two hands and the rigid grip.
+
+    Each hand runs from its wrist to its centre of mass. The grip runs from the
+    flexible shaft to just past the lead hand. New segments are appended, so the
+    shaft stays the first club segment.
+    """
+    missing = [k for k in _HAND_KEYS if k not in hands]
+    missing += [k for k in ("r_wrist_link", "shaft_1") if k not in index]
+    if missing:
+        raise ValueError(f"hands_grip archive is missing {', '.join(missing)}")
+    lead, trail = (hands[k] for k in _HAND_KEYS)
+    shaft = joints[:, index["shaft_1"]]
+    axis = lead - shaft
+    axis = axis / np.linalg.norm(axis, axis=1, keepdims=True)
+    del segments["hands_grip"], segments["r_wrist_link"]
+    for name, body, centre in (
+        ("lead_hand", "hands_grip", lead),
+        ("trail_hand", "r_wrist_link", trail),
+    ):
+        segments[name] = np.stack([joints[:, index[body]], centre], axis=1)
+    butt = lead + BUTT_BEYOND_LEAD_HAND_M * axis
+    segments["club_grip"] = np.stack([shaft, butt], axis=1)
 
 
 def synthetic_pose(rows: int = 121) -> PoseTrack:
