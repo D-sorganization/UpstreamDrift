@@ -102,10 +102,15 @@ def _rows() -> dict[str, list[str]]:
     return rows
 
 
+def _assert_anchored(flat: str, quoted: str) -> None:
+    """Assert ``quoted`` appears without extending a longer number at either end."""
+    pattern = rf"(?<!\d){re.escape(quoted)}(?!\d)"
+    assert re.search(pattern, flat), f"expected anchored {quoted!r}"
+
+
 def _assert_count(flat: str, count: int, suffix: str) -> None:
     """Assert ``count`` preceded the suffix as a whole number, not a suffix."""
-    pattern = rf"(?<!\d){count} {re.escape(suffix)}(?!\d)"
-    assert re.search(pattern, flat), f"expected anchored {count} {suffix!r}"
+    _assert_anchored(flat, f"{count} {suffix}")
 
 
 @pytest.mark.parametrize(
@@ -137,8 +142,22 @@ def test_design_manual_governance_status_matches_live_inventory() -> None:
         f"{qmd_count} QMD sources, {len(registry['calculations'])} "
         f"registered calculations, release={registry['release_status']}."
     )
-    assert expected in flat
+    _assert_anchored(flat, expected)
     assert "states that release is blocked" not in flat
+
+
+@pytest.mark.parametrize("prefix", ["1", "99"])
+def test_governance_pin_rejects_prefixed_qmd_count(
+    prefix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A forged gate quoting a longer QMD count must not pass."""
+    forged, hits = re.subn(
+        r"(\d+)(\s+QMD\s+sources)", rf"{prefix}\g<1>\2", _gate_text()
+    )
+    assert hits
+    monkeypatch.setitem(globals(), "_gate_text", lambda: forged)
+    with pytest.raises(AssertionError):
+        test_design_manual_governance_status_matches_live_inventory()
 
 
 def test_gate_capacity_counts_match_the_registry() -> None:
