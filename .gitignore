@@ -258,7 +258,7 @@ COMPREHENSIVE_REPO_AUDIT_*.md
 *.dylib
 *.dll
 *.pyd
-Cargo.lock
+# Cargo.lock is committed so release wheels build with --locked (#18565).
 pkg/
 
 
