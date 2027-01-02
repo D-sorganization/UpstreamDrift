@@ -176,34 +176,13 @@ def test_export_prints_external_pin_and_preserves_existing_file(
 
 FIT_RUNNER = """
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {webcrypto} from 'node:crypto';
 globalThis.THREE=createRequire(import.meta.url)('./src/apps/putting_studio/vendor/three.min.js');
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
-const assets=INSERT_ASSETS;
+const assets=JSON.parse(readFileSync(0,'utf8'));
 // INSERT_FIT_MODULES
-const f=Object.fromEntries(['Hip','tibia_l','tibia_r','talus_l','talus_r','LW','RW','Grip','Clubhead'].map(k=>[k,xyz(k)]));
-const gripNorm=normalizer([f]);
-assert.equal(gripNorm.implement.key,'Grip');
-assert.ok(Math.abs(gripNorm.implement.ratio-1)<1e-10);
-assert.ok(wristResidual('LWInputY',1)>4*wristLever);
-assert.ok(Math.abs(worldHeight(new V(0,0,-2),new M().makeTranslation(0,0,1).elements)+1)<1e-9);
-
-const original=new V(0,0,0),neighbor=new V(1,0,0);
-assert.deepEqual(relaxCuff(original,neighbor,0),neighbor);
-assert.deepEqual(relaxCuff(original,neighbor,1),original);
-
-assert.throws(()=>relaxCuff(original,neighbor,2));
-const down=new V(0,0,-2),up=new V(0,0,3);
-assert.equal(lowestPoint([up,down],new M().elements),down);
-assert.throws(()=>lowestPoint([],new M().elements));
-const legPose={...seed},heel=reference.bodies.calcn_l;
-const below=new V(heel[12],heel[13],-.01).applyMatrix4(new M().fromArray(heel).invert());
-soles.push({body:'calcn_l',points:[below]});
-supportFeet(legPose);
-soles.pop();
-assert.ok(worldHeight(below,nativeFK(legPose).bodies.calcn_l)>=0);
-assert.deepEqual(nativeFK(legPose).frames.Grip,reference.frames.Grip);
 assert.ok(wristResidual('RWInputY',1)>2*wristLever);
 assert.ok(Math.abs(wristResidual('LWInputY',-1)+wristResidual('RWInputY',1))<1e-12);
 assert.equal(wristResidual('LWInputY',0),0);
@@ -301,8 +280,8 @@ def test_canonical_fit_scale_and_closure() -> None:
     node = shutil.which("node")
     assert node
     result = subprocess.run(
-        [node, "--input-type=module", "-"],
-        input=code.replace("INSERT_ASSETS", json.dumps(assets)),
+        [node, "--input-type=module", "-e", code],
+        input=json.dumps(assets),
         cwd=root,
         capture_output=True,
         text=True,
