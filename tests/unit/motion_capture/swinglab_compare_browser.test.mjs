@@ -1,4 +1,4 @@
-import { openAnalysisControls, readyViewer } from './swinglab_browser_controls.mjs';
+import { openAnalysisControls, readyViewer, resolveSwingLabHtml } from './swinglab_browser_controls.mjs';
 /** Side-by-side compare page: deltas, two views and no leaked GPU buffers (#17937). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { buildSwingLabHtml } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-compare-'));
-const html = buildSwingLabHtml({ outputPath: 'viewer.html', baseDir: directory });
+const html = resolveSwingLabHtml(buildSwingLabHtml, { outputPath: 'viewer.html', baseDir: directory });
 test.after(() => fs.rmSync(directory, { recursive: true }));
 
 function playwright() {
@@ -32,10 +32,10 @@ test('load the reference, compare side by side and remove it without leaks', { s
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } });
-    page.setDefaultTimeout(4000);
     await page.addInitScript(countGpu);
     await page.goto(pathToFileURL(html).href);
     await readyViewer(page);
+    page.setDefaultTimeout(4000);
     await openAnalysisControls(page);
     await page.locator('#events summary').click();
     const cycle = async () => {

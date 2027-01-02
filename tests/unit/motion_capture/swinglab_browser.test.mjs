@@ -1,4 +1,4 @@
-import { openAnalysisControls, readyViewer, settleViewer } from './swinglab_browser_controls.mjs';
+import { openAnalysisControls, readyViewer, resolveSwingLabHtml, settleViewer } from './swinglab_browser_controls.mjs';
 /** Build the viewer and drive it offline in Chromium; skipped where Playwright is absent (#17960). */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -14,11 +14,28 @@ import { generateDemoRW3 } from '../../../src/motion_capture/rw3_viewer/core.mjs
 import { contrastRatio, contrasts } from './swinglab_contrast.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-'));
-const html = buildSwingLabHtml({ outputPath: 'viewer.html', baseDir: directory });
-test.after(() => fs.rmSync(directory, { recursive: true }));
+const html = resolveSwingLabHtml(buildSwingLabHtml, { outputPath: 'viewer.html', baseDir: directory });
+let sharedBrowser;
+test.after(async () => {
+  await sharedBrowser?.close();
+  fs.rmSync(directory, { recursive: true });
+});
 
 function playwright() {
   try { return createRequire(import.meta.url)('playwright'); } catch { return null; }
+}
+async function getBrowser() {
+  sharedBrowser ??= await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  return sharedBrowser;
+}
+async function openScopedBrowser() {
+  const browser = await getBrowser();
+  const opened = [];
+  return {
+    newContext: async (options) => { const c = await browser.newContext(options); opened.push(c); return c; },
+    newPage: async (options) => { const c = await browser.newContext(options); opened.push(c); return c.newPage(); },
+    close: async () => { await Promise.all(opened.map((c) => c.close())); },
+  };
 }
 
 test('the bundle is one valid script with no import left and no HTML sink', () => {
@@ -40,7 +57,7 @@ test('every element id is unique, so the frame and delivery targets stay separat
 });
 
 test('backdrop toggle switches modes, persists across reload, and renders at both viewports (#17980)', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openScopedBrowser();
   try {
     const context = await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
@@ -135,7 +152,7 @@ const drawn = async (page) => {
 const SKIP = { skip: playwright() ? false : 'Playwright is not installed' };
 
 test('controls: step, speed, keys, cameras, traces and a clear stage', SKIP, async () => {
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openScopedBrowser();
   try {
     for (const [width, height] of [[1280, 800], [390, 844]]) {
       const page = await (await browser.newContext({ offline: true, viewport: { width, height } })).newPage();
@@ -218,7 +235,7 @@ async function lowestPixel(page, rgb) {
 }
 
 test('parkland ground never hides a measured club below the lowest body sensor (#18114)', SKIP, async () => {
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openScopedBrowser();
   try {
     const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
     await page.goto(pathToFileURL(html).href);
@@ -237,7 +254,7 @@ test('no floor hides an estimated club path below the lowest body sensor (#17963
   const lines = generateDemoRW3().split('\n'), first = lines.findIndex((line) => line.trim() === '[Data]') + 2;
   // Club is the first item; without it five frames of the downswing, below the feet, are interpolated.
   for (let f = 45; f < 50; f++) lines[first + f] = lines[first + f].split('\t').map((cell, i) => (i < 3 ? '' : cell)).join('\t');
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openScopedBrowser();
   try {
     const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
     await page.goto(pathToFileURL(html).href);
@@ -257,7 +274,7 @@ test('no floor hides an estimated club path below the lowest body sensor (#17963
 });
 
 test('cohort labels stay literal and a failed import preserves the last plot', SKIP, async () => {
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openScopedBrowser();
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
     await page.goto(pathToFileURL(html).href);
@@ -288,7 +305,7 @@ test('cohort labels stay literal and a failed import preserves the last plot', S
 });
 
 test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openScopedBrowser();
   try {
     const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
     const problems = [];
@@ -430,7 +447,7 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
 });
 
 test('offline comparison keeps labels readable and treats metric names as text', { skip: !playwright() }, async () => {
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openScopedBrowser();
   try {
     const page = await browser.newPage({ offline: true });
     await page.goto(pathToFileURL(html).href);
@@ -483,7 +500,7 @@ async function assertSwingClearOfInspector(page) {
 }
 
 test('validation follows selection and resets target confirmation on each import', { skip: !playwright() }, async () => {
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openScopedBrowser();
   try {
     for (const width of [1280, 390]) {
       const page = await browser.newPage({ offline: true, viewport: { width, height: 844 } });
@@ -577,7 +594,7 @@ async function assertOversizedTitlesScrollIntoReach(page) {
 }
 
 test('a phone panel shows all of its readings above a visible swing (#17918)', SKIP, async () => {
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openScopedBrowser();
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
     await page.goto(pathToFileURL(html).href);
@@ -622,7 +639,7 @@ test('the analytics bundle uses the 55-coordinate fit for main and reference', (
 });
 
 test('native grip reset leaves saved settings intact until Save', { skip: !playwright() }, async () => {
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openScopedBrowser();
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 844 } });
     await page.goto(pathToFileURL(html).href);
@@ -645,7 +662,7 @@ test('native grip reset leaves saved settings intact until Save', { skip: !playw
 });
 
 test('computed fit provenance is clear of desktop navigation', { skip: !playwright() }, async () => {
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openScopedBrowser();
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 844 } });
     await page.goto(pathToFileURL(html).href);

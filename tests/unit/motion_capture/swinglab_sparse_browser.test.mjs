@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 import test from 'node:test';
 import {generateDemoRW3} from '../../../src/motion_capture/rw3_viewer/core.mjs';
 import {buildSwingLabHtml} from '../../../src/motion_capture/swinglab_viewer/build.mjs';
-import {readyViewer} from './swinglab_browser_controls.mjs';
+import {readyViewer,resolveSwingLabHtml} from './swinglab_browser_controls.mjs';
 
 import {readCapture} from '../../../src/motion_capture/swinglab_viewer/capture.mjs';
 
@@ -24,7 +24,7 @@ try { ({chromium}=createRequire(import.meta.url)('playwright')); } catch { /* op
 test('position-only swings retain independent fitted clocks and a tinted reference', {skip:!chromium}, async t=>{
   const dir=mkdtempSync(join(tmpdir(),'sparse-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const file=buildSwingLabHtml({baseDir:dir});
+  const file=resolveSwingLabHtml(buildSwingLabHtml,{baseDir:dir});
   const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']});
   t.after(()=>browser.close());
   const page=await browser.newPage({offline:true});
@@ -74,7 +74,7 @@ test('position-only swings retain independent fitted clocks and a tinted referen
 test('failed native fits stay plainly labeled on desktop and phone, including isolated clocks', {skip:!chromium}, async t=>{
   const dir=mkdtempSync(join(tmpdir(),'fit-quality-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const file=buildSwingLabHtml({baseDir:dir});
+  const file=resolveSwingLabHtml(buildSwingLabHtml,{baseDir:dir});
   const source=readFileSync(file,'utf8');
   const fixture=source.replace('fit=fitGripFrame(frame,basis.normalize,',
     'fit=window.testOpenSeed?{...fitFrame({},p=>p,seed,0,hasClub),neutralPose:seed}:fitGripFrame(frame,basis.normalize,');

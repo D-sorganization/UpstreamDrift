@@ -1,4 +1,4 @@
-import { openAnalysisControls, readyViewer } from './swinglab_browser_controls.mjs';
+import { openAnalysisControls, readyViewer, resolveSwingLabHtml } from './swinglab_browser_controls.mjs';
 /** Event pins and the ghost overlay in Chromium, apart so each suite fits its runner timeout (#17916). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ import { generateDemoRW3 } from '../../../src/motion_capture/rw3_viewer/core.mjs
 import { contrasts } from './swinglab_contrast.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-pins-'));
-const html = buildSwingLabHtml({ outputPath: 'viewer.html', baseDir: directory });
+const html = resolveSwingLabHtml(buildSwingLabHtml, { outputPath: 'viewer.html', baseDir: directory });
 test.after(() => fs.rmSync(directory, { recursive: true }));
 
 function playwright() {

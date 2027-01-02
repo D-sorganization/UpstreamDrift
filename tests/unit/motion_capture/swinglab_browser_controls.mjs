@@ -23,3 +23,8 @@ export async function settleViewer(page) {
   });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
+/** Reuse a prebuilt test bundle when supplied by pytest, else build directly. */
+export function resolveSwingLabHtml(buildSwingLabHtml, options = {}) {
+  const prebuilt = process.env.SWINGLAB_TEST_HTML;
+  return prebuilt || buildSwingLabHtml(options);
+}

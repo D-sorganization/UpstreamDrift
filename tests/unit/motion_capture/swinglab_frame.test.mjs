@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync } from 'node:fs';
 import { buildSwingLabHtml } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
+import { resolveSwingLabHtml } from './swinglab_browser_controls.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame } from '../../../src/motion_capture/swinglab_viewer/traces.mjs';
 import { fillTrack } from '../../../src/motion_capture/swinglab_viewer/gap_fill.mjs';
 import { parseRW3 } from '../../../src/motion_capture/rw3_viewer/core.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const page = readFileSync(buildSwingLabHtml({baseDir:mkdtempSync(join(tmpdir(),'frame-'))}), 'utf8');
+const page = readFileSync(resolveSwingLabHtml(buildSwingLabHtml, {baseDir:mkdtempSync(join(tmpdir(),'frame-'))}), 'utf8');
 const code = page.split('/* frame-start */')[1].split('/* frame-end */')[0];
 const {resolveFrame: resolve, applyFrameRotation: rotate} = Function(code+';return {resolveFrame,applyFrameRotation}')();
 const track = (item,x,y,z) => ({item,positions:Float32Array.of(x,y,z),valid:[1],frames:1,status:[0],segments:[{end:0}]});

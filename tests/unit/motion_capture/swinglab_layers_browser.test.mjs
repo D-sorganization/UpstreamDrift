@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildSwingLabHtml } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
-import { openAnalysisControls } from './swinglab_browser_controls.mjs';
+import { openAnalysisControls, resolveSwingLabHtml } from './swinglab_browser_controls.mjs';
 
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)('playwright')); } catch { /* optional browser */ }
@@ -29,7 +29,7 @@ const pinkPixels = page => page.evaluate(() => {
 test('offline Motion Layers controls, replay export, restoration, C3D tracking gate and v1 clocks', { skip: !chromium }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'swinglab-layers-'));
   t.after(() => rmSync(folder, {recursive:true}));
-  const body = readFileSync(buildSwingLabHtml({baseDir:folder}));
+  const body = readFileSync(resolveSwingLabHtml(buildSwingLabHtml, {baseDir:folder}));
   const browser = await chromium.launch({args:['--enable-unsafe-swiftshader']});
   t.after(() => browser.close());
   const page = await browser.newPage({offline:true, viewport:{width:1280,height:800}, deviceScaleFactor:0.75});
@@ -218,7 +218,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
 test('local library compares uploads, reports failures and falls back offline', {skip: !chromium}, async t => {
   const dir = mkdtempSync(join(tmpdir(),'library-'));
   t.after(()=>rmSync(dir,{recursive:true}));
-  const body = readFileSync(buildSwingLabHtml({baseDir:dir}),'utf8');
+  const body = readFileSync(resolveSwingLabHtml(buildSwingLabHtml, {baseDir:dir}),'utf8');
   const browser = await chromium.launch({args:['--enable-unsafe-swiftshader']});
   t.after(()=>browser.close());
   const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
