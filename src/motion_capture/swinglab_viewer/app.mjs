@@ -1,5 +1,6 @@
 /** SwingLab viewer page. File text reaches the page only through textContent. */
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
+import { C3D_MAX_BYTES, parseC3D } from './capture.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
 import { captureMetrics } from './metrics.mjs';
 import { createCenterOverlay } from './planes.mjs';
@@ -13,6 +14,8 @@ import { createTraceView } from './trace_view.mjs';
 import { eventPins, ghostFrame } from './pins.mjs';
 import { LANDMARK_NAMES, landmarkDeltas, renderViews, showDeltas, splitViewports, syntheticReferenceRW3 } from './compare.mjs';
 import { createStudio } from './studio.mjs';
+import { analyzePlanes } from './planes.mjs';
+import { REPORT_SNAPSHOT_EVENTS, buildReportHtml, hasEncodedFrames, planVideoExport, snapshotCaption } from './export.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 import { createCoach } from './coach_view.mjs';
 
@@ -27,6 +30,9 @@ const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
 let ghost = null, ghostGeneration = 0;
 let swing = null, timer = 0, generation = 0;
+// Export state (#17943): notes belong to the capture on screen; a take belongs to its recorder.
+const coachNotes = [];
+let videoTimer = 0, activeVideo = null;
 const selection = createSelection();
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -101,17 +107,17 @@ function applyBackdrop(mode) {
   render();
 }
 
-const trailStart = () => Math.max(0, swing.frame - TRAIL_FRAMES);
+function trailStart() {
+  const {frame,replay} = swing;
+  const start = replay ? replay.starts[replay.frames[frame].take] : 0;
+  return Math.max(start, frame - TRAIL_FRAMES);
+}
 const railTrack = () => swing.tracks.find((track) => track.item === $('joint').value);
 
-function render() {
-  const { yaw, pitch, distance, target } = orbit, flat = distance * Math.cos(pitch);
-  camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
-  camera.lookAt(target);
-  drawViews();
-}
-
-const splitOn = () => Boolean(ghost) && $('split').checked;
+// Mix compares a reference only against a whole pose on one shared source clock.
+const soloMix = () => mixer.active
+  && ($('layout').value==='solo' || $('isolate').value!=='both' || !$('linkClocks').checked);
+const splitOn = () => !swing?.replay && Boolean(ghost) && !soloMix() && $('split').checked;
 const viewNames = ['Player A', 'Reference'].map((name) => {
   const label = Object.assign(document.createElement('span'), { className: 'view-name', textContent: name, hidden: true });
   $('stage').append(label);
@@ -120,7 +126,7 @@ const viewNames = ['Player A', 'Reference'].map((name) => {
 const stageViews = () => splitViewports($('stage').clientWidth || 1, $('stage').clientHeight || 1);
 
 /** One view, or Player A beside the reference, each framed on its own golfer. */
-function drawViews() {
+function render() {
   const split = splitOn(), { clientWidth: w, clientHeight: h } = $('stage');
   const views = split ? stageViews() : [{ x: 0, y: 0, w, h }];
   viewNames.forEach((label, i) => {
@@ -128,9 +134,15 @@ function drawViews() {
     if (split) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
   });
   camera.aspect = Math.max(1, views[0].w) / Math.max(1, views[0].h); camera.updateProjectionMatrix();
+  // Frame each viewport after layout changes without resetting the user's orbit or zoom.
+  const { yaw, pitch, target } = orbit;
+  const distance = orbit.distance * Math.min(1.8, Math.max(1, 1 / camera.aspect));
+  const flat = distance * Math.cos(pitch);
+  camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
+  camera.lookAt(target);
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
-  views[0].hide = ghost.skeleton.objects;
+  views[0].hide = ghost.studio ? [...ghost.skeleton.objects,ghost.studio.object] : ghost.skeleton.objects;
   views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   if (swing.centers) views[1].hide.push(swing.centers.object);
   renderViews(renderer, h, views, (view) => {
@@ -349,18 +361,22 @@ function updateRotation() {
 }
 
 function show(frame) {
-  coach.show(frame);
+  if (!swing.replay && !mixer.active) coach.show(frame);
   swing.frame = frame;
-  showAngle();
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
-  $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
-  if ($('inspector').open || frame === 0) showInspector(frame);
-  const values = swing.metrics(frame);
-  for (const update of metricCells) update(values);
-  showDelivery();
-  swing.skeleton.show(frame);
-  swing.studio.show(frame);
+  $('status').textContent = frameDescription(railTrackAt(frame), frame);
+  if (swing.replay) layerControls.show(frame);
+  else if (!mixer.active) {
+    showAngle();
+    if ($('inspector').open || frame === 0) showInspector(frame);
+    const values = swing.metrics(frame);
+    for (const update of metricCells) update(values);
+    showDelivery();
+  }
+  const visibleFrame = mixer.active ? mixer.draw(frame) : frame;
+  swing.skeleton.show(visibleFrame);
+  swing.studio.show(visibleFrame);
   if (swing.centers?.ground.visible) swing.centers.show(trailStart(), frame);
   displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
@@ -400,11 +416,14 @@ function fitStage() {
   const end = window.innerHeight - below.getBoundingClientRect().top;
   // Side by side on a wide window, both views keep clear of the header, tools and open panels.
   let inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
+  if (swing?.replay) inset = `${Math.ceil($('layerBanner').getBoundingClientRect().bottom)}px 0 ${Math.ceil(end)}px`;
   if (window.innerWidth > 720 && splitOn() && !document.body.classList.contains('compact')) {
     const box = (element) => element.getBoundingClientRect(), panel = $('views').querySelector('details[open]');
     const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : 0];
     inset = sides.map((px) => `${Math.ceil(px)}px`).join(' ');
   }
+  if (document.body.classList.contains('mixing'))
+    inset = Math.ceil($('mixHead').getBoundingClientRect().bottom)+'px 0 '+Math.ceil(innerHeight-$('mixDeck').getBoundingClientRect().top)+'px';
   $('stage').style.inset = inset;
 }
 
@@ -511,6 +530,9 @@ function load(parsed, source, override, anchors = []) {
   const [x, y, z] = state.matrix;
   const rotation = [x, z.map((v) => -v), y];
   const tracks = applyFrameRotation(raw, rotation);
+  mixer.leave();
+  layerControls.leave();
+  layerControls.reset();
   // New axes for the same recording keep its pins and ghost; another recording clears them.
   const sameRecording = swing?.parsed === parsed;
   const kept = sameRecording ? { pins: swing.pins, ghost } : {};
@@ -533,6 +555,7 @@ function load(parsed, source, override, anchors = []) {
   }
   stop();
   removeGhost();
+  if (!sameRecording) resetCaptureExport();
   for (const child of [...scene.children]) scene.remove(child);
   scene.add(backdropGroup, targetArrow);
   swing?.centers?.dispose();
@@ -541,7 +564,8 @@ function load(parsed, source, override, anchors = []) {
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
-  swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation };
+  const display = tracks.map(track => ({...track}));
+  swing = { display, metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(display, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation, filename: source === 'Local file' ? parsed.fileName : source };
   swing.frameConfirmed = false; // Only the Confirm control sets this.
   $('upAxis').value = state.up; $('targetAxis').value = state.target;
   clearAxes(); captureSummary(parsed, tracks);
@@ -553,7 +577,7 @@ function load(parsed, source, override, anchors = []) {
   updatePins();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   placeFloor(tracks);
-  swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
+  swing.studio = createStudio(THREE, display, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
   resize(); aim('Home');
   scene.add(guides);
@@ -574,12 +598,17 @@ function load(parsed, source, override, anchors = []) {
   drawRail(); show(0);
 }
 
+/** Another capture is another player: drop the notes and player details, and cancel any take. */
+function resetCaptureExport() {
+  stopVideo(false);
+  coachNotes.length = 0;
+  $('reportPlayer').value = $('noteText').value = $('exportStatus').textContent = '';
+}
+
 /** Point the camera at a named preset. */
 function aim(name) {
   const { target, ...angles } = cameraPreset(name, swing.view);
   Object.assign(orbit, angles);
-  // A narrow window needs a longer view to keep the swing's width in frame.
-  orbit.distance *= Math.min(1.8, Math.max(1, 1 / camera.aspect));
   orbit.target.fromArray(target); render();
 }
 
@@ -635,16 +664,24 @@ function demoCapture() {
 async function openFile(file) {
   if (!file) return;
   const request = ++generation;
+  const failed = error => {
+    if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`;
+  };
   try {
+    if (file.name.toLowerCase().endsWith('.c3d') && file.size > C3D_MAX_BYTES)
+      throw new RangeError('C3D exceeds 32 MiB.');
     const bytes = await file.arrayBuffer();
     if (request !== generation) return;
-    const parsed = parseRW3(new TextDecoder().decode(bytes), file.name);
+    const parsed = file.name.toLowerCase().endsWith('.c3d') ? parseC3D(bytes) : parseRW3(new TextDecoder().decode(bytes), file.name);
     if (globalThis.crypto?.subtle) {
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       parsed.captureId = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
     }
-    if (request === generation) load(parsed, 'Local file');
-  } catch (error) { if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`; }
+    if (request === generation) {
+      if (mixer.active && libraryUpload) libraryUpload(parsed);
+      else load(parsed, 'Local file');
+    }
+  } catch (error) { failed(error); }
 }
 
 $('eventIndex').replaceChildren(...LANDMARK_NAMES.map((name, i) => new Option(`P${i + 1} · ${name}`, String(i))));
@@ -653,9 +690,14 @@ const selectedPin = () => Number($('eventIndex').value);
 const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixed(4)} s` : `${frame} · no clock`;
 
 function displayGhost(frame) {
-  if (!ghost) return;
-  const mapped = ghostFrame(swing.pins, ghost.pins, frame);
+  if (!ghost || swing.replay) return;
+  const mapped = soloMix() ? null : mixer.active && ghost.sync
+    ? ghostFrame(swing.sync,ghost.sync,frame) : ghostFrame(swing.pins,ghost.pins,frame);
   for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
+  if (ghost.studio) {
+    ghost.studio.object.visible = mapped !== null && splitOn();
+    if (ghost.studio.object.visible) ghost.studio.show(mapped);
+  }
   if (mapped !== null) ghost.skeleton.show(mapped);
   $('ghostTime').textContent = mapped === null ? 'Ghost outside P1–P10' : `Ghost · ${nativeStamp(mapped, ghost.rate)}`;
 }
@@ -702,16 +744,37 @@ function removeGhost() {
     object.geometry.dispose();
     object.material.dispose();
   }
+  if (ghost.studio) {
+    scene.remove(ghost.studio.object);
+    ghost.studio.dispose();
+  }
   ghost = null;
   $('ghostTime').textContent = '';
 }
 
 /** Show a ghost in the main recording's display axes; both files must share their source axes. */
-function placeGhost({ raw, pins, rate, parsed }) {
-  const tracks = applyFrameRotation(raw, swing.rotation), skeleton = createSkeleton(tracks, { overlay: true });
+function placeGhost({ raw, pins, rate, parsed, aligned=false, tracks:prepared }) {
+  const tracks = aligned ? prepared : applyFrameRotation(raw, swing.rotation), skeleton = createSkeleton(tracks, { overlay: true });
   removeGhost();
   const offset = new THREE.Vector3(...addressView(tracks).center).sub(point.fromArray(swing.view.center));
-  ghost = { raw, skeleton, pins, rate, parsed, tracks, offset };
+  ghost = { raw, skeleton, pins, rate, parsed, tracks, offset, aligned };
+  if (aligned) {
+    // Align display centres in overlay. Keep source coordinates and clocks intact.
+    for (const object of skeleton.objects) object.position.copy(offset).negate();
+    offset.set(0,0,0);
+    const studio = createStudio(THREE,tracks,measuredBox(tracks),floorGrid.position.z);
+    studio.object.position.copy(skeleton.objects[0].position);
+    studio.layers(new Set());
+    for (const child of studio.object.children) {
+      if (child.name==='Floor') child.visible=false;
+      else if (child.material && child.name!=='Head') {
+        child.material.color.setHex(0xb46289);
+        child.material.emissive.setHex(0x291328);
+      }
+    }
+    ghost.studio = studio;
+    scene.add(studio.object);
+  }
   scene.add(...skeleton.objects);
 }
 
@@ -740,7 +803,7 @@ $('addGhost').onclick = () => $('ghostFile').click();
 $('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
 $('clearGhost').onclick = () => { removeGhost(); updatePins(); fitStage(); resize(); };
 $('reference17937').onclick = () => openGhost(new File([syntheticReferenceRW3()], 'synthetic-reference.rw3'));
-$('split').onchange = () => { fitStage(); resize(); };
+$('split').onchange = () => { fitStage(); resize(); show(swing.frame); };
 $('deltaOn').onchange = updateDeltas;
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
@@ -752,7 +815,7 @@ function projectToStage(x, y, z, out) {
 function hoverAt(track, frame, x, y) {
   const box = $('hover'); box.hidden = !track;
   if (!track) return;
-  box.textContent = describeFrame(track, frame, swing.rate);
+  box.textContent = frameDescription(track, frame);
   box.style.left = `${Math.min(x + 14, Math.max(0, window.innerWidth - box.offsetWidth))}px`;
   box.style.top = `${Math.min(y + 14, window.innerHeight - box.offsetHeight)}px`;
 }
@@ -792,7 +855,9 @@ $('back').onclick = () => seek(swing.frame - 1);
 $('forward').onclick = () => seek(swing.frame + 1);
 $('toggle').onclick = () => setCompact(!document.body.classList.contains('compact'));
 $('cameras').append(...CAMERA_PRESETS.map((name) => button(name, () => aim(name))), button('Reset (R)', () => aim('Home')));
-$('presets').append(...TRACE_PRESETS.map((name) => button(name, () => pickTraces(presetItems(name, swing.tracks)))));
+$('presets').append(...TRACE_PRESETS.map((name) => button(name, () => {
+  pickTraces(swing.replay && name === 'Club+Hands' ? swing.replay.traceNames : presetItems(name, swing.tracks));
+})));
 document.onkeydown = (e) => {
   if ($('cohort').open) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, select')) return;
@@ -817,10 +882,208 @@ $('address').addEventListener('input', resetCenters);
 for (const id of [...eventFields, 'axialLead']) $(id).oninput = updateRotation;
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'drawer', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
+for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'export', 'drawer', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
+/* Export (#17943): PNG snapshot, browser video recording, player report. */
+const exportStatus = (text) => { $('exportStatus').textContent = text; };
+function downloadBlob(blob, filename) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob); link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+}
+const frameCaption = (frame, eventLabel = null) =>
+  snapshotCaption({ filename: swing.filename, frame, rate: swing.rate, eventLabel });
+/** Composite the WebGL frame plus a caption bar; called right after render() so the drawing buffer is valid. */
+function snapshotCanvas(caption, maxWidth = null) {
+  const sourceCanvas = renderer.domElement, canvas = document.createElement('canvas');
+  const scale = maxWidth ? Math.min(1, maxWidth / sourceCanvas.width) : 1;
+  canvas.width = Math.round(sourceCanvas.width * scale); canvas.height = Math.round(sourceCanvas.height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(sourceCanvas, 0, 0, canvas.width, canvas.height);
+  const bar = Math.max(28, Math.round(canvas.height * 0.055));
+  ctx.fillStyle = 'rgba(10, 18, 23, 0.85)'; ctx.fillRect(0, canvas.height - bar, canvas.width, bar);
+  ctx.fillStyle = '#e6eef0'; ctx.font = `${Math.round(bar * 0.45)}px system-ui, sans-serif`;
+  ctx.fillText(caption, 10, canvas.height - bar * 0.3, canvas.width - 20);
+  return canvas;
+}
+$('pngExport').onclick = () => {
+  if (!swing) return exportStatus('Open a capture first.');
+  // Encoding is asynchronous and playback may move on: name the frame that was drawn.
+  const { frame } = swing;
+  render();
+  snapshotCanvas(frameCaption(frame)).toBlob((blob) => {
+    if (!blob) return exportStatus('PNG export failed.');
+    downloadBlob(blob, `swing-frame-${frame}.png`);
+    exportStatus(`Saved frame ${frame} PNG.`);
+  }, 'image/png');
+};
+/** Short captures hold their last frame this long, so the encoder receives frames. */
+const MIN_RECORD_MS = 500;
+/** Ask the recorder to stop. Its final data and stop events arrive later, in finishVideo. */
+function stopVideo(save) {
+  const recording = activeVideo;
+  if (!recording || recording.save !== null) return;
+  recording.save = save;
+  cancelAnimationFrame(videoTimer); videoTimer = 0;
+  $('videoCancel').hidden = true;
+  recording.recorder.stop();
+}
+/** Runs on the stop event; no other take can start until this one is saved or dropped. */
+async function finishVideo(recording) {
+  cancelAnimationFrame(videoTimer); videoTimer = 0;
+  $('videoCancel').hidden = true;
+  recording.stream.getTracks().forEach((track) => track.stop());
+  const { plan, chunks, save, error } = recording;
+  try {
+    if (error) throw error;
+    if (save === null) throw new Error('the recorder stopped before the swing finished.');
+    if (!save) return exportStatus('Video recording cancelled.');
+    const blob = new Blob(chunks, { type: plan.mimeType });
+    if (!hasEncodedFrames(new Uint8Array(await blob.arrayBuffer()), plan.mimeType)) throw new Error('no video frame was encoded.');
+    downloadBlob(blob, `swing-video${plan.extension}`);
+    exportStatus('Saved swing video.');
+  } catch (failure) {
+    exportStatus(`Video export failed: ${failure.message}`);
+  } finally { activeVideo = null; $('videoExport').disabled = false; }
+}
+/** A recorder whose events only ever touch its own take. */
+function startRecording(plan) {
+  const stream = renderer.domElement.captureStream(30);
+  const recording = { plan, stream, recorder: null, chunks: [], save: null, error: null };
+  try {
+    const recorder = new MediaRecorder(stream, { mimeType: plan.mimeType, videoBitsPerSecond: 8_000_000 });
+    recorder.ondataavailable = (e) => { if (e.data.size) recording.chunks.push(e.data); };
+    recorder.onerror = (e) => { recording.error = e.error ?? new Error('the recorder reported an error.'); };
+    recorder.onstop = () => finishVideo(recording);
+    recorder.start(250);
+    recording.recorder = recorder;
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop());
+    throw error;
+  }
+  return recording;
+}
+$('videoCancel').onclick = () => stopVideo(false);
+$('videoExport').onclick = () => {
+  if (!swing || activeVideo) return;
+  const plan = planVideoExport({
+    speed: Number($('videoSpeed').value),
+    supported: (mime) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime),
+  });
+  if (!plan.mimeType) return exportStatus(plan.reason);
+  if (typeof renderer.domElement.captureStream !== 'function') return exportStatus('Video recording is not supported by this browser.');
+  stop();
+  try { activeVideo = startRecording(plan); } catch (error) { return exportStatus(`Video export failed: ${error.message}`); }
+  $('videoCancel').hidden = false; $('videoExport').disabled = true;
+  const started = performance.now();
+  let previous = started, cursor = 0;
+  show(0);
+  const tick = (now) => {
+    cursor = Math.min(swing.last, cursor + Math.max(0, now - previous) * swing.playbackRate * plan.speed / 1000); previous = now;
+    show(Math.floor(cursor));
+    if (cursor >= swing.last && now - started >= MIN_RECORD_MS) return stopVideo(true);
+    exportStatus(`Recording… frame ${Math.floor(cursor)} of ${swing.last}`);
+    videoTimer = requestAnimationFrame(tick);
+  };
+  videoTimer = requestAnimationFrame(tick);
+};
+$('addNote').onclick = () => {
+  const text = $('noteText').value.trim();
+  if (!swing || !text) return exportStatus('Write a note first.');
+  coachNotes.push({ frame: swing.frame, text });
+  $('noteText').value = '';
+  exportStatus(`Note saved at frame ${swing.frame}.`);
+};
+const badgeOf = (tag) => tag === 'CONSTRAINED' ? 'Constrained' : tag === 'PRIOR_DRIVEN' ? 'Prior-driven' : 'Unavailable';
+const metricRow = (label, metric, unit = '°') => metric.tag === 'UNOBSERVABLE'
+  ? { label, value: null, unit, badge: 'Unavailable' }
+  : { label, value: metric.value, unit, badge: badgeOf(metric.tag) };
+/** Pins are operator choices or evenly spaced guides; neither is a detected event. */
+const guideMark = (pin) => swing.pins.edited(pin) ? '' : ' (Unedited Guide)';
+/** FSP needs both ends of its P4–P7 window and ISP needs impact, so guides withhold them. */
+function planeSection(club) {
+  const top = swing.pins.frames[3], impact = swing.pins.frames[6];
+  const impactSet = swing.pins.edited(6), windowSet = impactSet && swing.pins.edited(3);
+  let planes = null;
+  try { if (impactSet) planes = analyzePlanes(club, { sampleRate: swing.rate, top, impact }); } catch { planes = null; }
+  const rms = windowSet ? planes?.fsp.rmsM ?? null : null;
+  return { title: `Swing Planes (FSP/ISP) · P4 Frame ${top}${guideMark(3)} to P7 Frame ${impact}${guideMark(6)}`, rows: [
+    { label: `FSP perpendicular RMS${windowSet ? '' : ' (withheld until P4 and P7 are set)'}`, value: rms === null ? null : rms * 1000, unit: ' mm', badge: rms === null ? 'Unavailable' : 'Derived' },
+    { label: `ISP determined at impact (1=yes)${impactSet ? '' : ' (withheld until P7 is set)'}`, value: planes ? Number(Boolean(planes.frames[impact]?.normal)) : null, badge: planes ? 'Derived' : 'Unavailable' },
+  ] };
+}
+function reportSections(frame) {
+  const values = swing.metrics(frame);
+  const biomech = [
+    metricRow('Pelvic tilt', values.tilt), metricRow('Pelvic obliquity', values.obliquity),
+    metricRow('X-Factor (projected turn)', values.xFactor), metricRow('Shaft bend', values.bend, ' mm'),
+    ...['leftArm', 'rightArm'].flatMap((key) => metricRow(`${key === 'leftArm' ? 'Left' : 'Right'} arm`, values[key]).value === null
+      ? [metricRow(`${key === 'leftArm' ? 'Left' : 'Right'} arm`, values[key])]
+      : values[key].value.map((v, i) => ({ label: `${key === 'leftArm' ? 'Left' : 'Right'} arm ${['plane', 'elevation', 'internal rotation'][i]}`, value: v, unit: '°', badge: 'Prior-driven' }))),
+  ];
+  const motion = signedMotion(swing.tracks, frame, swing.axes);
+  const sportsBox = [{
+    label: 'Pelvis sway (zeroed at frame 0)', unit: ' mm',
+    value: motion?.swayMm ?? null, badge: motion?.swayMm == null ? 'Unavailable' : 'Derived',
+  }];
+  const delivery = deliveryAt(swing.parsed, frame, swing.calibration);
+  const deliveryRows = Object.entries(delivery).map(([key, value]) => ({
+    label: { face: 'Face angle', loft: 'Dynamic loft', path: 'Club path', lag: 'Lead arm lag', left: 'L wrist rate', right: 'R wrist rate' }[key],
+    value, unit: key === 'left' || key === 'right' ? '°/s' : '°',
+    badge: value === null ? 'Unavailable' : key === 'lag' ? 'Inferred' : 'Derived',
+  }));
+  const at = ` · Frame ${frame}${swing.pins && !swing.pins.edited(6) ? ' (P7 Unedited Guide)' : ''}`;
+  const sections = [
+    { title: `Biomechanics${at}`, rows: biomech },
+    { title: `SportsBox Linear (Sway/Thrust/Lift/Gap)${at}`, rows: sportsBox },
+    { title: `Club Delivery${at}`, rows: deliveryRows },
+  ];
+  const club = swing.tracks.find((track) => track.item === 'Club');
+  if (swing.pins && club && swing.rate) sections.push(planeSection(club));
+  return sections;
+}
+$('reportExport').onclick = () => {
+  if (!swing) return exportStatus('Open a capture first.');
+  stop();
+  const original = swing.frame, pinIndexes = [0, 3, 5, 6];
+  const snapshots = swing.pins ? pinIndexes.map((pin, i) => {
+    const frame = swing.pins.frames[pin], label = `${REPORT_SNAPSHOT_EVENTS[i]}${guideMark(pin)}`;
+    show(frame); render();
+    return { label, frame, imageDataUrl: snapshotCanvas(frameCaption(frame, label), 640).toDataURL('image/png') };
+  }) : [];
+  const metricFrame = swing.pins ? swing.pins.frames[6] : original;
+  const metricSource = !swing.pins ? 'the frame on screen, with no event pins'
+    : swing.pins.edited(6) ? 'the P7 · Impact pin, set by the operator' : 'the P7 · Impact unedited guide, not a measured impact';
+  const q = inspectCapture(swing.parsed, swing.tracks);
+  const report = {
+    player: $('reportPlayer').value.trim() || 'Unnamed player',
+    filename: swing.filename,
+    generatedAt: new Date().toISOString().slice(0, 10),
+    validation: [
+      `${swing.rate ? `${swing.rate} Hz` : 'Rate unavailable'} · ${swing.parsed.units} · ${q.missing}/${q.total} missing positions · ${q.nonfinite} nonfinite cells`,
+      `Max link drift ${q.driftMm === null ? 'Unavailable' : `${q.driftMm.toFixed(2)} mm`} · Peak residual ${q.residualMm === null ? 'Unavailable' : `${q.residualMm.toFixed(2)} mm`}`,
+      swing.axes ? 'Up-axis and target frame confirmed by the operator.' : 'Up-axis and target frame not confirmed; signed metrics are Unavailable.',
+      `Metric tables are sampled at frame ${metricFrame}: ${metricSource}.`,
+      'Event frames are pins set by the operator or unedited guides spaced evenly between them; none is detected from the data.',
+    ],
+    snapshots,
+    sections: reportSections(metricFrame),
+    notes: coachNotes,
+  };
+  show(original);
+  try {
+    downloadBlob(new Blob([buildReportHtml(report)], { type: 'text/html' }), 'player-swing-report.html');
+    exportStatus('Saved player report HTML (print to PDF from the browser).');
+  } catch (error) { exportStatus(`Report failed: ${error.message}`); }
+};
+
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
 if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
+let libraryUpload;
+const mixer = setupMixer();
+const layerControls = setupLayerControls();
+panels.observe($('layerBanner'));
 $('demo').click();
 setupCohort($, stop);
+setupLibrary();

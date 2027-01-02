@@ -8,13 +8,17 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
+from defusedxml.common import DefusedXmlException
 
+from src.shared.python.opensim_parity.osim_xml_reader import (
+    OsimXmlSyntaxError,
+    parse_osim_xml,
+)
 from src.shared.python.opensim_parity.osim_xml_wellformedness_gate import (
     QUARANTINED_BROKEN_OSIM_RELPATHS,
     OsimNumericContractError,
     OsimParityGateError,
     OsimPhysicalInvariantError,
-    OsimQuarantinedAssetError,
     OsimRoleAdmissionError,
     OsimXmlParseError,
     OsimXmlSecurityError,
@@ -74,9 +78,7 @@ def _write_two_body_osim(
     return path
 
 
-def test_ac1_ac2_parse_error_dtd_block_and_anthro_driver_quarantine(
-    tmp_path: Path,
-) -> None:
+def test_ac1_ac2_parse_error_and_dtd_block_still_fail_closed(tmp_path: Path) -> None:
     broken = tmp_path / "truncated.osim"
     broken.write_text('<?xml version="1.0"?><OpenSimDocument><Model>', encoding="utf-8")
     with pytest.raises(OsimXmlParseError) as exc_info:
@@ -92,23 +94,6 @@ def test_ac1_ac2_parse_error_dtd_block_and_anthro_driver_quarantine(
     )
     with pytest.raises(OsimXmlSecurityError):
         inspect_osim_xml_model(xxe)
-
-    quarantined_rel = next(iter(QUARANTINED_BROKEN_OSIM_RELPATHS))
-    fake_repo_file = tmp_path / quarantined_rel
-    fake_repo_file.parent.mkdir(parents=True, exist_ok=True)
-    _write_two_body_osim(fake_repo_file)
-    with pytest.raises(OsimQuarantinedAssetError):
-        admit_osim_model_for_role(
-            fake_repo_file,
-            role="track_a_canonical_v2",
-            repo_root=tmp_path,
-        )
-
-    repo_root = Path(__file__).resolve().parents[3]
-    live_quarantined = repo_root / quarantined_rel
-    if live_quarantined.is_file():
-        with pytest.raises(OsimXmlParseError):
-            inspect_osim_xml_model(live_quarantined)
 
 
 def test_ac3_y_up_to_z_up_float64_transform_and_inertia_spd_triangle(
@@ -186,19 +171,33 @@ def test_ac5_pre_coercion_bool_nan_inf_rejected(tmp_path: Path) -> None:
         inspect_osim_xml_model(nan_osim)
 
 
-def test_gate_parses_via_defusedxml_not_stdlib_elementtree() -> None:
-    """Merge-group Semgrep blocks stdlib ET (use-defused-xml); parse defused."""
+def test_gate_and_reader_parse_via_defusedxml_not_stdlib_xml() -> None:
+    """Merge-group Semgrep blocks stdlib xml (use-defused-xml); parse defused."""
+    root = Path(__file__).resolve().parents[3]
     gate_source = (
-        Path(__file__).resolve().parents[3]
-        / "src/shared/python/opensim_parity/osim_xml_wellformedness_gate.py"
+        root / "src/shared/python/opensim_parity/osim_xml_wellformedness_gate.py"
     ).read_text(encoding="utf-8")
+    reader_source = (
+        root / "src/shared/python/opensim_parity/osim_xml_reader.py"
+    ).read_text(encoding="utf-8")
+    for name, source in (("gate", gate_source), ("reader", reader_source)):
+        _check(
+            "import xml.etree.ElementTree" not in source
+            and "from xml." not in source
+            and "from xml import" not in source,
+            f"{name} must not import stdlib xml modules (Semgrep blocking)",
+        )
     _check(
-        "import xml.etree.ElementTree" not in gate_source,
-        "Gate must not import stdlib xml.etree.ElementTree (Semgrep blocking)",
+        "parse_osim_xml" in gate_source,
+        "Gate must parse through the shared scoped-tag reader",
     )
     _check(
-        "defusedxml.ElementTree" in gate_source,
-        "Gate must parse via defusedxml.ElementTree",
+        "defusedxml.expatbuilder" in reader_source,
+        "Reader must parse via defusedxml.expatbuilder",
+    )
+    _check(
+        "defusedxml.ElementTree" in reader_source,
+        "Reader must expose defusedxml ElementTree elements",
     )
 
 
@@ -238,15 +237,106 @@ def test_z_up_source_is_kept_and_unsupported_gravity_is_refused(
             inspect_osim_xml_model(bad)
 
 
-def test_malformed_generated_iron7_asset_is_quarantined(tmp_path: Path) -> None:
-    rel = "src/engines/physics_engines/opensim/models/generated/"
-    rel += "full_body_anthro_iron7.osim"
-    _check(rel in QUARANTINED_BROKEN_OSIM_RELPATHS, "iron7 must be quarantined")
-    fake = tmp_path / rel
-    fake.parent.mkdir(parents=True, exist_ok=True)
-    _write_two_body_osim(fake)
-    with pytest.raises(OsimQuarantinedAssetError):
-        admit_osim_model_for_role(fake, role="track_a_canonical_v2", repo_root=tmp_path)
+def _write_scoped_tag_osim(path: Path) -> Path:
+    """Write a synthetic model carrying an OpenSim C++ scoped tag."""
+    text = _write_two_body_osim(path).read_text(encoding="utf-8")
+    scoped = (
+        '<HuntCrossleyForce::ContactParametersSet name="floor_contact">'
+        "<objects/></HuntCrossleyForce::ContactParametersSet>"
+    )
+    path.write_text(
+        text.replace(
+            "<ForceSet><objects></objects></ForceSet>",
+            f"<ForceSet><objects>{scoped}</objects></ForceSet>",
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_scoped_tag_model_parses_and_admitted_while_broken_and_dtd_fail(
+    tmp_path: Path,
+) -> None:
+    scoped = _write_scoped_tag_osim(tmp_path / "scoped.osim")
+    summary = inspect_osim_xml_model(scoped)
+    _check(
+        (summary.body_count, summary.coordinate_count, summary.muscle_count)
+        == (2, 2, 0),
+        "Scoped-tag model structure mismatch",
+    )
+    receipt = admit_osim_model_for_role(scoped, role="track_a_canonical_v2")
+    _check(receipt.admitted is True, "Scoped-tag model must be admitted")
+
+    broken = tmp_path / "broken_scoped.osim"
+    broken.write_text(
+        scoped.read_text(encoding="utf-8").rsplit("</OpenSimDocument>", 1)[0],
+        encoding="utf-8",
+    )
+    with pytest.raises(OsimXmlParseError) as exc_info:
+        inspect_osim_xml_model(broken)
+    _check(
+        exc_info.value.line >= 1 and exc_info.value.column >= 1,
+        "Truly broken scoped-tag XML must still fail with diagnostics",
+    )
+
+    dtd_scoped = tmp_path / "dtd_scoped.osim"
+    dtd_scoped.write_text(
+        '<?xml version="1.0"?><!DOCTYPE OpenSimDocument>'
+        '<OpenSimDocument><Model name="m">'
+        "<gravity>0 0 -9.80665</gravity>"
+        "<HuntCrossleyForce::ContactParametersSet/></Model></OpenSimDocument>",
+        encoding="utf-8",
+    )
+    with pytest.raises(OsimXmlSecurityError):
+        inspect_osim_xml_model(dtd_scoped)
+
+
+def test_shared_scoped_tag_reader_keeps_defused_guards() -> None:
+    root = parse_osim_xml(
+        "<OpenSimDocument><HuntCrossleyForce::ContactParametersSet/></OpenSimDocument>"
+    )
+    _check(
+        root[0].tag == "HuntCrossleyForce::ContactParametersSet",
+        "Reader must preserve scoped tag names verbatim",
+    )
+    with pytest.raises(DefusedXmlException):
+        parse_osim_xml('<?xml version="1.0"?><!DOCTYPE x><OpenSimDocument/>')
+    with pytest.raises(OsimXmlSyntaxError) as exc_info:
+        parse_osim_xml("<OpenSimDocument>")
+    _check(
+        exc_info.value.line == 1 and (exc_info.value.column or 0) >= 1,
+        "Reader syntax errors must carry line/column",
+    )
+
+
+def test_generated_scoped_tag_models_are_admitted_and_quarantine_empty() -> None:
+    _check(
+        len(QUARANTINED_BROKEN_OSIM_RELPATHS) == 0,
+        "False-positive quarantine list must be empty",
+    )
+    for name in ("full_body_anthro_driver.osim", "full_body_anthro_iron7.osim"):
+        path = _MODELS / "generated" / name
+        if not path.is_file():
+            pytest.skip(f"{name} is not in this checkout")
+        summary = inspect_osim_xml_model(path)
+        _check(
+            (summary.body_count, summary.coordinate_count, summary.muscle_count)
+            == (24, 44, 0),
+            f"{name}: unexpected structure {summary.body_count}/"
+            f"{summary.coordinate_count}/{summary.muscle_count}",
+        )
+        _check(summary.total_mass_kg > 0.0, f"{name}: total mass must be positive")
+        receipt = admit_osim_model_for_role(
+            path, role="track_a_canonical_v2", repo_root=_REPO_ROOT
+        )
+        _check(
+            receipt.admitted is True and receipt.body_count == 24,
+            f"{name} must be admitted for Track A",
+        )
+        _check(
+            verify_admission_receipt_sha256(receipt) is True,
+            f"{name}: admission receipt must verify",
+        )
 
 
 def test_huge_ints_and_unhashable_role_raise_the_contract_errors(

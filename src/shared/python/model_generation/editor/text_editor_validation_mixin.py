@@ -7,8 +7,9 @@ single-responsibility adherence.
 from __future__ import annotations
 
 import logging
+import math
 import re
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml -- type annotations and tostring only; parsing uses defusedxml
 from typing import TYPE_CHECKING
 
 import defusedxml.ElementTree as DefusedET
@@ -218,7 +219,17 @@ class URDFValidationMixin:
             )
             return
 
-        if mass_val < 0:
+        if not math.isfinite(mass_val):
+            messages.append(
+                ValidationMessage(
+                    severity=ValidationSeverity.ERROR,
+                    line=self._find_element_line(mass_elem),
+                    column=0,
+                    message=f"Non-finite mass value: '{mass}'",
+                    element=name,
+                )
+            )
+        elif mass_val < 0:
             messages.append(
                 ValidationMessage(
                     severity=ValidationSeverity.ERROR,
@@ -334,7 +345,17 @@ class URDFValidationMixin:
                 )
             else:
                 link_name = ref_elem.get("link")
-                if link_name and link_name not in links:
+                if not link_name:
+                    messages.append(
+                        ValidationMessage(
+                            severity=ValidationSeverity.ERROR,
+                            line=self._find_element_line(ref_elem),
+                            column=0,
+                            message=(f"Joint {role} element missing 'link' attribute"),
+                            element=name,
+                        )
+                    )
+                elif link_name not in links:
                     messages.append(
                         ValidationMessage(
                             severity=ValidationSeverity.ERROR,

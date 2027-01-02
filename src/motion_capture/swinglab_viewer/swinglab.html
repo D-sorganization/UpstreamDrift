@@ -83,6 +83,12 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #rotation summary{padding:12px 0;min-height:44px;color:#93dfd1;font-weight:600}#rotation .row{gap:6px}
 #rotation label{display:grid;gap:3px;flex:1;min-width:0;font-size:12px;color:#bcd2df}
 #rotation input,#rotation select{width:100%;min-width:0;min-height:44px;padding:6px;border-radius:6px;background:#0f1a21;border:1px solid #446070;color:#fff;font:16px system-ui}
+#export{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}#export[open]{width:314px}
+#export summary{color:#93dfd1;font-weight:600;padding:12px 14px;min-height:44px}#exportSetup{padding:0 14px 12px}
+#exportSetup label{display:grid;gap:3px;font-size:12px;color:#bcd2df;margin:0 0 8px}#exportSetup :is(input,select){width:100%;min-width:0;min-height:44px;padding:6px;border-radius:6px;background:#0f1a21;border:1px solid #446070;color:#fff;font:14px system-ui}
+#exportSetup .row{gap:6px}#exportSetup button{margin:4px 0}#exportStatus{display:block;color:#bcd2df;overflow-wrap:anywhere}
+/* On a wide window the closed titles tighten beside an open panel, which keeps its full height. */
+@media(min-width:721px){#views:has(>details[open])>details:not([open]){min-height:36px}#views:has(>details[open])>details:not([open])>summary{min-height:34px;padding-block:7px}}
 #readings{margin:10px 0 12px;overflow-wrap:anywhere}#readings strong{color:#7fd6c2}#readings small{color:#a9bcc4}#angle{margin-left:10px}
 #axial,#peaks{display:block;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums}#peaks{color:#bcd2df}
 @media(max-width:580px){
@@ -91,10 +97,11 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
 }
 @media(max-width:720px){
- body:has(:is(#delivery,#events,#metrics,#rotation,#coach)[open]) :is(#cameras,#drawer,#tools){display:none}
+ body:has(:is(#delivery,#events,#metrics,#rotation,#export,#coach)[open]) :is(#cameras,#drawer,#tools){display:none}
  body:has(#inspector[open]) :is(#cameras,#drawer,#frameRow){display:none}
- /* With every panel closed, five titles fit above the tools; a wider font scrolls them. */
- #views:not(:has(>details[open])){overflow-y:auto}
+ /* With every panel closed the titles fit above the tools, the last two sharing a row; a wider font scrolls them. */
+ body:not(.compact) #views:not(:has(>details[open])){display:grid;grid-template-columns:auto auto;grid-auto-rows:max-content;justify-content:start;align-content:start;justify-items:start;gap:4px;overflow-y:auto;flex-shrink:0;max-width:calc(100% - 92px)}
+ body:not(.compact) #views:not(:has(>details[open]))>:not(#rotation,#export){grid-column:1/-1}
  #views>details:not([open]){flex-shrink:0}
  #views>details:not([open])>summary{padding-block:4px;line-height:1.25;align-content:center}
  #views>#coach:not([open]){position:absolute;right:14px;top:58px} /* Under Traces, where there is room. */
@@ -102,7 +109,7 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
  /* One panel at a time: the closed ones give it their room, and the swing keeps 260px. */
  #views:has(>details[open])>details:not([open]){display:none}
  #side:has(#views>details[open])>#views{flex:1}
- :is(#delivery,#events,#metrics,#rotation)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
+ :is(#delivery,#events,#metrics,#rotation,#export)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
  #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px}#checks p{margin:1px 0}
  #checks .row{gap:4px}#checks :is(select,button){padding:6px}
  #inspector summary{position:sticky;top:0;padding:10px 14px;background:#14232c}
@@ -131,6 +138,60 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 #bands{width:100%;height:190px;display:block}#phase{width:100%;accent-color:#7fd6c2}
 #ranking{padding-left:24px;margin-bottom:0}#ranking li{padding:5px;border-top:1px solid #38505d}
 #ranking li::marker,#estimate{color:#7fd6c2}dialog button,dialog select,#compare{min-height:44px}
+#layerDialog{width:min(460px,95vw)}#layerDialog label,#layerDialog select,#layerDialog small,#layerClock{display:block}
+#layerDialog select{width:100%;margin:3px 0 14px}#takeList{padding-left:22px}#takeList button{width:100%;text-align:left;margin:2px 0}
+#layerDialog small{margin-top:8px;color:#bfd1dc}#layerGate,#layerNotice{color:#83ddc8}#layerGate[data-failed=true],#layerError{color:#ffb590}
+#layerBanner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:7px 14px;background:#14232cf5;color:#e6eef0;font-size:13px}
+#layerBanner label{color:#ffc3df}#layerBanner[hidden],.replaying :is(#views details,#frameRow,#layers,#compare),.replaying #side #coachCues{display:none}
+#layerClock{font-size:12px}#layerBanner button{padding:4px 8px}#layerBanner .row{gap:5px}
+@media(max-width:720px){
+ body:has(#inspector[open]) #tools :is(#layers,#compare,#cohortOpen){display:none}
+ #tools{gap:4px;padding:4px 8px;font-size:12px}#tools :is(button,select){padding-inline:5px;font-size:12px}
+ #frameRow{gap:4px}#warnings{font-size:11px}#tools #status{font-size:11px}#tools :is(#gap,#layers,#compare){font-size:13px;padding:6px}
+ .replaying #cameras{display:none}.replaying #drawer:not([open]){width:auto;padding:4px 9px}
+ #layerBanner{padding:6px 9px;font-size:12px}#layerBanner button{padding:4px 6px}}
+#mixHead,#mixDeck,.replaying #mix,.mixing :is(header,#tools,#side>*,#mix,#toggle){display:none}
+.mixing #mixHead,.mixing #mixDeck{display:flex;color:#ecf5f7;background:#112630;padding:12px clamp(12px,3vw,42px);gap:10px}
+.mixing #mixHead{align-items:center;flex-wrap:wrap;border-bottom:1px solid #294552}
+.mixBrand{font-weight:750;font-size:21px;letter-spacing:-.6px;margin-right:auto}
+.mixBrand span,#bodyValue{color:#6aebce}
+.mixBrand small{font-size:12px;letter-spacing:.2px;margin-left:8px;color:#c5dade;font-weight:500}
+.mixing #mixDeck{flex-direction:column;border-top:1px solid #2f505f;gap:3px}
+.mixOptions,#mixDeck>label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.mixOptions label{display:flex;align-items:center;min-height:40px;gap:5px}
+#mixMethod{flex:1;color:#becfd6;font-size:12px}
+#mixDeck>label{font-weight:650;color:#6aebce}
+#mixDeck>label:last-child,#armValue{color:#ffbd78}
+#mixDeck output{width:5ch;text-align:right;font:14px monospace}
+#mixDeck input[type=range]{flex:1;min-width:80px;min-height:38px;margin:0;touch-action:none;accent-color:currentColor;color:inherit}
+.mixing #bar{padding-inline:clamp(12px,3vw,42px)}
+.mixing #play,#mix{background:#72e4cc;color:#0b2728;font-weight:700}
+@media(max-width:700px){
+ #bar{padding-inline:6px;column-gap:4px}
+ #bar button{padding-inline:6px;min-width:36px}
+ #time{font-variant-numeric:tabular-nums;font-size:12px}
+ .mixOptions{gap:4px}.mixOptions strong{display:none}
+ #mixMethod{flex-basis:100%}
+ .mixing :is(button,select){font-size:13px;padding:6px 8px;min-height:42px}
+ .mixing #mixHead,.mixing #mixDeck{padding:6px 10px}
+ .mixBrand{font-size:18px}
+}
+#libraryRow,#phaseRow{flex:1 0 100%;display:flex;align-items:center;gap:8px}
+#libraryRow label{display:flex;align-items:center;gap:7px;color:#9bb5c5;font-size:12px}
+#libraryRow select{color:#eefaff;min-width:0;max-width:100%}
+#libraryRow label:first-child{color:#6aebce}#libraryRow label:nth-child(2){color:#ffabd8}
+#phaseRow button{background:transparent;color:#e1eff2;min-height:32px;padding:4px 10px;border-radius:18px}
+#libraryStatus{font-size:12px;color:#c4d6e0;margin-left:auto}
+@media(max-width:760px){
+ .mixing #mixHead{gap:5px}
+ .mixBrand small{display:block;margin:0}
+ #libraryRow{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+ #libraryRow label{display:grid;gap:0;min-width:0}
+ #libraryRow select{width:100%}
+ #phaseRow{flex-wrap:wrap;gap:4px}
+ #phaseRow button{flex:1;padding:4px}
+ #libraryStatus{margin:0;font-size:11px;max-height:32px;overflow:auto;flex-basis:100%}
+}
 </style>
 </head>
 <body>
@@ -152,8 +213,26 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <p><small id="provenance"></small></p>
 </div></dialog>
 <div id="hud">
-<header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
+<section id="mixHead" aria-label="Swing workspace">
+<div class="mixBrand">Swing<span>Lab</span> <small>Kinematic replay</small></div>
+<button id="openSwing">Open swing</button>
+<button id="closeMix">Analysis</button>
+<div id="libraryRow">
+<label>Swing<select id="primarySwing"></select></label>
+<label>Reference<select id="referenceSwing"></select></label>
+<label>View<select id="layout"><option value="solo">Solo</option><option value="overlay">Overlay</option><option value="split">Side by side</option></select></label>
+<label>Camera<select id="mixCamera"><option>Home</option><option>Face-On</option><option>DTL</option><option>Overhead</option></select></label>
+</div>
+<div id="phaseRow"><button id="phaseAddress">Address</button><button id="phaseTop">Top</button><button id="phaseImpact">Impact</button><button id="phaseFinish">Finish</button><span id="libraryStatus" role="status"></span></div>
+</section>
+
+<header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3,.c3d" hidden><button id="open" title="Open RW3 or C3D">Open file</button></header>
 <p id="error" role="alert"></p>
+<section id="layerBanner" hidden aria-label="Kinematic replay">
+<div><strong id="layerNotice"></strong> · <span id="layerMethod"></span><output id="layerClock"></output></div>
+<div class="row"><label><input id="sourceGhost" type="checkbox" checked> Source ghost</label>
+<button id="editTakes">Takes</button><button id="exportLayers">Export JSON</button><button id="exitLayers">Exit replay</button></div>
+</section>
 <div id="side"><div id="views"><nav id="cameras" class="row" aria-label="Camera"></nav>
 <details id="delivery" name="panel">
 <summary>Club delivery</summary>
@@ -223,6 +302,18 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <div id="readings"><strong>Spine-Axis X-Factor</strong><span id="angle"></span> <small>· Derived</small>
 <output id="axial"></output><div id="peaks"></div></div>
 </details>
+<details id="export" name="panel">
+<summary>Export</summary>
+<div id="exportSetup">
+<label>Player name<input id="reportPlayer" type="text" autocomplete="off"></label>
+<div class="row"><button id="pngExport">Save frame PNG</button><button id="reportExport">Download player report</button></div>
+<label>Video speed<select id="videoSpeed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
+<div class="row"><button id="videoExport">Record swing video</button><button id="videoCancel" hidden>Cancel video</button></div>
+<label>Coach note<input id="noteText" type="text" autocomplete="off"></label>
+<button id="addNote">Add note at current frame</button>
+<output id="exportStatus" role="status"></output>
+</div>
+</details>
 <details id="coach" name="panel">
 <summary>Coaching</summary>
 <div id="coachTools"><div class="row">
@@ -255,12 +346,33 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <span aria-live="polite">Validation Inspector · <span id="warnings"></span></span></div>
 <button id="explore">Cohort</button>
 <label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
-<button id="gap">Next gap</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden><label>Rail <select id="joint"></select></label>
+<button id="gap">Next gap</button><button id="layers">Motion Layers</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden><label>Rail <select id="joint"></select></label>
 <small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>
+<section id="mixDeck" aria-label="Motion isolation">
+<div class="mixOptions"><strong>Motion layers</strong><span id="mixMethod" role="status"></span>
+<label><input id="linkClocks" type="checkbox" checked> Link</label>
+<select id="isolate" aria-label="Show parts"><option value="both">Full body</option><option value="body">Body only</option><option value="arms">Arms only</option></select>
+<button id="resetClocks">Reset</button><button id="savePose">Save pose</button></div>
+<label for="bodyClock">Body <input id="bodyClock" type="range" min="0"><output id="bodyValue"></output></label>
+<label for="armClock">Arms <input id="armClock" type="range" min="0"><output id="armValue"></output></label>
+</section>
 <footer id="bar" class="row"><button id="play">Play</button><button id="back" aria-label="Previous frame">◀</button><button id="forward" aria-label="Next frame">▶</button>
-<div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div><output id="time"></output><button id="toggle" aria-expanded="true" aria-controls="head tools side">Hide controls</button></footer>
+<div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div><output id="time"></output><button id="mix">Mix</button><button id="toggle" aria-expanded="true" aria-controls="head tools side">Hide controls</button></footer>
 </div>
 <div id="hover" hidden></div>
+<dialog id="layerDialog" aria-labelledby="layerTitle">
+<div class="row"><h2 id="layerTitle">Motion Layers</h2><button id="closeLayers">Close</button></div>
+<p id="layerGate"></p>
+<p>Replay includes the shoulder girdle with the arms. Ground, ball, body and marker grip are not checked.</p>
+<label>Preset<select id="layerPreset"></select></label>
+<label>Freeze at<select id="freezeAt"></select></label>
+<div class="row"><button id="addTake">Add take</button><button id="undoTake">Undo last take</button></div>
+<ol id="takeList" aria-label="Replay takes"></ol>
+<input id="layerFile" type="file" accept=".json" hidden>
+<button id="importLayers">Load v1 clocks</button>
+<small>Use the matching capture and motion-layers/v1 JSON. The viewer applies the clocks to this recording. Joint coordinates stay in the file.</small>
+<p id="layerError" role="alert"></p>
+</dialog>
 <dialog id="comparison" aria-labelledby="comparisonTitle">
 <div class="row"><h2 id="comparisonTitle">Swing variability</h2><button id="closeProfile">Close</button></div>
 <p id="estimate"></p><select id="metric" aria-label="Comparison metric"></select>

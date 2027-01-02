@@ -97,9 +97,9 @@ def test_swing_fixture_reproduces_exact_issue_14763_violations() -> None:
     q = np.load(FIXTURES / "swing_q_driver.npz")["q"]
     assert q.shape == (908, len(spec["coordinate_order"]))
 
-    # Evidence-based ranges (#14795); pre-A19 baseline checked with nominal dict
-    assert module.HUMAN_RANGES_DEG["RWInputY"] == (-80.0, 80.0)
-    assert module.HUMAN_RANGES_DEG["RWInputX"] == (-60.0, 45.0)
+    # Audit-derived wrists (#18297); pre-A19 baseline checked with nominal dict
+    assert module.HUMAN_RANGES_DEG["RWInputY"] == (-77.85, 66.04)
+    assert module.HUMAN_RANGES_DEG["RWInputX"] == (-35.0, 20.0)
     assert module.HUMAN_RANGES_DEG["RScapInputX"] == (-35.0, 20.0)
     nominal = dict(module.HUMAN_RANGES_DEG)
     nominal.update(
@@ -147,6 +147,8 @@ def test_cause_decomposition_underlying_capture_had_zero_trail_wrist_violations(
     - RWInputY: min -61.92 deg, max +63.85 deg (within [-70.0, 70.0]) -> 0 violations
     - RWInputX: min -29.06 deg, max +23.76 deg (within [-40.0, 25.0]) -> 0 violations
 
+    Against the audit-derived box (#18297) the radial peak is 3.76 deg outside.
+
     The capture spec (full_body_spec_anthro_driver_capture.json) used distinct L and R
     rotations fitted to the golfer's hands (dorsal separation 10.13 deg).
     """
@@ -161,10 +163,14 @@ def test_cause_decomposition_underlying_capture_had_zero_trail_wrist_violations(
     assert grip_rot["R"] == [9.769, 52.918, 83.914]
 
     # Check the documented capture bounds against HUMAN_RANGES_DEG
+    excess = {}
     for coord, (c_min, c_max) in PRE_A2_TRAIL_WRIST_BOUNDS_DEG.items():
         lo, hi = module.HUMAN_RANGES_DEG[coord]
-        assert lo <= c_min <= hi, f"{coord} min {c_min} outside range [{lo}, {hi}]"
-        assert lo <= c_max <= hi, f"{coord} max {c_max} outside range [{lo}, {hi}]"
+        excess[coord] = (max(0.0, lo - c_min), max(0.0, c_max - hi))
+    assert excess == {
+        "RWInputY": (0.0, 0.0),
+        "RWInputX": (0.0, pytest.approx(3.76)),
+    }
 
 
 def test_cause_decomposition_a2_grip_offset_induced_wrist_excursions() -> None:
@@ -217,10 +223,10 @@ def test_g2_trail_grip_options_recount_and_comparison() -> None:
     )
     assert delta_frames == 271  # 691 -> 420 frames
 
-    # Verify evidence-based ranges (#14795)
+    # Both hands carry the audit-derived wrist box (#18297)
     for coord in ("RWInputY", "RWInputX", "LWInputY", "LWInputX"):
         lo, hi = module.HUMAN_RANGES_DEG[coord]
-        assert (lo, hi) == ((-80.0, 80.0) if coord.endswith("Y") else (-60.0, 45.0))
+        assert (lo, hi) == ((-77.85, 66.04) if coord.endswith("Y") else (-35.0, 20.0))
 
 
 def test_club_face_fixture_documentation_and_rom_characterisation() -> None:

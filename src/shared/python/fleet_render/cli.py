@@ -2,11 +2,11 @@
 
 import json
 import logging
-
 import re
 import sys
 from collections.abc import Mapping, Sequence
 from contextlib import redirect_stdout
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +21,18 @@ from .adapters import (
     RenderBackendAdapter,
     RenderCrashError,
     RenderRequest,
+    RenderResult,
     ValidatedRenderConfig,
     resolve_backend_adapter,
 )
+from .preset_registry import (
+    PROJECT_ROOT,
+    LegacyBaseline,
+    Preset,
+    load_registry,
+    read_json,
+)
+from .qc import Record, read_quarantine, write_receipt
 
 EXIT_PASS = 0
 EXIT_INPUT_SCHEMA = InputSchemaError.exit_code
@@ -91,14 +100,9 @@ def validate_render_config(config: Mapping[str, Any]) -> ValidatedRenderConfig:
     )
 
 
-def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise InputSchemaError("Duplicate keys")
-    return fields
-
-
-def _request(args: Sequence[str]) -> RenderRequest:
+def _request(
+    args: Sequence[str], registry_root: Path, legacy_baseline: LegacyBaseline
+) -> tuple[RenderRequest, Preset]:
     if (
         len(args) not in (4, 6)
         or args[0] != "run"
@@ -113,22 +117,18 @@ def _request(args: Sequence[str]) -> RenderRequest:
         or options.keys() - {"--config", "--backend"}
     ):
         raise InputSchemaError("Invalid options")
-    try:
-        raw = json.loads(
-            Path(options["--config"]).read_text(encoding="utf-8"),
-            object_pairs_hook=_unique,
-        )
-    except (OSError, ValueError, RecursionError) as exc:
-        raise InputSchemaError("Unreadable config") from exc
-    config = validate_render_config(raw)
+    config = validate_render_config(read_json(Path(options["--config"])))
     if options.get("--backend", config.backend) != config.backend:
         raise InputSchemaError("Backend override")
-    return RenderRequest(preset, commit, config.backend, config)
+    registry = load_registry(registry_root, legacy_baseline=legacy_baseline)
+    entry = registry.resolve(preset)
+    script = registry.root / entry.script_path
+    return RenderRequest(preset, commit, config.backend, config, script), entry
 
 
 def _dispatch(
     request: RenderRequest, registry: Mapping[str, RenderBackendAdapter]
-) -> list[str]:
+) -> RenderResult:
     adapter = resolve_backend_adapter(request.backend, registry)
     try:
         adapter.check_environment()
@@ -146,13 +146,60 @@ def _dispatch(
             path.split("/")
         ):
             raise RenderCrashError("Invalid artifact path")
-    return sorted(result.artifacts)
+    return result
+
+
+def _gate(
+    entry: Preset,
+    commit: str,
+    result: RenderResult,
+    profiles: Mapping[str, Record] | None,
+    directory: Path | None,
+) -> None:
+    """Publish artifacts only after checking independent host expectations."""
+    observed = result.measurements
+    if (
+        not observed
+        or not profiles
+        or entry.qc_profile not in profiles
+        or directory is None
+    ):
+        raise QcGateError("Missing render evidence or pinned profile")
+    revision = observed.get("commit")
+    if not isinstance(revision, str) or not revision.startswith(commit):
+        raise QcGateError("Measurement commit mismatch")
+    profile = dict(profiles[entry.qc_profile])
+    profile.update(
+        preset_id=entry.preset_id,
+        status=entry.status,
+        qc_profile=entry.qc_profile,
+        asset_locks=entry.asset_locks,
+        dependency_locks=entry.dependency_locks,
+    )
+    try:
+        receipt = write_receipt(
+            directory,
+            profile,
+            observed,
+            today=datetime.now(UTC).date(),
+            quarantine_until=read_quarantine(directory, entry.preset_id),
+        )
+    except (OSError, ValueError) as exc:
+        raise QcGateError("Invalid QC evidence") from exc
+    if "stale_lock" in receipt["failures"]:
+        raise EnvDriftError("Stale render locks")
+    if receipt["status"] != "pass" or receipt["effective_status"] == "glitchy":
+        raise QcGateError("Geometry or quarantine gate failed")
 
 
 def main(
     argv: Sequence[str] | None = None,
     *,
     adapter_registry: Mapping[str, RenderBackendAdapter] | None = None,
+    registry_root: Path = PROJECT_ROOT,
+    qc_profiles: Mapping[str, Record] | None = None,
+    receipt_dir: Path | None = None,
+    legacy_baseline: LegacyBaseline = frozenset(),
 ) -> int:
     """Run the fleet-render CLI, emit one canonical JSON receipt, and return exit code."""
     payload: dict[str, Any] = {
@@ -167,13 +214,30 @@ def main(
         "exit_code": EXIT_PASS,
     }
     try:
-        request = _request(sys.argv[1:] if argv is None else argv)
-        payload.update(
-            preset=request.preset, commit=request.commit, backend=request.backend
-        )
-        registry = DEFAULT_ADAPTERS if adapter_registry is None else adapter_registry
-        with redirect_stdout(sys.stderr):
-            payload.update(artifacts=_dispatch(request, registry), status="pass")
+        args = sys.argv[1:] if argv is None else argv
+        if args and args[0] == "flex":
+            from .flex_overlay import render_overlay
+
+            if len(args) != 6 or args[2] != "--config" or args[4] != "--output":
+                raise InputSchemaError(
+                    "Expected flex preset@commit --config FILE --output DIR"
+                )
+            preset, commit = parse_target_spec(args[1])
+            payload.update(preset=preset, commit=commit, backend="flex")
+            raw = read_json(Path(args[3]))
+            payload.update(artifacts=render_overlay(raw, Path(args[5])), status="pass")
+        else:
+            request, entry = _request(args, registry_root, legacy_baseline)
+            payload.update(
+                preset=request.preset, commit=request.commit, backend=request.backend
+            )
+            registry = (
+                DEFAULT_ADAPTERS if adapter_registry is None else adapter_registry
+            )
+            with redirect_stdout(sys.stderr):
+                result = _dispatch(request, registry)
+                _gate(entry, request.commit, result, qc_profiles, receipt_dir)
+                payload.update(artifacts=sorted(result.artifacts), status="pass")
     except Exception as exc:
         error = (
             exc

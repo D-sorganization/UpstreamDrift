@@ -31,11 +31,29 @@ def test_every_wrist_and_scapula_axis_has_a_cited_range() -> None:
     for rom in WRIST_SCAPULA_ROM.values():
         assert rom.lower_deg < rom.upper_deg and rom.sources and rom.motion
         assert all(len(s) > 20 for s in rom.sources)
-        if rom.capture_observed is not None:
-            c_lo, c_hi = rom.capture_observed
-            assert rom.lower_deg <= c_lo and rom.upper_deg >= c_hi
         if rom.margin_deg is not None:
             assert rom.margin_deg > 0.0
+
+
+def test_earlier_capture_extremes_outside_the_range_are_reported() -> None:
+    """The observed extremes stay as recorded; the table says where they exceed.
+
+    They predate the #18390 wrist zero, so an excess may be a zero error as
+    well as a bend: it is reported, never clipped or widened for (#18297).
+    """
+    excess = {
+        name: rom.capture_excess_deg
+        for name, rom in WRIST_SCAPULA_ROM.items()
+        if any(rom.capture_excess_deg)
+    }
+    assert excess == {
+        "LWInputX": pytest.approx((14.4, 20.1)),
+        "RWInputX": pytest.approx((18.4, 0.0)),
+    }
+    assert WRIST_SCAPULA_ROM["LWInputX"].capture_observed == (-49.4, 40.1)
+    assert WRIST_SCAPULA_ROM["RWInputX"].capture_observed == (-53.4, 12.8)
+    assert WRIST_SCAPULA_ROM["RWInputY"].capture_observed == (-74.4, 49.3)
+    assert WRIST_SCAPULA_ROM["LScapInputX"].capture_excess_deg == (0.0, 0.0)
 
 
 def test_range_of_motion_table_reads_the_cited_wrist_scapula_ranges() -> None:
@@ -55,7 +73,7 @@ def test_spec_coordinate_ranges_match_cited_wrist_scapula_table() -> None:
 
 def test_wrist_scapula_range_rad_is_precondition_checked() -> None:
     rad = wrist_scapula_range_rad
-    assert rad("RWInputX") == (pytest.approx(-1.04719755), pytest.approx(0.78539816))
+    assert rad("RWInputX") == (pytest.approx(-0.61086524), pytest.approx(0.34906585))
     with pytest.raises(PreconditionError):
         rad("NotACoordinate")
 
@@ -149,5 +167,8 @@ def test_option_c_address_reachability_improvement() -> None:
     assert vals_legacy["RWInputY"] == pytest.approx(-70.0, abs=0.1)
 
     err_evidence, vals_evidence = solve(range_of_motion.HUMAN_RANGES_DEG)
-    assert err_evidence < err_legacy and err_evidence == pytest.approx(18.76, abs=0.1)
-    assert -60.0 < vals_evidence["RWInputX"] < 45.0
+    # 18.76 mm under the #14795 wrist box; the audit-derived box (#18297) costs
+    # 1.55 mm, and both trail wrist coordinates now stop at it.
+    assert err_evidence < err_legacy and err_evidence == pytest.approx(20.31, abs=0.1)
+    assert vals_evidence["RWInputX"] == pytest.approx(20.0, abs=0.1)
+    assert vals_evidence["RWInputY"] == pytest.approx(-77.85, abs=0.1)

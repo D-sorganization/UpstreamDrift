@@ -11,15 +11,16 @@ every ``DBC_LEVEL``.
 
 from __future__ import annotations
 
-import importlib
 import importlib.util
 from types import ModuleType
-from typing import Any
 
-from src.shared.python.contracts import ensure
+from src.shared.python.engine_core.opensim_runtime import import_opensim
+
+from .muscle_abi import parse_opensim_version
+from .osim46_plugin_contract import OPENSIM_46_MAJOR, OPENSIM_46_MINOR
 
 OPENSIM_IMPORT_NAME = "opensim"
-OPENSIM_46_SERIES = "4.6"
+OPENSIM_46_SERIES = f"{OPENSIM_46_MAJOR}.{OPENSIM_46_MINOR}"
 
 
 class OpenSimGuardError(RuntimeError):
@@ -44,42 +45,49 @@ def is_opensim_available() -> bool:
     return importlib.util.find_spec(OPENSIM_IMPORT_NAME) is not None
 
 
+def _resolve_runtime() -> tuple[ModuleType, str]:
+    """Read the version on the exact module returned by the shared SDK loader."""
+    try:
+        module = import_opensim()
+    except ImportError as exc:
+        raise OpenSimUnavailableError(f"cannot import opensim: {exc}") from exc
+    get_version = getattr(module, "GetVersion", None)
+    if not callable(get_version):
+        raise OpenSimVersionError("opensim must expose GetVersion()")
+    try:
+        version = get_version()
+    except (RuntimeError, TypeError, ValueError) as exc:
+        raise OpenSimVersionError("opensim.GetVersion() failed") from exc
+    if not isinstance(version, str) or not version.strip():
+        raise OpenSimVersionError("opensim.GetVersion() must return version text")
+    return module, version
+
+
 def opensim_version() -> str:
-    """Return the installed OpenSim version string.
+    """Return the runtime's version text without requiring a specific series.
 
     Raises:
-        OpenSimUnavailableError: If the bindings are not importable.
-        OpenSimVersionError: If the runtime reports no version at all.
+        OpenSimUnavailableError: If the bindings cannot be imported.
+        OpenSimVersionError: If the runtime has no usable version API.
     """
-    if not is_opensim_available():
-        raise OpenSimUnavailableError(
-            "opensim is not installed; the OpenSim engine path is unavailable "
-            "(install the opensim-core 4.6 bindings or run the core_only profile)"
-        )
-    module: Any = importlib.import_module(OPENSIM_IMPORT_NAME)
-    version = str(module.GetVersion())
-    if not version:
-        raise OpenSimVersionError(
-            "opensim.GetVersion() returned an empty version string"
-        )
-    return version
+    return _resolve_runtime()[1]
 
 
 def require_opensim_46() -> ModuleType:
-    """Import and return the OpenSim bindings, admitting the 4.6 series only.
+    """Return the same bindings whose numeric major and minor match OpenSim 4.6.
 
     Raises:
-        OpenSimUnavailableError: If ``opensim`` is missing or blocked.
-        OpenSimVersionError: If the resolved runtime is not OpenSim 4.6.x.
+        OpenSimUnavailableError: If the bindings cannot be imported.
+        OpenSimVersionError: If the runtime cannot establish the required series.
     """
-    version = opensim_version()
-    if not version.startswith(OPENSIM_46_SERIES):
+    module, version = _resolve_runtime()
+    try:
+        major, minor, _ = parse_opensim_version(version)
+    except ValueError as exc:
+        raise OpenSimVersionError(f"invalid opensim version {version!r}") from exc
+    if (major, minor) != (OPENSIM_46_MAJOR, OPENSIM_46_MINOR):
         raise OpenSimVersionError(
-            f"opensim {version} is not supported; this build path binds the "
-            f"unmodified upstream {OPENSIM_46_SERIES} series"
+            f"opensim {version} is not supported by the "
+            f"unmodified upstream {OPENSIM_46_SERIES} build path"
         )
-    module: Any = importlib.import_module(OPENSIM_IMPORT_NAME)
-    ensure(
-        hasattr(module, "GetVersion"), "resolved opensim module must expose GetVersion"
-    )
     return module

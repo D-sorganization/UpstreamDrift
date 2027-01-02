@@ -17,15 +17,16 @@ from defusedxml.common import DefusedXmlException
 
 from src.shared.python.contracts import ContractViolationError
 from src.shared.python.core.physics_constants import GRAVITY_M_S2
+from src.shared.python.opensim_parity.osim_xml_reader import (
+    OsimXmlSyntaxError,
+    parse_osim_xml,
+)
 
 ModelRole = Literal["track_a_canonical_v2", "track_b_rajagopal_80m"]
-_GENERATED_DIR = "src/engines/physics_engines/opensim/models/generated"
-QUARANTINED_BROKEN_OSIM_RELPATHS: frozenset[str] = frozenset(
-    {
-        f"{_GENERATED_DIR}/full_body_anthro_driver.osim",
-        f"{_GENERATED_DIR}/full_body_anthro_iron7.osim",
-    }
-)
+# The generated full_body_anthro_* models carry OpenSim's C++ scoped tags and
+# parse cleanly through osim_xml_reader; the quarantine list stays empty until
+# a genuinely broken asset is proven.
+QUARANTINED_BROKEN_OSIM_RELPATHS: frozenset[str] = frozenset()
 R_UD_FROM_OSIM: np.ndarray = np.array(
     [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]], dtype=np.float64
 )
@@ -235,14 +236,15 @@ def inspect_osim_xml_model(osim_path: Path) -> OsimModelSummaryV1:
     if _DTD_RE.search(raw):
         raise OsimXmlSecurityError(f"Forbidden DTD/ENTITY declaration in {rel}")
     try:
-        root = ET.fromstring(raw.decode("utf-8"))
+        text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise OsimXmlParseError(rel, 1, 1, f"Invalid UTF-8: {exc}") from exc
+    try:
+        root = parse_osim_xml(text)
     except DefusedXmlException as exc:
         raise OsimXmlSecurityError(f"Forbidden XML construct in {rel}: {exc}") from exc
-    except ET.ParseError as exc:
-        ln, col = exc.position or (1, 1)
-        raise OsimXmlParseError(rel, max(1, ln), max(1, col), str(exc)) from exc
+    except OsimXmlSyntaxError as exc:
+        raise OsimXmlParseError(rel, exc.line, exc.column, str(exc)) from exc
     model_el = root if root.tag == "Model" else root.find("Model")
     if model_el is None:
         raise OsimXmlParseError(rel, 1, 1, "Missing <Model> element")

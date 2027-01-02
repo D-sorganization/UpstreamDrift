@@ -11,6 +11,7 @@ import hashlib
 import importlib.machinery
 import sys
 import types
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +86,7 @@ def _fake_runtime(monkeypatch: pytest.MonkeyPatch, version: str) -> types.Module
 def test_tv00_slice_never_eagerly_imports_opensim() -> None:
     """DBC-16346-PRE-03: neither slice-1 module runs a top-level import opensim."""
     for candidate in (opensim_guard, osim46_plugin_contract):
+        assert candidate.__file__ is not None
         tree = ast.parse(Path(candidate.__file__).read_text(encoding="utf-8"))
         names = [
             alias.name if isinstance(node, ast.Import) else str(node.module or "")
@@ -212,3 +214,102 @@ def test_tv08_surviving_46_apis_and_error_hierarchy() -> None:
     assert issubclass(OpenSim46PluginIsolationError, OpenSim46ContractError)
     with pytest.raises(ValueError):
         reject_removed_46_apis(["tropter"])
+
+
+@pytest.mark.parametrize("version", ["4.6", "4.6.0", "4.6-2026-06-22-85aaf64"])
+def test_host_accepts_upstream_series_and_dated_builds(
+    monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    module = _fake_runtime(monkeypatch, version)
+    assert require_opensim_46() is module
+
+
+@pytest.mark.parametrize(
+    "version", ["4.60", "4.61.0", "4.6.1.0", "4.6beta", "4.6.", " "]
+)
+def test_host_checks_numeric_major_minor_not_a_text_prefix(
+    monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    _fake_runtime(monkeypatch, version)
+    with pytest.raises(OpenSimVersionError):
+        require_opensim_46()
+
+
+@pytest.mark.parametrize("broken", [None, lambda: None, lambda: 4.6, lambda: True])
+def test_unusable_version_api_is_a_typed_failure(
+    monkeypatch: pytest.MonkeyPatch, broken: object
+) -> None:
+    module = _fake_runtime(monkeypatch, "4.6")
+    monkeypatch.setattr(module, "GetVersion", broken)
+    with pytest.raises(OpenSimVersionError):
+        require_opensim_46()
+
+
+def test_resolution_returns_only_the_host_it_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _fake_runtime(monkeypatch, "4.6")
+
+    def version() -> str:
+        _fake_runtime(monkeypatch, "4.7")
+        return "4.6"
+
+    monkeypatch.setattr(module, "GetVersion", version)
+    assert require_opensim_46() is module
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"opensim_major": "4"},
+        {"opensim_minor": "6"},
+        {"sizeof_real": 8.0},
+        {"abi_major": True},
+        {"abi_major": 1.0},
+        {"abi_major": float("nan")},
+        {"abi_major": float("inf")},
+        {"abi_major": 10**500},
+    ],
+)
+def test_plugin_abi_pins_require_plain_integers(
+    tmp_path: Path, overrides: dict[str, Any]
+) -> None:
+    manifest = _manifest(*_plugin(tmp_path))
+    with pytest.raises(OpenSimAbiMismatchError):
+        verify_zero_fork_plugin_admission(manifest, _abi(**overrides))
+
+
+@pytest.mark.parametrize("major", [True, 1.0, 2])
+def test_agreement_between_plugin_and_manifest_cannot_change_the_abi(
+    tmp_path: Path, major: Any
+) -> None:
+    with pytest.raises(OpenSimAbiMismatchError, match="ABI major"):
+        manifest = replace(_manifest(*_plugin(tmp_path)), expected_abi_major=major)
+        verify_zero_fork_plugin_admission(manifest, _abi(abi_major=major))
+
+
+@pytest.mark.parametrize("tag", ["", "  ", None])
+def test_shared_missing_stdlib_tag_cannot_qualify(tmp_path: Path, tag: Any) -> None:
+    with pytest.raises(OpenSimAbiMismatchError, match="stdlib"):
+        manifest = replace(_manifest(*_plugin(tmp_path)), expected_stdlib_abi_tag=tag)
+        verify_zero_fork_plugin_admission(manifest, _abi(stdlib_abi_tag=tag))
+
+
+@pytest.mark.parametrize("flag", [1, "false", "true", [True]])
+def test_unpatched_core_needs_an_explicit_boolean(tmp_path: Path, flag: object) -> None:
+    with pytest.raises(OpenSim46PluginIsolationError):
+        verify_zero_fork_plugin_admission(
+            _manifest(*_plugin(tmp_path)), _abi(uses_upstream_unpatched_core=flag)
+        )
+
+
+def test_invalid_abi_data_cannot_break_diagnostics(tmp_path: Path) -> None:
+    manifest = _manifest(*_plugin(tmp_path))
+    deep: list[Any] = []
+    for _ in range(sys.getrecursionlimit() + 1):
+        deep = [deep]
+    cycle: list[Any] = []
+    cycle.append(cycle)
+    for bad in (deep, cycle, 10**10000):
+        with pytest.raises(OpenSimAbiMismatchError, match="ABI major"):
+            verify_zero_fork_plugin_admission(manifest, _abi(abi_major=bad))

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-import numpy as np
+from scripts.kinetics_showcase import CASES
 
-from scripts.kinetics_showcase import closure
-from scripts.kinetics_showcase.inputs import CASES, Arrays
+if TYPE_CHECKING:
+    from scripts.kinetics_showcase import closure
+    from scripts.kinetics_showcase.inputs import Arrays
 
 #: Below this speed [m/s] a path direction is not shown.
 MIN_PATH_SPEED_M_S = 0.5
@@ -39,6 +41,8 @@ def _xyz(values: closure.Array) -> dict[str, closure.Array]:
 
 def _along_path(d: Arrays, case: str) -> closure.Array:
     """Grip force along the hand path, NaN where the path has no direction."""
+    import numpy as np
+
     velocity = d["hands_vel"]
     speed = np.linalg.norm(velocity, axis=1)
     moving = speed >= MIN_PATH_SPEED_M_S  # the tangent exists on straights too
@@ -47,6 +51,8 @@ def _along_path(d: Arrays, case: str) -> closure.Array:
 
 
 def _grip_impulse(d: Arrays) -> list[Panel]:
+    from scripts.kinetics_showcase import closure
+
     impulse = closure.running_integral(d["grip_F"], d["t"])
     return [
         Panel("Net Force of Both Hands on the Club", "N", _xyz(d["grip_F"])),
@@ -60,6 +66,8 @@ def _ztcf_zvcf(d: Arrays) -> list[Panel]:
 
 
 def _joint_forces(d: Arrays) -> list[Panel]:
+    import numpy as np
+
     panels = []
     for case, label in CASES.items():
         size = np.linalg.norm(d[f"joint_F{case}"], axis=2)
@@ -70,6 +78,24 @@ def _joint_forces(d: Arrays) -> list[Panel]:
     return panels
 
 
+def _check_grip(d: Arrays) -> list[closure.ClosureCheck]:
+    from scripts.kinetics_showcase import closure
+
+    return [closure.impulse_momentum(d)]
+
+
+def _check_path(d: Arrays) -> list[closure.ClosureCheck]:
+    from scripts.kinetics_showcase import closure
+
+    return [closure.additivity(d, "grip_F")]
+
+
+def _check_joints(d: Arrays) -> list[closure.ClosureCheck]:
+    from scripts.kinetics_showcase import closure
+
+    return [closure.additivity(d, "joint_F"), closure.action_reaction(d)]
+
+
 _TREE = ("body_mass", "body_parent", "body_acom", "external_F", "external_body")
 
 VIDEOS: dict[str, Video] = {
@@ -77,18 +103,18 @@ VIDEOS: dict[str, Video] = {
         "Impulse Transfer at the Grip",
         ("t", "grip_F", "club_mass", "club_p"),
         _grip_impulse,
-        lambda d: [closure.impulse_momentum(d)],
+        _check_grip,
     ),
     "ztcf-zvcf": Video(
         "ZTCF and ZVCF Parts of the Hand-Path Force",
         ("t", "hands_vel", *(f"grip_F{case}" for case in CASES)),
         _ztcf_zvcf,
-        lambda d: [closure.additivity(d, "grip_F")],
+        _check_path,
     ),
     "intersegment-forces": Video(
         "Net Forces Between Segments",
         ("t", "joint_names", *(f"joint_F{case}" for case in CASES), *_TREE),
         _joint_forces,
-        lambda d: [closure.additivity(d, "joint_F"), closure.action_reaction(d)],
+        _check_joints,
     ),
 }

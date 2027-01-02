@@ -51,7 +51,15 @@ mirrored is refused.
    For a whole swing use `refit_arms_over_swing` (`skinned_swing_refit.py`);
    `evidence/hands_on_club/render_swing_refit.py` under
    `docs/development/full_body_models/` draws the driver swing that way (#15251).
-   It solves each frame from a bent trail elbow as well and keeps the lower-cost
+   New `swing_refit_report.json` exports include the spec handedness and
+   `trail_margin_audit` (#15329). This checks the smaller wrist-axis margin,
+   elbow margin and elbow flexion in degrees at address, top, impact and finish,
+   before rounding. The floors come from `blended_wrist_gate_15329` in
+   `scripts/config/hand_visual_quality.json`. A failed margin stays visible in
+   the report. A pass covers only these four kinematic samples. Cuff shape,
+   grip contact and visual scoring still need independent checks.
+
+   The refit solves each frame from a bent trail elbow as well and keeps the lower-cost
    solution, because a nearly straight one can flip to overextended.
    The revision keeps the old grip's wrist turn, so wrist zero is 46 to 73 deg
    from the skinned forearm cuff on the driver spec.
