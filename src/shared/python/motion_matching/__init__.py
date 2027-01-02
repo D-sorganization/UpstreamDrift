@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         admit_forward_dynamics_anchor,
     )
     from .independent_replay import verify_independent_open_loop_replay
+    from .lineage_parity_admission import admit_engine_fit_submission
     from .matching_strategy import (
         ALL_ENGINES,
         STRATEGY_SCHEMA_VERSION,
@@ -194,6 +195,7 @@ __all__ = [
     "ReplayObservationAlignment",
     "align_native_positions_to_observations",
     "admit_forward_dynamics_anchor",
+    "admit_engine_fit_submission",
     "verify_independent_open_loop_replay",
     "NAMED_STATE_SCHEMA_VERSION",
     "NamedStateConformanceAdapter",
@@ -214,6 +216,7 @@ _LAZY_EXPORTS = {
     "AnchorContractError": ".anchor_contract",
     "AnchorProvenance": ".anchor_contract",
     "admit_forward_dynamics_anchor": ".anchor_contract",
+    "admit_engine_fit_submission": ".lineage_parity_admission",
     "verify_independent_open_loop_replay": ".independent_replay",
     "STRATEGY_SCHEMA_VERSION": ".matching_strategy",
     "CandidateStrategyPackage": ".matching_strategy",
