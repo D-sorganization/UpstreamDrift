@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -77,9 +79,8 @@ def visuals(m: Any) -> list[Any]:
     return layers
 
 
-def build(path: Path) -> None:
-    """Run with python -m src.motion_capture.swinglab_viewer.canonical OUTPUT.html."""
-    here = Path(__file__).parent
+def assets() -> str:
+    """Serialize the native model for the shared offline bundle."""
     spec = reference_spec("driver")
     spec = derive_full_body_v2_spec(
         spec, landmark_trunk_locations(spec), provenance="SwingLab driver"
@@ -106,36 +107,23 @@ def build(path: Path) -> None:
         visuals(model),
         np.asarray(head["placement"])[:3, :3].T @ clubface_vector(club),
     ]
-    three = (here.parents[1] / "apps/putting_studio/vendor/three.min.js").read_bytes()
-    if (
-        hashlib.sha256(three).hexdigest()
-        != "9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a2c1ce2"
-    ):
-        raise ValueError("Unexpected Three.js version")
-    sources = [
-        "../rw3_viewer/core.mjs",
-        "kinematics.mjs",
-        "capture.mjs",
-        "fit.mjs",
-        "canonical.mjs",
-    ]
-    code = "\n".join(
-        line
-        for name in sources
-        for line in (here / name).read_text(encoding="utf8").splitlines()
-        if not line.startswith("import ")
-    )
-    data = json.dumps(
+    return json.dumps(
         payload, default=np.ndarray.tolist, allow_nan=False, separators=(",", ":")
     )
-    if "</script" in (code + data).lower():
-        raise ValueError("Unsafe script boundary")
-    with path.open("x", encoding="utf8") as stream:
-        stream.write((here / "canonical.html").read_text(encoding="utf8"))
-        stream.write(
-            f'<script>{three.decode()}</script><script type="module">const assets={data};\n{code}</script>'
-        )
+
+
+def build(path: Path) -> None:
+    """Use the same offline bundler as Open-SwingLab, preserving exclusive creation."""
+    subprocess.run(
+        ["node", str(Path(__file__).resolve().with_name("build.mjs")), path.name],
+        cwd=path.parent,
+        env={**os.environ, "PYTHON": sys.executable, "SWINGLAB_EXCLUSIVE": "1"},
+        check=True,
+    )
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]))
+    if sys.argv[1] == "--assets":
+        sys.stdout.write(assets())
+    else:
+        build(Path(sys.argv[1]))

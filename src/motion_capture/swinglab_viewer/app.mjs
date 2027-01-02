@@ -13,7 +13,6 @@ import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { eventPins, ghostFrame } from './pins.mjs';
 import { LANDMARK_NAMES, landmarkDeltas, renderViews, showDeltas, splitViewports, syntheticReferenceRW3 } from './compare.mjs';
-import { createStudio } from './studio.mjs';
 import { analyzePlanes } from './planes.mjs';
 import { REPORT_SNAPSHOT_EVENTS, buildReportHtml, hasEncodedFrames, planVideoExport, snapshotCaption } from './export.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
@@ -101,6 +100,7 @@ function applyBackdrop(mode) {
     // Only measured joints follow the backdrop. A material tint would also darken the amber of estimated ones.
     MEASURED.setHex(spec.mode === 'studio-dark' ? 0xe6eef0 : 0x24333c);
     swing.skeleton.show(swing.frame);
+    measuredOverlay(swing);
     swing.skeleton.objects[1].material.color.setHex(spec.mode === 'studio-dark' ? 0x8fa6b0 : 0x3c5563);
     showTraces();
   }
@@ -150,7 +150,7 @@ function render() {
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
   views[0].hide = ghost.studio ? [...ghost.skeleton.objects,ghost.studio.object] : ghost.skeleton.objects;
-  views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
+  views[1].hide = [guides, swing.studio.figure, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   if (swing.centers) views[1].hide.push(swing.centers.object);
   renderViews(renderer, h, views, (view) => {
     camera.position.copy(home);
@@ -178,6 +178,7 @@ function createSkeleton(tracks, { parsed = null, overlay = false }) {
   return {
     objects: [joints, lines, ...club.objects],
     show(frame) {
+      joints.visible = lines.visible = true;
       this.clubLabel = club.show(frame);
       let vertex = 0, drawn = 0;
       for (const track of tracks) {
@@ -385,7 +386,8 @@ function show(frame) {
   }
   const visibleFrame = mixer.active ? mixer.draw(frame) : frame;
   swing.skeleton.show(visibleFrame);
-  swing.studio.show(visibleFrame);
+  $('fitStatus').textContent = swing.studio.show(visibleFrame);
+  measuredOverlay(swing);
   if (swing.centers?.ground.visible) swing.centers.show(trailStart(), frame);
   displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
@@ -425,6 +427,8 @@ function fitStage() {
   const end = window.innerHeight - below.getBoundingClientRect().top;
   // Side by side on a wide window, both views keep clear of the header, tools and open panels.
   let inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
+  if (window.innerWidth > 720 && !document.body.classList.contains('compact'))
+    inset = Math.ceil($('head').getBoundingClientRect().bottom)+'px 0 '+Math.ceil(end)+'px';
   if (swing?.replay) inset = `${Math.ceil($('layerBanner').getBoundingClientRect().bottom)}px 0 ${Math.ceil(end)}px`;
   if (window.innerWidth > 720 && splitOn() && !document.body.classList.contains('compact')) {
     const box = (element) => element.getBoundingClientRect(), panel = $('views').querySelector('details[open]');
@@ -519,7 +523,7 @@ function applyFrameRotation(tracks, matrix) {
         positions[i+j] = x*sourcePositions[i]+y*sourcePositions[i+1]+z*sourcePositions[i+2];
       }
     }
-    return {...track, sourcePositions, positions, ...(track.club ? {club:applyFrameRotation(track.club,matrix)} : {})};
+    return {...track, sourcePositions, positions, ...(track.targets ? {targets:applyFrameRotation(track.targets,matrix)} : {}), ...(track.club ? {club:applyFrameRotation(track.club,matrix)} : {})};
   });
 }
 /* frame-end */
@@ -527,6 +531,7 @@ function applyFrameRotation(tracks, matrix) {
 function captureTracks(parsed) {
   const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => fillTrack(buildTrack(parsed, item), parsed.sampleRate));
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
+  tracks[0].targets = fitTracks(parsed);
   const club = tracks.find(t=>t.item==='Club');
   if (club) club.club = digitizedClub(parsed);
   return tracks;
@@ -700,16 +705,22 @@ $('eventIndex').value = '3';
 const selectedPin = () => Number($('eventIndex').value);
 const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixed(4)} s` : `${frame} · no clock`;
 
+function measuredOverlay(subject) {
+  if (subject.studio.figure.visible && !$('markers').checked)
+    for (const object of subject.skeleton.objects) object.visible = false;
+}
+$('markers').onchange = () => show(swing.frame);
+
 function displayGhost(frame) {
   if (!ghost || swing.replay) return;
   const mapped = soloMix() ? null : mixer.active && ghost.sync
     ? ghostFrame(swing.sync,ghost.sync,frame) : ghostFrame(swing.pins,ghost.pins,frame);
   for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
   if (ghost.studio) {
-    ghost.studio.object.visible = mapped !== null && splitOn();
+    ghost.studio.object.visible = mapped !== null;
     if (ghost.studio.object.visible) ghost.studio.show(mapped);
   }
-  if (mapped !== null) ghost.skeleton.show(mapped);
+  if (mapped !== null) { ghost.skeleton.show(mapped); measuredOverlay(ghost); }
   $('ghostTime').textContent = mapped === null ? 'Ghost outside P1–P10' : `Ghost · ${nativeStamp(mapped, ghost.rate)}`;
 }
 
@@ -773,19 +784,10 @@ function placeGhost({ raw, pins, rate, parsed, aligned=false, tracks:prepared })
     // Align display centres in overlay. Keep source coordinates and clocks intact.
     for (const object of skeleton.objects) object.position.copy(offset).negate();
     offset.set(0,0,0);
-    const studio = createStudio(THREE,tracks,measuredBox(tracks),floorGrid.position.z);
-    studio.object.position.copy(skeleton.objects[0].position);
-    studio.layers(new Set());
-    for (const child of studio.object.children) {
-      if (child.name==='Floor') child.visible=false;
-      else if (child.material && child.name!=='Head') {
-        child.material.color.setHex(0xb46289);
-        child.material.emissive.setHex(0x291328);
-      }
-    }
-    ghost.studio = studio;
-    scene.add(studio.object);
   }
+  ghost.studio = createStudio(THREE,tracks,measuredBox(tracks),floorGrid.position.z,true);
+  ghost.studio.object.position.copy(skeleton.objects[0].position);
+  scene.add(ghost.studio.object);
   scene.add(...skeleton.objects);
 }
 
@@ -793,9 +795,9 @@ async function openGhost(file) {
   if (!file || !swing.pins) return;
   const request = ++ghostGeneration;
   try {
-    const text = await file.text();
+    const bytes = await file.arrayBuffer();
     if (request !== ghostGeneration) return;
-    const parsed = parseRW3(text, file.name);
+    const parsed = file.name.toLowerCase().endsWith('.c3d') ? parseC3D(bytes) : parseRW3(new TextDecoder().decode(bytes), file.name);
     const pins = eventPins(parsed.rows.length), raw = captureTracks(parsed);
     if (measuredBox(raw).isEmpty()) throw new Error('No measured positions.');
     placeGhost({ raw, pins, rate: parsed.sampleRate, parsed });

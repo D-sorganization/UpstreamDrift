@@ -567,3 +567,10 @@ test('a phone panel shows all of its readings above a visible swing (#17918)', S
     }
   } finally { await browser.close(); }
 });
+
+test('the analytics bundle uses the 55-coordinate fit for main and reference', () => {
+  const page = fs.readFileSync(html, 'utf8');
+  assert.ok(page.includes('body_skin_shirt') && page.includes('fitFrame('));
+  assert.ok(page.includes('id="fitStatus"') && page.includes('id="armClock"'));
+  assert.ok(!page.includes('function headHeight('));
+});

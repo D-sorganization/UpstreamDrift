@@ -1,5 +1,5 @@
 const [raw,pin,limits,closure,layers,faceAxis]=assets, fk=await loadKinematics(raw,pin);
-const V=THREE.Vector3, M=THREE.Matrix4, scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(36,1,.1,50);
+const V=THREE.Vector3, M=THREE.Matrix4;
 const jointNames=JSON.parse(raw).bodies.flatMap(b=>b.joints.map(j=>j.name));
 const weld=closure.map(c=>[c.body,placement(c)]);
 const initial={TranslationInputZ:.88,HipInputY:.3,lumbar_flexion:.12,thoracic_flexion:.15,LSInputY:.95,RSInputY:.95,
@@ -15,10 +15,9 @@ function normalizer(frames){
   const z=new V();z[up]=Math.sign(vertical[up]);
   const x=vec(f.talus_l).sub(vec(f.talus_r)).cross(z).normalize(),y=z.clone().cross(x);
   if(!x.length()||vertical.length()<.3)throw Error('Invalid stance');
-  return p=>{
-    const d=vec(p).sub(base);
-    return [x.dot(d),y.dot(d),z.dot(d)+.085];
-  };
+  const toDisplay=new M().makeBasis(x,y,z).setPosition(base.addScaledVector(z,-.085));
+  const inverse=toDisplay.clone().invert();
+  return {toDisplay, normalize:p=>vec(p).applyMatrix4(inverse).toArray()};
 }
 
 // Damped least squares. Solve the positive definite normal equations in place.

@@ -180,9 +180,9 @@ function layerTransform(frame, source, gate) {
 export function recomposeLayers(source, gate, frames) {
   requireSequence(source, frames.length);
   const transforms = frames.map(frame => layerTransform(frame, source, gate));
-  function compose(track) {
+  function compose(track, target=false) {
     const n = frames.length, positions = new Float32Array(3*n), valid = new Uint8Array(n), status = new Uint8Array(n);
-    const distal = gate.distal.has(track.item), segments = [], bridges = [];
+    const distal = target ? /^([LR][EW]|Clubhead|Grip|corner)/.test(track.item) : gate.distal.has(track.item), segments = [], bridges = [];
     // Count missing samples once, even if many short takes resample the same long interval.
     const missing = n === 1 ? [] : new Uint32Array(track.frames+1);
     for (let i=0; i<missing.length-1; i++) missing[i+1] = missing[i] + Number(!track.valid[i]);
@@ -208,9 +208,10 @@ export function recomposeLayers(source, gate, frames) {
       }
     }
     return {item:track.item, frames:n, positions, valid, status, segments, bridges, gaps:gapsOf(status),
-      ...(track.club ? {club:track.club.map(compose)} : {})};
+      ...(track.club ? {club:track.club.map(t=>compose(t))} : {}),
+      ...(track.targets ? {targets:track.targets.map(t=>compose(t,true))} : {})};
   }
-  return source.tracks.map(compose);
+  return source.tracks.map(t=>compose(t));
 }
 
 /** Export labelled display positions, never invent joint coordinates or dynamics for a marker replay. */
