@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -116,6 +117,7 @@ def _foot(volume: Record, landmarks: tuple[float, float, float]) -> None:
     length, width, d0, _, d1 = dim
     if not 0 < ankle - span / 2 < ankle + span / 2 < mtp < length or span > width:
         raise ValueError("invalid foot landmarks")
+    # Fixed foot coefficients decrease depth toward the toe: this end is shallowest.
     depth = d0 + (d1 - d0) * (ankle + span / 2) / length
     mass = _DENSITY * math.pi * span**2 * depth / 4
     talus = _record(mass, ankle, _ellipse_moments(mass, depth, span, span))
@@ -155,11 +157,20 @@ def _forearm(volume: Record, prior: Record) -> None:
 
 
 def build_segments(
-    stature_m: float, body_kg: float, feet: dict[str, tuple[float, float, float]]
+    stature_m: float, body_kg: float, feet: Mapping[str, tuple[float, float, float]]
 ) -> dict[str, Record]:
-    """Use body-only mass and ankle span, heel-to-ankle and heel-to-MTP in m."""
+    """Return both segment variants using body-only mass and foot landmarks in m.
+
+    ``feet`` must map both ``l`` and ``r`` to ankle span, heel-to-ankle and
+    heel-to-MTP distances. Reject non-mappings with ``TypeError`` and missing
+    sides with ``ValueError`` before building any segments.
+    """
     if not np.isfinite([stature_m, body_kg]).all() or min(stature_m, body_kg) <= 0:
         raise ValueError("invalid anthropometry")
+    if not isinstance(feet, Mapping):
+        raise TypeError("feet must be a mapping with 'l' and 'r' landmarks")
+    if not all(side in feet for side in ("l", "r")):
+        raise ValueError("feet must contain both 'l' and 'r' landmarks")
     segments = {}
     for name, key in _ROWS.items():
         row = table4_row(key, "male")

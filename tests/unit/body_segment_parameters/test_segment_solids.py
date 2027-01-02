@@ -1,8 +1,12 @@
 """Synthetic segment checks, independent of captures and equipment."""
 
+from types import MappingProxyType
+from unittest.mock import patch
+
 import numpy as np
 import pytest
 
+from src.shared.python.body_segment_parameters.de_leva_1996 import table4_row
 from src.shared.python.body_segment_parameters.segment_solids import (
     build_segments,
     check_parts,
@@ -49,6 +53,34 @@ def test_closure_and_landmarks(segments):
 def test_bad_mass(mass):
     with pytest.raises(ValueError):
         build_segments(1.8, mass, {})
+
+
+@pytest.mark.parametrize("feet", [None, [], "lr"])
+def test_feet_must_be_a_mapping(feet):
+    with patch(
+        "src.shared.python.body_segment_parameters.segment_solids.table4_row",
+        wraps=table4_row,
+    ) as load_row:
+        with pytest.raises(TypeError, match="feet must be a mapping"):
+            build_segments(1.8, 80.0, feet)
+        load_row.assert_not_called()
+
+
+@pytest.mark.parametrize("sides", [(), ("l",), ("r",)])
+def test_feet_require_both_sides_before_building_segments(sides):
+    feet = dict.fromkeys(sides, (0.06, 0.06, 0.18))
+    with patch(
+        "src.shared.python.body_segment_parameters.segment_solids.table4_row",
+        wraps=table4_row,
+    ) as load_row:
+        with pytest.raises(ValueError, match="feet must contain both 'l' and 'r'"):
+            build_segments(1.8, 80.0, feet)
+        load_row.assert_not_called()
+
+
+def test_read_only_feet_mapping(segments):
+    feet = MappingProxyType(dict.fromkeys(("l", "r"), (0.06, 0.06, 0.18)))
+    assert build_segments(1.8, 80.0, feet) == segments
 
 
 def test_analytic_volume_and_principal_moments(segments):

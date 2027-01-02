@@ -4,6 +4,8 @@ Use `body_segment_parameters.segment_solids.build_segments` with stature
 in metres, body-only kilograms and bilateral foot landmarks in metres.
 This provisional male population model supplies two sensitivity inputs.
 It does not modify existing fits or establish subject-specific kinetics.
+Foot landmarks must be a mapping with both `l` and `r` entries; non-mappings
+raise `TypeError` and missing sides raise `ValueError` before segment generation.
 
 ## Sources and Frames
 
