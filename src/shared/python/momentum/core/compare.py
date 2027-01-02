@@ -4,15 +4,23 @@ Swings are aligned by shared events, sampled on one phase axis and differenced
 (subject minus reference) in world SI and in body-size-normalised units.
 """
 
-import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
+from math import isfinite
 from numbers import Integral, Real
 
 import numpy as np
 
 from ...core.physics_constants import GRAVITY_M_S2
-from . import Frame, Interface, MomentumVisuals, synthetic_fixture
+from . import (
+    Angular,
+    Frame,
+    Group,
+    Interface,
+    MomentumVisuals,
+    synthetic_fixture,
+    trend,
+)
 
 EVENTS = ("address", "top", "transition", "delivery", "impact", "finish")
 AXES = ("x", "y", "z", "magnitude")
@@ -20,13 +28,12 @@ Series = tuple[float | None, ...]
 
 
 def _finite(name: str, value: object) -> float:
-    """Value as a float; booleans and non-numbers are not numbers here."""
+    """value as a float; booleans, non-numbers, NaN and infinity are rejected."""
     if isinstance(value, bool) or not isinstance(value, Real):
         raise TypeError(f"{name} must be a real number, not {type(value).__name__}")
-    number = float(value)
-    if not math.isfinite(number):
+    if not isfinite(value):
         raise ValueError(f"{name} must be finite")
-    return number
+    return float(value)
 
 
 def _positive(name: str, value: object) -> None:
@@ -65,17 +72,15 @@ class Swing:
     floors: Mapping[str, tuple[float, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        message = f"events must be increasing times for {EVENTS}"
         if set(self.events) != set(EVENTS):
-            raise ValueError(message)
-        times = [_finite(f"events[{k}]", self.events[k]) for k in EVENTS]
+            raise ValueError(f"events must be increasing times for {EVENTS}")
+        times = [_finite(f"events[{k!r}]", self.events[k]) for k in EVENTS]
         if np.any(np.diff(times) <= 0):
-            raise ValueError(message)
+            raise ValueError(f"events must be increasing times for {EVENTS}")
         _non_negative("timing_sigma_s", self.timing_sigma_s)
-        for name, floor in self.floors.items():
-            force, moment = floor
-            _non_negative(f"floors[{name}] force", force)
-            _non_negative(f"floors[{name}] moment", moment)
+        for name, (force, moment) in self.floors.items():
+            _non_negative(f"floors[{name!r}] force", force)
+            _non_negative(f"floors[{name!r}] moment", moment)
 
     @property
     def estimated(self) -> bool:
@@ -246,6 +251,11 @@ def _trace(
     )
 
 
+def _partition(frame: Frame) -> frozenset[tuple[str, frozenset[str]]]:
+    """Group names with their bodies, independent of member order."""
+    return frozenset((k, frozenset(g.members)) for k, g in frame.groups.items())
+
+
 def compare(
     subject: Swing,
     reference: Swing,
@@ -262,11 +272,10 @@ def compare(
         samples_per_phase, Integral
     ):
         raise TypeError("samples_per_phase must be an integer")
-    if samples_per_phase < 1:
-        raise ValueError("samples_per_phase must be positive")
-    first, second = (s.visuals.frames[0].groups for s in (subject, reference))
-    if first.keys() != second.keys():
-        raise ValueError("both swings need the same groups")
+    _positive("samples_per_phase", samples_per_phase)
+    frames = (*subject.visuals.frames, *reference.visuals.frames)
+    if len({_partition(f) for f in frames}) != 1:
+        raise ValueError("both swings need the same groups with the same members")
     phase = np.linspace(0, len(EVENTS) - 1, samples_per_phase * (len(EVENTS) - 1) + 1)
     lo, hi = (EVENTS.index(w) for w in window)
     inside = (phase >= lo) & (phase <= hi)
@@ -303,36 +312,57 @@ def to_wire(comparison: Comparison) -> dict:
     return asdict(comparison)
 
 
+def _rescaled(visuals: MomentumVisuals, gain: float, stretch: float) -> MomentumVisuals:
+    """Fixture with momenta times gain on a clock slowed by stretch.
+
+    Postcondition: rates, trends, peaks and the hand moment (dH/dt) stay
+    consistent with the scaled momenta, so groups still sum to the whole.
+    """
+    peaks = {mode: gain * peak for mode, peak in visuals.h_ref.items()}
+    faster = gain / stretch
+
+    def angular(a: Angular) -> Angular:
+        magnitude_rate = faster * a.magnitude_rate
+        return replace(
+            a,
+            vector=(0.0, 0.0, gain * a.vector[2]),
+            rate=(0.0, 0.0, faster * a.rate[2]),
+            magnitude_rate=magnitude_rate,
+            trend=trend(magnitude_rate, peaks[a.reference_mode]),
+        )
+
+    def group(g: Group) -> Group:
+        return replace(g, angular={m: angular(a) for m, a in g.angular.items()})
+
+    def frame(f: Frame) -> Frame:
+        hands = f.interfaces["hands"]
+        moment = (0.0, 0.0, faster * hands.moment[2])
+        return replace(
+            f,
+            time=stretch * f.time,
+            groups={k: group(g) for k, g in f.groups.items()},
+            whole=group(f.whole),
+            interfaces={"hands": replace(hands, moment=moment)},
+        )
+
+    frames = tuple(frame(f) for f in visuals.frames)
+    return replace(visuals, frames=frames, h_ref=peaks)
+
+
 def synthetic_pair(gain: float = 1.25, stretch: float = 1.0) -> tuple[Swing, Swing]:
     """Analytic subject and reference: momentum scaled by gain, time by stretch."""
     _positive("gain", gain)
     _positive("stretch", stretch)
     base = synthetic_fixture()
 
-    def scaled(frame: Frame) -> Frame:
-        groups = {}
-        for name, group in frame.groups.items():
-            angular = {
-                mode: replace(
-                    v,
-                    vector=(0.0, 0.0, gain * v.vector[2]),
-                    rate=(0.0, 0.0, gain * v.rate[2]),
-                )
-                for mode, v in group.angular.items()
-            }
-            groups[name] = replace(group, angular=angular)
-        return replace(frame, groups=groups)
-
-    def swing(visuals: MomentumVisuals, factor: float) -> Swing:
+    def swing(factor: float, momentum: float) -> Swing:
         times = (0.05, 0.4, 0.45, 0.65, 0.75, 0.95)
         events = {k: factor * t for k, t in zip(EVENTS, times, strict=True)}
-        frames = tuple(replace(f, time=factor * f.time) for f in visuals.frames)
         return Swing(
-            replace(visuals, frames=frames),
+            _rescaled(base, momentum, factor),
             events,
             BodyScale(80.0, 1.8, False),
             0.01 * factor,
         )
 
-    subject = replace(base, frames=tuple(scaled(f) for f in base.frames))
-    return swing(subject, 1.0), swing(base, stretch)
+    return swing(1.0, gain), swing(stretch, 1.0)

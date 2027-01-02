@@ -1,6 +1,7 @@
 """Two-swing comparison views on synthetic data only (#18503, #18505)."""
 
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -77,3 +78,85 @@ def test_capture_writes_stills_sheet_and_rejects_unknown(pair, tmp_path) -> None
 def test_context_answers_for_its_source_and_view_direction(pair: data.Pair) -> None:
     assert pair.subject.synthetic is True
     assert pair.reference.view_direction == pair.camera(pair.subject).direction
+
+
+def test_torus_rings_use_the_same_mode_as_the_cues(
+    pair: data.Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    modes: list[str] = []
+
+    def spy(angular, *args, **kwargs):
+        modes.append(angular.reference_mode)
+        return []
+
+    monkeypatch.setattr(scenes.glyphs, "torus_glyph", spy)
+    scenes.SCENES["torus"].build(pair, pair.subject, 0, 0)
+    assert set(modes) == {"system_com"}
+
+
+@pytest.mark.parametrize(
+    ("subject", "reference", "note"),
+    [
+        (True, True, "Synthetic data"),
+        (False, False, "Model-derived, estimated"),
+        (True, False, "Synthetic data: subject. Reference: model-derived, estimated"),
+        (False, True, "Synthetic data: reference. Subject: model-derived, estimated"),
+    ],
+)
+@pytest.mark.parametrize("layout", views.LAYOUTS)
+def test_source_note_identifies_each_synthetic_swing(
+    pair: data.Pair, subject: bool, reference: bool, note: str, layout: str
+) -> None:
+    def flagged(context, synthetic):
+        return replace(
+            context,
+            payload=replace(context.payload, synthetic=synthetic),
+            pose=replace(context.pose, synthetic=synthetic),
+        )
+
+    mixed = replace(
+        pair,
+        subject=flagged(pair.subject, subject),
+        reference=flagged(pair.reference, reference),
+    )
+    assert views._notes(mixed, layout, "wrists")[-1] == note
+
+
+def _steering(pair: data.Pair, subject: float, reference: float) -> data.Pair:
+    rows = len(pair.subject.steer_deg)
+    return replace(
+        pair,
+        subject=replace(pair.subject, steer_deg=np.full(rows, subject)),
+        reference=replace(pair.reference, steer_deg=np.full(rows, reference)),
+    )
+
+
+@pytest.mark.parametrize(
+    ("subject", "reference", "text"),
+    [
+        (170.0, -170.0, "-20 deg"),
+        (-170.0, 170.0, "+20 deg"),
+        (np.nan, 10.0, "not determinable"),
+    ],
+)
+def test_steer_difference_is_the_shortest_signed_angle(
+    pair: data.Pair, subject: float, reference: float, text: str
+) -> None:
+    legend = views._legend(_steering(pair, subject, reference), "wrists", 0)
+    assert legend[0][0] == f"Wrist Wheel Steer: {text}"
+
+
+@pytest.mark.parametrize("panel", ["shoulders", "hips", "wrists"])
+def test_angle_panels_plot_the_difference_used_by_the_cues(
+    pair: data.Pair, panel: str
+) -> None:
+    shifted = _steering(pair, 170.0, -170.0)
+    axes = views._figure(shifted, panel, 0).axes
+    differences = [a for a in axes if "Difference" in a.get_title()]
+    assert len(differences) == 2
+    for axis, (_, _, _, delta, _) in zip(
+        differences, views._angle_lines(shifted, panel), strict=True
+    ):
+        np.testing.assert_allclose(axis.lines[0].get_ydata(), delta)
+    if panel == "wrists":
+        np.testing.assert_allclose(differences[0].lines[0].get_ydata(), -20.0)

@@ -61,7 +61,7 @@ def _tori(pair: Pair, context: Context, row: int, sample: int, mode: str) -> lis
 
 
 def _torus(pair: Pair, context: Context, row: int, sample: int) -> Stage:
-    items = _tori(pair, context, row, sample, "group_com")
+    items = _tori(pair, context, row, sample, "system_com")
     items += _halos(pair, context, row, sample, _ANGULAR)
     return Stage(context.limbs(row, opacity=0.5), tuple(_meshes(items)))
 

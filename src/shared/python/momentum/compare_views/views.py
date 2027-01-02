@@ -24,12 +24,12 @@ from ..render.layout import (
 )
 from ..render.stage import render_stage
 from .data import Pair
-from .scenes import SCENES, Scene, framed, overlay
+from .scenes import CUE, SCENES, Scene, framed, overlay
 
 LAYOUTS = ("side", "overlay")
 _PANEL_HEIGHT = 760
-# label, subject values, reference values, colour, all over phase
-Line = tuple[str, NDArray[np.float64], NDArray[np.float64], str]
+# label, subject, reference and subject-minus-reference values, colour
+Line = tuple[str, NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], str]
 _ANGLES = {
     "shoulders": ("Shoulder", ("Turn", "Tilt")),
     "hips": ("Hip Line", ("Turn", "Tilt")),
@@ -46,6 +46,16 @@ def _angles(context: Context, panel: str) -> tuple[NDArray[np.float64], ...]:
     return hips.turn_deg, hips.tilt_deg
 
 
+def _delta(
+    label: str, subject: NDArray[np.float64], reference: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Subject minus reference; steer wraps to [-180, 180), ``nan`` is kept."""
+    difference = subject - reference
+    if label == "Steer":  # the only angle reported on a wrapped circle
+        return (difference + 180.0) % 360.0 - 180.0
+    return difference
+
+
 def _angle_lines(pair: Pair, panel: str) -> list[Line]:
     sides = [
         [values[list(rows)] for values in _angles(context, panel)]
@@ -56,29 +66,34 @@ def _angle_lines(pair: Pair, panel: str) -> list[Line]:
     ]
     name, labels = _ANGLES[panel]
     return [
-        (f"{name} {label} (deg)", sides[0][i], sides[1][i], "#7cc4ff")
+        (
+            f"{name} {label}",
+            sides[0][i],
+            sides[1][i],
+            _delta(label, sides[0][i], sides[1][i]),
+            "#7cc4ff",
+        )
         for i, label in enumerate(labels)
     ]
 
 
-def _plot(pair: Pair, panel: str, sample: int) -> Image.Image:
+def _figure(pair: Pair, panel: str, sample: int) -> Figure:
     """Traces (subject solid, reference dashed) above subject minus reference."""
     figure = Figure(
         figsize=(SIDE_WIDTH / 100, _PANEL_HEIGHT / 100), dpi=100, facecolor=BACKGROUND
     )
-    canvas = FigureCanvasAgg(figure)
-    top, bottom = figure.subplots(2, 1, sharex=True)
+    axes = figure.subplots(4 if panel in _ANGLES else 2, 1, sharex=True)
     if panel in _ANGLES:
-        lines = _angle_lines(pair, panel)
-        first, second = lines
-        top.set_title(first[0], color=FOREGROUND)
-        bottom.set_title(second[0], color=FOREGROUND)
-        for axis, (_, subject, reference, colour) in zip(
-            (top, bottom), lines, strict=True
-        ):
-            axis.plot(pair.phase, subject, color=colour, linewidth=3)
-            axis.plot(pair.phase, reference, "--", color=FOREGROUND, linewidth=2)
+        pairs = zip(axes[::2], axes[1::2], _angle_lines(pair, panel), strict=True)
+        for values, change, (label, subject, reference, delta, colour) in pairs:
+            values.set_title(f"{label} (deg)", color=FOREGROUND)
+            values.plot(pair.phase, subject, color=colour, linewidth=3)
+            values.plot(pair.phase, reference, "--", color=FOREGROUND, linewidth=2)
+            change.set_title(f"{label} Difference (deg)", color=FOREGROUND)
+            change.plot(pair.phase, delta, color=CUE, linewidth=3)
+            change.axhline(0.0, color="#6b7280", linewidth=1)
     else:
+        top, bottom = axes
         unit = "|H|" if panel == "angular_momentum" else "|p|"
         top.set_title(f"{unit}, Absolute", color=FOREGROUND)
         bottom.set_title(f"{unit} Difference, Body-Size Normalised", color=FOREGROUND)
@@ -91,14 +106,19 @@ def _plot(pair: Pair, panel: str, sample: int) -> Image.Image:
             bottom.plot(pair.phase, delta, color=colour, linewidth=3)
             bottom.fill_between(pair.phase, -band, band, color=colour, alpha=0.18)
         bottom.axhline(0.0, color="#6b7280", linewidth=1)
-    for axis in (top, bottom):
+    for axis in axes:
         axis.set_facecolor(BACKGROUND)
         axis.axvline(pair.phase[sample], color=FOREGROUND, linewidth=2)
         axis.tick_params(colors=FOREGROUND)
         for spine in axis.spines.values():
             spine.set_color("#6b7280")
-    bottom.set_xticks(range(len(pair.events)), pair.events, rotation=30)
+    axes[-1].set_xticks(range(len(pair.events)), pair.events, rotation=30)
     figure.tight_layout()
+    return figure
+
+
+def _plot(pair: Pair, panel: str, sample: int) -> Image.Image:
+    canvas = FigureCanvasAgg(_figure(pair, panel, sample))
     canvas.draw()
     return Image.fromarray(np.asarray(canvas.buffer_rgba())).convert("RGB")
 
@@ -107,10 +127,10 @@ def _legend(pair: Pair, panel: str, sample: int) -> list[tuple[str, str]]:
     """On-screen difference cues at this instant."""
     entries = []
     if panel in _ANGLES:
-        for label, subject, reference, colour in _angle_lines(pair, panel):
-            delta = subject[sample] - reference[sample]
+        for label, _, _, deltas, colour in _angle_lines(pair, panel):
+            delta = deltas[sample]
             text = f"{delta:+.0f} deg" if np.isfinite(delta) else "not determinable"
-            entries.append((f"{label.split(' (')[0]}: {text}", colour))
+            entries.append((f"{label}: {text}", colour))
         return entries
     for group in pair.groups:
         key = f"{group}.{panel}.magnitude"
@@ -141,19 +161,31 @@ def _scene_image(pair: Pair, scene: Scene, layout: str, sample: int) -> Image.Im
     return main
 
 
+def _source(pair: Pair) -> str:
+    """Provenance note naming each swing that is synthetic."""
+    estimated = "model-derived, estimated"
+    subject, reference = pair.subject.synthetic, pair.reference.synthetic
+    if subject and reference:
+        return "Synthetic data"
+    if subject:
+        return f"Synthetic data: subject. Reference: {estimated}"
+    if reference:
+        return f"Synthetic data: reference. Subject: {estimated}"
+    return estimated.capitalize()
+
+
 def _notes(pair: Pair, layout: str, panel: str) -> Sequence[str]:
     key = (
         "Colour: subject. Grey: reference."
         if layout == "overlay"
         else "Same scales and camera. Plots: solid subject, dashed reference."
     )
-    source = "Synthetic data" if pair.subject.synthetic else "Model-derived, estimated"
     cues = (
         ()
         if panel in _ANGLES
         else ("Yellow ring and cue words: body-size-normalised, beyond sensitivity",)
     )
-    return (key, *cues, *pair.limits, source)
+    return (key, *cues, *pair.limits, _source(pair))
 
 
 def render(pair: Pair, name: str, layout: str, sample: int) -> Image.Image:
