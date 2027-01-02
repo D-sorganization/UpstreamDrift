@@ -29,7 +29,8 @@ Both payloads must share one world frame and one group partition (same names, sa
 Normalisation: angular momentum by Mh², linear momentum by Mh, force by Mg, moment by Mgh.
 Uncertainty is a sensitivity estimate only: event timing shift combined with supplied interface error floors.
 It excludes marker, inertia and club model error. `score` is RMS difference over RMS uncertainty, address to impact.
-`thoracic` is the lower body acting on the upper body.
+`thoracic` is the lower body acting on the upper body. `python -m src.shared.python.momentum.core.dynamics --help`
+rebuilds both presets from two dynamics archives.
 Comparison validates both source clocks and every consumed vector before interpolation: frame times must be
 finite and strictly increasing, and vector components must be finite real numbers (booleans are rejected).
 Every other number in the embedded payloads must be finite too, consumed or not. NumPy numbers and arrays are
