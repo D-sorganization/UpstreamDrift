@@ -96,3 +96,11 @@ def test_balance_and_trusted_range():
     np.testing.assert_allclose(np.add(a.moment, b.moment), 0, atol=1e-9)
     with pytest.raises(ValueError):
         compute(*args, synthetic=True, trusted=(-1, 20))
+
+
+@pytest.mark.parametrize("options", [{}, {"synthetic": True, "trust": (0, 1)}])
+def test_rejects_missing_or_unknown_options(options):
+    empty = np.empty(0)
+    args = empty, (), empty, empty, empty, empty, {}
+    with pytest.raises(TypeError):
+        compute(*args, **options)

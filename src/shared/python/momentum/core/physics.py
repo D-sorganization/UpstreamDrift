@@ -1,13 +1,61 @@
 """Grouped momentum from uniform pose samples. See README for conventions."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Required, TypedDict, Unpack
+
 import numpy as np
 from scipy.signal import savgol_filter
 
 from ...body_part_viz.mujoco_segment_group_catalog import infer_segment_group_catalog
+from ...core.constants import GRAVITY_M_S2
 from . import Angular, Frame, Group, Interface, MomentumVisuals, Vec, trend
 
 Partition = Mapping[str, tuple[str, ...]]
+Cuts = Mapping[str, tuple[tuple[str, ...], np.ndarray, bool]]
+Momenta = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+DEFAULT_GRAVITY: Vec = (0.0, 0.0, -float(GRAVITY_M_S2))
+
+
+class ComputeOptions(TypedDict, total=False):
+    """Keyword options of :func:`compute`."""
+
+    synthetic: Required[bool]
+    fixed_point: Vec | None
+    cuts: Cuts | None
+    gravity: Vec
+    trusted: tuple[int, int] | None
+    external_moment: np.ndarray | None
+
+
+@dataclass(frozen=True)
+class _Samples:
+    """Validated body samples and their per-body momenta."""
+
+    t: np.ndarray
+    names: tuple[str, ...]
+    mass: np.ndarray
+    r: np.ndarray
+    p: np.ndarray
+    spin: np.ndarray
+    window: int
+
+    def diff(self, x: np.ndarray) -> np.ndarray:
+        """First time derivative along the sample axis."""
+        dt = float(self.t[1] - self.t[0])
+        return np.asarray(savgol_filter(x, self.window, 5, deriv=1, delta=dt, axis=0))
+
+    def members(self, parts: tuple[str, ...]) -> tuple[list[int], np.ndarray]:
+        """Body indices and their mass-weighted COM series."""
+        idx = [self.names.index(v) for v in parts]
+        return idx, np.average(self.r[:, idx], axis=1, weights=self.mass[idx])
+
+    def angular_about(self, idx: list[int], origin: np.ndarray) -> np.ndarray:
+        """Summed angular momentum of bodies ``idx`` about ``origin``."""
+        arm = self.r[:, idx] - origin[:, None]
+        return np.asarray(
+            (self.spin[:, idx] + np.cross(arm, self.p[:, idx])).sum(axis=1)
+        )
 
 
 def preset(names: tuple[str, ...], choice: str = "A") -> Partition:
@@ -40,6 +88,7 @@ def preset(names: tuple[str, ...], choice: str = "A") -> Partition:
 
 
 def vec(x: np.ndarray) -> Vec:
+    """Three-vector as a plain float tuple."""
     return float(x[0]), float(x[1]), float(x[2])
 
 
@@ -50,27 +99,15 @@ def wrench(
     return force, moment + np.cross(offset, force)
 
 
-def compute(
+def _check_inputs(
     t: np.ndarray,
     names: tuple[str, ...],
     mass: np.ndarray,
     r: np.ndarray,
     rotation: np.ndarray,
     inertia: np.ndarray,
-    groups: Partition,
-    *,
-    synthetic: bool,
-    fixed_point: Vec | None = None,
-    cuts: Mapping[str, tuple[tuple[str, ...], np.ndarray, bool]] | None = None,
-    gravity: Vec = (0.0, 0.0, -9.80665),
-    trusted: tuple[int, int] | None = None,
-    external_moment: np.ndarray | None = None,
-) -> MomentumVisuals:
-    """World COM positions, local-to-world rotations and world COM inertias.
-
-    Each cut gives the free subtree, interface point series and whether
-    individually determinable. Only gravity and the cut may load that subtree.
-    """
+    gravity: Vec,
+) -> None:
     n, b = len(t), len(names)
     if (
         n < 7
@@ -98,36 +135,54 @@ def compute(
         np.linalg.eigvalsh(inertia) < -1e-12
     ):
         raise ValueError("invalid COM inertia")
+
+
+def _window(t: np.ndarray, names: tuple[str, ...], groups: Partition) -> int:
+    """Validate the partition and return the odd derivative window."""
     if (
-        len(set(names)) != b
+        len(set(names)) != len(names)
         or sorted(v for members in groups.values() for v in members) != sorted(names)
         or "whole" in groups
         or not all(groups.values())
     ):
         raise ValueError("groups must partition unique bodies")
+    dt = float(t[1] - t[0])
     window = max(7, 2 * round((1.92 / (30 * dt) - 1) / 2) + 1)
-    if window > n:
+    if window > len(t):
         raise ValueError("series shorter than derivative window")
+    return window
 
-    def diff(x: np.ndarray) -> np.ndarray:
-        return np.asarray(savgol_filter(x, window, 5, deriv=1, delta=dt, axis=0))
 
-    velocity = diff(r)
-    skew = diff(rotation) @ rotation.swapaxes(-1, -2)
+def _samples(
+    t: np.ndarray,
+    names: tuple[str, ...],
+    mass: np.ndarray,
+    r: np.ndarray,
+    rotation: np.ndarray,
+    inertia: np.ndarray,
+    window: int,
+) -> _Samples:
+    empty = np.empty(0)
+    s = _Samples(t, names, mass, r, empty, empty, window)
+    velocity = s.diff(r)
+    skew = s.diff(rotation) @ rotation.swapaxes(-1, -2)
     skew = (skew - skew.swapaxes(-1, -2)) / 2
     omega = skew[..., [2, 0, 1], [1, 2, 0]]
     spin = np.einsum("...ij,...j->...i", inertia, omega)
-    p = velocity * mass[:, None]
-    system = np.average(r, axis=1, weights=mass)
+    return replace(s, p=velocity * mass[:, None], spin=spin)
+
+
+def _group_series(
+    s: _Samples, groups: Partition, fixed_point: Vec | None
+) -> tuple[dict[str, float], dict[str, list[Group]], dict[str, dict[str, Momenta]]]:
+    """Linear series per group plus angular momenta and their reference peaks."""
+    system = np.average(s.r, axis=1, weights=s.mass)
     refs: dict[str, float] = {}
     series: dict[str, list[Group]] = {}
-    data: dict[
-        str, dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]
-    ] = {}
-    for key, members in {**groups, "whole": names}.items():
-        idx = [names.index(v) for v in members]
-        com = np.average(r[:, idx], axis=1, weights=mass[idx])
-        linear = p[:, idx].sum(axis=1)
+    data: dict[str, dict[str, Momenta]] = {}
+    for key, members in {**groups, "whole": s.names}.items():
+        idx, com = s.members(members)
+        linear = s.p[:, idx].sum(axis=1)
         origins = {"group_com": com, "system_com": system}
         if fixed_point is not None:
             if np.shape(fixed_point) != (3,) or not np.isfinite(fixed_point).all():
@@ -135,21 +190,29 @@ def compute(
             origins["fixed"] = np.broadcast_to(fixed_point, com.shape)
         angular = {}
         for mode, o in origins.items():
-            h = (spin[:, idx] + np.cross(r[:, idx] - o[:, None], p[:, idx])).sum(axis=1)
+            h = s.angular_about(idx, o)
             size = np.linalg.norm(h, axis=1)
             refs[mode] = max(refs.get(mode, 0.0), float(size.max()))
-            angular[mode] = (h, diff(h), size, diff(size))
+            angular[mode] = (h, s.diff(h), size, s.diff(size))
         data[key] = angular
         series[key] = [
             Group(members, vec(x), vec(y), vec(z), float(u), {}, True)
             for x, y, z, u in zip(
                 com,
                 linear,
-                diff(linear),
-                diff(np.linalg.norm(linear, axis=1)),
+                s.diff(linear),
+                s.diff(np.linalg.norm(linear, axis=1)),
                 strict=True,
             )
         ]
+    return refs, series, data
+
+
+def _attach_angular(
+    refs: Mapping[str, float],
+    series: Mapping[str, list[Group]],
+    data: Mapping[str, Mapping[str, Momenta]],
+) -> None:
     for key, modes in data.items():
         for mode, (h, rate, size, gain) in modes.items():
             axis: Vec = (0.0, 0.0, 1.0)
@@ -166,7 +229,37 @@ def compute(
                     held,
                     trend(gain[i], refs[mode]),
                 )
-    loads: list[dict[str, Interface]] = [{} for _ in t]
+
+
+def _interfaces(
+    s: _Samples, cuts: Cuts, gravity: Vec, valid: tuple[int, int]
+) -> list[dict[str, Interface]]:
+    """Per-frame cut wrenches inside the trusted interval."""
+    n = len(s.t)
+    loads: list[dict[str, Interface]] = [{} for _ in range(n)]
+    for label, (parts, point, determinate) in cuts.items():
+        if (
+            not parts
+            or len(set(parts)) != len(parts)
+            or point.shape != (n, 3)
+            or not np.isfinite(point).all()
+        ):
+            raise ValueError("invalid free subtree")
+        idx, center = s.members(parts)
+        weight = s.mass[idx].sum() * np.asarray(gravity)
+        force = s.diff(s.p[:, idx].sum(axis=1)) - weight
+        torque = s.diff(s.angular_about(idx, center))
+        _, moment = wrench(center - point, force, torque)
+        for i in range(valid[0], valid[1] + 1):
+            loads[i][label] = Interface(
+                vec(point[i]), vec(force[i]), vec(moment[i]), determinate, True
+            )
+    return loads
+
+
+def _valid_range(
+    n: int, trusted: tuple[int, int] | None, external_moment: np.ndarray | None
+) -> tuple[int, int]:
     valid = trusted if trusted is not None else (0, n - 1)
     if not 0 <= valid[0] <= valid[1] < n:
         raise ValueError("invalid trusted interval")
@@ -175,27 +268,39 @@ def compute(
         or not np.isfinite(external_moment[valid[0] : valid[1] + 1]).all()
     ):
         raise ValueError("invalid external moment series")
-    for label, (parts, point, determinate) in (cuts or {}).items():
-        if (
-            not parts
-            or len(set(parts)) != len(parts)
-            or point.shape != (n, 3)
-            or not np.isfinite(point).all()
-        ):
-            raise ValueError("invalid free subtree")
-        idx = [names.index(v) for v in parts]
-        center = np.average(r[:, idx], axis=1, weights=mass[idx])
-        force = diff(p[:, idx].sum(axis=1)) - mass[idx].sum() * np.asarray(gravity)
-        torque = diff(
-            (spin[:, idx] + np.cross(r[:, idx] - center[:, None], p[:, idx])).sum(
-                axis=1
-            )
-        )
-        _, moment = wrench(center - point, force, torque)
-        for i in range(valid[0], valid[1] + 1):
-            loads[i][label] = Interface(
-                vec(point[i]), vec(force[i]), vec(moment[i]), determinate, True
-            )
+    return valid
+
+
+def compute(
+    t: np.ndarray,
+    names: tuple[str, ...],
+    mass: np.ndarray,
+    r: np.ndarray,
+    rotation: np.ndarray,
+    inertia: np.ndarray,
+    groups: Partition,
+    **options: Unpack[ComputeOptions],
+) -> MomentumVisuals:
+    """World COM positions, local-to-world rotations and world COM inertias.
+
+    Keyword options: ``synthetic`` (required), ``fixed_point``, ``cuts``,
+    ``gravity``, ``trusted`` and ``external_moment``. Each cut gives the free
+    subtree, interface point series and whether individually determinable. Only
+    gravity and the cut may load that subtree.
+    """
+    unknown = set(options) - set(ComputeOptions.__annotations__)
+    if unknown or "synthetic" not in options:
+        raise TypeError(f"synthetic is required; unknown options: {sorted(unknown)}")
+    fixed_point = options.get("fixed_point")
+    gravity = options.get("gravity", DEFAULT_GRAVITY)
+    external_moment = options.get("external_moment")
+    _check_inputs(t, names, mass, r, rotation, inertia, gravity)
+    window = _window(t, names, groups)
+    s = _samples(t, names, mass, r, rotation, inertia, window)
+    refs, series, data = _group_series(s, groups, fixed_point)
+    _attach_angular(refs, series, data)
+    valid = _valid_range(len(t), options.get("trusted"), external_moment)
+    loads = _interfaces(s, options.get("cuts") or {}, gravity, valid)
     whole = series.pop("whole")
     frames = []
     for i, time in enumerate(t):
@@ -213,5 +318,10 @@ def compute(
             )
         )
     return MomentumVisuals(
-        tuple(frames), refs, window, synthetic, True, fixed_point=fixed_point
+        tuple(frames),
+        refs,
+        window,
+        options["synthetic"],
+        True,
+        fixed_point=fixed_point,
     )
