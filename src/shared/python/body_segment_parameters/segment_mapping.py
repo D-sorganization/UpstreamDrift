@@ -224,27 +224,33 @@ class _Articulation:
         self.frames: Record = {}
 
     def find(self, suffix: str) -> str:
+        """Return the one solid name ending in ``suffix``, else ``ValueError``."""
         matches = [n for n in self._owners if n.endswith(suffix)]
         if len(matches) != 1:
             raise ValueError(f"ambiguous or missing landmark {suffix}")
         return matches[0]
 
     def placement(self, suffix: str) -> Any:
+        """Return the placement of the landmark solid."""
         return _rigid(self._solids[self.find(suffix)]["placement"])
 
     def _joint(self, suffix: str) -> Record:
         return self._joints[self._owners[self.find(suffix)]]
 
     def base(self, suffix: str) -> Any:
+        """Return the parent-to-base transform of the landmark's joint."""
         return _rigid(self._joint(suffix)["parent_to_base"])
 
     def follower(self, suffix: str) -> Any:
+        """Return the child-to-follower transform of the landmark's joint."""
         return _rigid(self._joint(suffix)["child_to_follower"])
 
     def child(self, suffix: str) -> Any:
+        """Return the zero-pose parent-to-child transform."""
         return self.follower(suffix) @ np.linalg.inv(self.base(suffix))
 
     def add(self, key: str, suffix: str, frame: Any, target: Record) -> None:
+        """Record the target segment and its frame under ``key``."""
         self.targets[key] = target
         self.frames[key] = {self.find(suffix): frame}
 
