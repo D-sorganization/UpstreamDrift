@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -45,6 +45,10 @@ class Pair:
     reference_rows: tuple[int, ...]
     traces: Mapping[str, Mapping[str, Any]]
     limits: tuple[str, ...]
+    # Fitted cameras per view, so a clip frames once instead of every frame.
+    cameras: dict[tuple[str, tuple[int, int], bool], dict[str, Camera]] = field(
+        default_factory=dict, compare=False
+    )
 
     @classmethod
     def build(
@@ -80,9 +84,18 @@ class Pair:
             raise ValueError(f"unknown event: {name!r}")
         return int(np.abs(self.phase - self.events.index(name)).argmin())
 
-    def h_ref(self, mode: str) -> float:
-        """Ring scale common to both swings."""
-        return max(c.payload.h_ref[mode] for c in (self.subject, self.reference))
+    def ring_ref(self, mode: str) -> float:
+        """|H| at the full ring radius: largest group value of either swing."""
+        return max(c.ring_ref(mode) for c in (self.subject, self.reference))
+
+    def whole_ref(self, mode: str) -> float:
+        """Scale of the combined ring, so it is also at most full radius."""
+        whole = max(
+            float(np.linalg.norm(frame.whole.angular[mode].vector))
+            for context in (self.subject, self.reference)
+            for frame in context.payload.frames
+        )
+        return max(whole, self.ring_ref(mode))
 
     def camera(self, context: Context) -> Camera:
         """Reference view direction and scale, centred on ``context``'s golfer."""

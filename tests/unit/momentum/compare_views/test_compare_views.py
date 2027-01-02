@@ -37,8 +37,8 @@ def test_cue_describes_difference_against_uncertainty() -> None:
 
 
 def test_scales_are_shared_by_both_swings(pair: data.Pair) -> None:
-    refs = [c.payload.h_ref["system_com"] for c in (pair.subject, pair.reference)]
-    assert pair.h_ref("system_com") == max(refs)
+    refs = [c.ring_ref("system_com") for c in (pair.subject, pair.reference)]
+    assert pair.ring_ref("system_com") == max(refs)
     assert pair.camera(pair.subject).direction == pair.camera(pair.reference).direction
 
 
@@ -72,3 +72,26 @@ def test_capture_writes_stills_sheet_and_rejects_unknown(pair, tmp_path) -> None
     assert (tmp_path / "contact_sheet.png").exists()
     with pytest.raises(ValueError, match="unknown"):
         capture.capture(pair, tmp_path, ["nope"])
+
+
+def test_stacks_have_no_long_leaders(pair: data.Pair) -> None:
+    sample = pair.event_sample("top")
+    row = pair.row(pair.subject, sample)
+    stage = scenes.SCENES["tornado"].build(pair, pair.subject, row, sample)
+    for mesh in stage.meshes:
+        assert mesh.opacity != 0.5  # connectors were the only half-opaque meshes
+
+
+def test_wrist_difference_is_wrapped() -> None:
+    assert views.wrapped(350.0) == pytest.approx(-10.0)
+    assert views.wrapped(-190.0) == pytest.approx(170.0)
+    assert np.isnan(views.wrapped(np.nan))
+
+
+def test_framing_keeps_everything_drawn_in_view(pair: data.Pair) -> None:
+    scene = scenes.SCENES["gears"]
+    size = (624, 1080)
+    cameras = [
+        scenes.framed(pair, c, scene, size) for c in (pair.subject, pair.reference)
+    ]
+    assert cameras[0].half_height_m == cameras[1].half_height_m

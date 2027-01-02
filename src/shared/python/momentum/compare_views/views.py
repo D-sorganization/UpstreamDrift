@@ -22,7 +22,7 @@ from ..render.layout import (
     _font,
     compose_view,
 )
-from ..render.stage import render_stage
+from ..render.stage import render_dimmed, render_stage
 from .data import Pair
 from .scenes import SCENES, Scene, framed, overlay
 
@@ -44,6 +44,11 @@ def _angles(context: Context, panel: str) -> tuple[NDArray[np.float64], ...]:
         return context.steer_deg, context.axis_tilt_deg
     hips = shoulder_series(context.joints["left_hips"], context.joints["right_hips"])
     return hips.turn_deg, hips.tilt_deg
+
+
+def wrapped(degrees: float) -> float:
+    """Angle difference on (-180, 180]; ``nan`` stays ``nan``."""
+    return float(180.0 - (180.0 - degrees) % 360.0)
 
 
 def _angle_lines(pair: Pair, panel: str) -> list[Line]:
@@ -108,7 +113,7 @@ def _legend(pair: Pair, panel: str, sample: int) -> list[tuple[str, str]]:
     entries = []
     if panel in _ANGLES:
         for label, subject, reference, colour in _angle_lines(pair, panel):
-            delta = subject[sample] - reference[sample]
+            delta = wrapped(subject[sample] - reference[sample])
             text = f"{delta:+.0f} deg" if np.isfinite(delta) else "not determinable"
             entries.append((f"{label.split(' (')[0]}: {text}", colour))
         return entries
@@ -126,14 +131,18 @@ def _legend(pair: Pair, panel: str, sample: int) -> list[tuple[str, str]]:
 def _scene_image(pair: Pair, scene: Scene, layout: str, sample: int) -> Image.Image:
     if layout == "overlay":
         stage = overlay(pair, scene, sample)
-        return render_stage(stage, camera=framed(pair, pair.subject, scene))
+        camera = framed(
+            pair, pair.subject, scene, (MAIN_WIDTH, VIEW_SIZE[1]), merged=True
+        )
+        return render_stage(stage, camera=camera)
     half = MAIN_WIDTH // 2
     main = Image.new("RGB", (MAIN_WIDTH, VIEW_SIZE[1]), BACKGROUND)
     draw_on = (("Subject", pair.subject), ("Reference", pair.reference))
     for column, (label, context) in enumerate(draw_on):
         stage = scene.build(pair, context, pair.row(context, sample), sample)
-        camera = framed(pair, context, scene)
-        image = render_stage(stage, camera=camera, size=(half, VIEW_SIZE[1]))
+        camera = framed(pair, context, scene, (half, VIEW_SIZE[1]))
+        draw = render_dimmed if scene.dim else render_stage
+        image = draw(stage, camera=camera, size=(half, VIEW_SIZE[1]))
         main.paste(image, (column * half, 0))
         ImageDraw.Draw(main).text(
             (column * half + 32, 130), label, font=_font(32), fill=FOREGROUND
@@ -154,6 +163,12 @@ def _notes(pair: Pair, layout: str, panel: str) -> Sequence[str]:
         if panel in _ANGLES
         else ("Yellow ring and cue words: body-size-normalised, beyond sensitivity",)
     )
+    if panel == "angular_momentum":
+        cues = (
+            *cues,
+            f"Ring scale 0.50 m: {pair.ring_ref('group_com'):.1f} N·m·s per part, "
+            f"{pair.ring_ref('system_com'):.1f} in stacks",
+        )
     return (key, *cues, *pair.limits, source)
 
 

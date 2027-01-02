@@ -8,12 +8,12 @@ from dataclasses import dataclass, replace
 import numpy as np
 import pyvista as pv
 
-from ..geometry import glyphs, linear
+from ..geometry import glyphs, linear, style
 from ..geometry.mesh import Mesh as Glyph
 from ..geometry.mesh import circle, tube
 from ..overlays import SegmentVisibility, joint_connectors, shoulder_board
 from ..render.context import Context
-from ..render.stage import Camera, Mesh, Stage
+from ..render.stage import Camera, Mesh, Stage, fit_camera, stage_points
 from ..render.views import _meshes, _tube
 from .data import Pair
 
@@ -31,7 +31,7 @@ class Scene:
     title: str
     build: Build
     panel: str  # trace quantity, or a pose-angle panel name
-    wide: float = 0.0  # extra sideways room, metres, for a stack
+    dim: bool = False  # draw dimmed limbs at exactly their opacity
 
 
 def _halos(pair: Pair, context: Context, row: int, sample: int, q: str) -> list[Glyph]:
@@ -51,11 +51,12 @@ def _tori(pair: Pair, context: Context, row: int, sample: int, mode: str) -> lis
     for name, group in context.payload.frames[row].groups.items():
         items += glyphs.torus_glyph(
             group.angular[mode],
-            pair.h_ref(mode),
+            pair.ring_ref(mode),
             group.com,
             name,
             2.0 * np.pi * float(pair.phase[sample]),
             estimated=group.estimated,
+            min_radius=style.MIN_VISIBLE_RADIUS_M,
         )
     return items
 
@@ -80,17 +81,16 @@ def _stack(kind: str) -> Build:
         spacing = min(0.7, 1.8 / len(frame.groups))
         items = glyphs.stack_glyphs(
             frame,
-            pair.h_ref(mode),
+            pair.ring_ref(mode),
             base,
             kind=kind,
             mode=mode,
             order=context.groups,
             spacing=spacing,
             phase=2.0 * np.pi * float(pair.phase[sample]),
+            min_radius=style.MIN_VISIBLE_RADIUS_M,
+            whole_h_ref=pair.whole_ref(mode),
         )
-        for level, (name, group) in enumerate(frame.groups.items()):
-            top = base + (0.0, 0.0, spacing * level)
-            items.append(glyphs.connector(group.com, top, name))
         items += _tori(pair, context, row, sample, mode)
         items += _halos(pair, context, row, sample, _ANGULAR)
         return Stage(context.limbs(row, opacity=0.4), tuple(_meshes(items)))
@@ -154,24 +154,14 @@ def _highlight(pair: Pair, context: Context, row: int, sample: int) -> Stage:
 
 SCENES: dict[str, Scene] = {
     "torus": Scene("Angular Momentum Torus", _torus, _ANGULAR),
-    "tornado": Scene("Momentum Ring Stack", _stack("tornado"), _ANGULAR, 0.5),
-    "gears": Scene("Stack of Gears", _stack("gears"), _ANGULAR, 0.5),
+    "tornado": Scene("Momentum Ring Stack", _stack("tornado"), _ANGULAR),
+    "gears": Scene("Stack of Gears", _stack("gears"), _ANGULAR),
     "linear": Scene("Linear Momentum", _linear, "linear_momentum"),
     "shoulder_plane": Scene("Shoulder Plane", _shoulders, "shoulders"),
     "wrist_wheel": Scene("Wrist Steering Wheel", _wheel, "wrists"),
     "connectors": Scene("Left to Right Connectors", _connectors, "hips"),
-    "highlight": Scene("Arms and Club Highlighted", _highlight, _ANGULAR),
+    "highlight": Scene("Arms and Club Highlighted", _highlight, _ANGULAR, True),
 }
-
-
-def framed(pair: Pair, context: Context, scene: Scene) -> Camera:
-    """Camera for ``scene``, widened and shifted toward its stack."""
-    camera = pair.camera(context)
-    # Without a stack, lean toward the club side so the shaft stays in frame.
-    shift = scene.wide or -0.25
-    focus = np.asarray(camera.focus) + shift * _side_axis(camera)
-    x, y, z = (float(v) for v in focus)
-    return replace(camera, focus=(x, y, z), half_height_m=1.7 + scene.wide)
 
 
 def overlay(pair: Pair, scene: Scene, sample: int) -> Stage:
@@ -204,6 +194,42 @@ def overlay(pair: Pair, scene: Scene, sample: int) -> Stage:
         if not mesh.outline
     )
     return Stage(first.limbs + limbs, first.meshes + meshes)
+
+
+def framed(
+    pair: Pair,
+    context: Context,
+    scene: Scene,
+    size: tuple[int, int],
+    *,
+    merged: bool = False,
+) -> Camera:
+    """One steady camera for ``scene``, the same scale for both swings.
+
+    It holds everything drawn at address, top, delivery and impact; ``merged``
+    frames the overlay of both swings.
+    """
+    named = [e for e in ("address", "top", "delivery", "impact") if e in pair.events]
+    samples = [pair.event_sample(e) for e in named] or [0]
+    key = (scene.title, size, merged)
+    fits = pair.cameras.get(key, {})
+    swings = (("subject", pair.subject), ("reference", pair.reference))
+    for label, one in () if fits else swings:
+        stages = [
+            overlay(pair, scene, s)
+            if merged
+            else scene.build(pair, one, pair.row(one, s), s)
+            for s in samples
+        ]
+        fits[label] = fit_camera(
+            stage_points(*stages), pair.camera(one).direction, size, fill=0.66
+        )
+    pair.cameras[key] = fits
+    camera = fits["subject" if context is pair.subject else "reference"]
+    half = max(c.half_height_m for c in fits.values())
+    x, y, z = camera.focus
+    # Nudge up: the notes take the bottom of the frame.
+    return replace(camera, focus=(x, y, z - 0.08 * half), half_height_m=half)
 
 
 __all__ = ["CUE", "GHOST", "SCENES", "Scene", "framed", "overlay"]
