@@ -1,4 +1,4 @@
-Active joint strength surfaces
+Active Joint Strength Surfaces
 AffineDrift Comparison Fixtures
 Anatomical Inertia Mapping
 Angular Travel Timing
@@ -29,10 +29,10 @@ Downswing Coordination
 Engine Abstraction
 Explicit Fitting Coordinates and Stored Overlay Recall
 Fleet Render
-Flexible-shaft step convergence
+Flexible-Shaft Step Convergence
 Flight and Rollout Unit Gate
 Force and Torque Overlay Pipeline
-Forward torque QP
+Forward Torque QP
 GRF Plausibility Gate
 Golf View Presets and Bundle Overlay Provider
 Grip Load Reports
@@ -60,7 +60,7 @@ Matched-Swing Partition Isolation
 Measured Force-Plate GRF Injection
 Measured Prediction Loop
 Measured QP Rollout Receipts
-Measured v2 anatomical ROM
+Measured v2 Anatomical ROM
 Mocap Data Loading
 Model Appearance (Engine-Agnostic Visuals)
 Motion Capture Conversion
@@ -134,7 +134,7 @@ Swing Repeatability
 Swing Report Capture Manifest
 Swing Report Plot Choices
 Swing Variation Bundle v1
-Swing variation comparison view
+Swing Variation Comparison View
 Synthetic Club Builds
 Synthetic Shaft EI Records
 Tagged C3D Pose Decoding
