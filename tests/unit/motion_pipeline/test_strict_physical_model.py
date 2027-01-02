@@ -30,6 +30,12 @@ from src.shared.python.motion_pipeline.orchestrator import (
     PipelineConfig,
     PreprocessingStep,
 )
+from src.shared.python.motion_pipeline.sixdof import (
+    RigidBody6DOFTrajectory,
+    RigidBodyPose,
+    RigidBodyPoseFrame,
+    SensorToSegmentCalibration,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -49,6 +55,10 @@ EXPECTED_STRICT_SUBCLASSES = (
     MuscleActivationTrajectory,
     PipelineConfig,
     PreprocessingStep,
+    RigidBody6DOFTrajectory,
+    RigidBodyPose,
+    RigidBodyPoseFrame,
+    SensorToSegmentCalibration,
     SkeletonRig,
     TorqueFrame,
     TorqueTrajectory,
