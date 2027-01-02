@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -273,6 +277,93 @@ def test_replay_round_trip_is_flagged_and_rejected_by_dynamics(rig, tmp_path) ->
             b'{"coordinate_order": ["x"]}', ("x",), 0.1, zeros[0], zeros[0], zeros,
             np.zeros((2, 1)), np.zeros((2, 1)), "mujoco", manifest,
         )  # fmt: skip
+
+
+def _synthetic_replay(tmp_path: Path) -> tuple[Path, SourceSwing]:
+    """Save a replay of a small synthetic swing, without MuJoCo."""
+    times = np.linspace(0.0, 1.0, 21)
+    q = np.stack([np.sin((i + 1) * times) for i in range(6)], axis=1)
+    swing = SourceSwing(times, q, ("px", "sx", "nk", "ls", "lw", "rs"))
+    split = split_at(_tree(), "thorax", keep_proximal=("head",))
+    frames = schedule([preset_take("full", 0.0, 1.0, rate=1.0)], fps=10)
+    path = tmp_path / "replay.npz"
+    MotionLayerReplay.build(swing, split, frames, lambda _: 0.0).save(path)
+    return path, swing
+
+
+def _rewritten_manifest(path: Path, change) -> Path:  # noqa: ANN001 - test helper
+    with np.load(path, allow_pickle=False) as data:
+        record = {name: data[name] for name in data.files}
+    manifest = json.loads(str(record["manifest"]))
+    change(manifest)
+    record["manifest"] = json.dumps(manifest)
+    out = path.with_name("rewritten.npz")
+    np.savez_compressed(out, **record)
+    return out
+
+
+def test_a_replay_opened_against_a_different_capture_of_the_same_length_is_refused(
+    tmp_path,
+) -> None:
+    path, swing = _synthetic_replay(tmp_path)
+    same_length = SourceSwing(swing.times_s, swing.q + 0.01, swing.coordinate_order)
+    assert same_length.q.shape == swing.q.shape
+    assert re.fullmatch(r"[0-9a-f]{64}", swing.recording_sha256)
+    assert same_length.recording_sha256 != swing.recording_sha256
+    opened = MotionLayerReplay.load(path, capture=swing)
+    assert opened.manifest()["recording_sha256"] == swing.recording_sha256
+    with pytest.raises(ValueError, match="different capture"):
+        MotionLayerReplay.load(path, capture=same_length)
+
+
+def test_a_record_without_a_recording_identity_opens_but_never_matches_a_capture(
+    tmp_path,
+) -> None:
+    path, swing = _synthetic_replay(tmp_path)
+    legacy = _rewritten_manifest(path, lambda m: m.pop("recording_sha256"))
+    replay = MotionLayerReplay.load(legacy)
+    assert replay.recording_sha256 is None
+    assert "recording_sha256" not in replay.manifest()
+    with pytest.raises(ValueError, match="no recording identity"):
+        MotionLayerReplay.load(legacy, capture=swing)
+
+
+def test_recording_identity_binds_the_clock_coordinates_and_order() -> None:
+    times = np.linspace(0.0, 1.0, 5)
+    q = np.arange(15.0).reshape(5, 3)
+    order = ("x", "y", "z")
+    base = SourceSwing(times, q, order)
+    copy = SourceSwing(times.copy(), q.copy(), order)
+    assert base.recording_sha256 == copy.recording_sha256
+    variants = (
+        SourceSwing(times + 0.5, q, order),
+        SourceSwing(times, q, ("x", "z", "y")),
+        SourceSwing(times, q + 1e-9, order),
+    )
+    assert len({base.recording_sha256, *(v.recording_sha256 for v in variants)}) == 4
+
+
+def test_a_malformed_recording_identity_is_rejected(tmp_path) -> None:
+    path, swing = _synthetic_replay(tmp_path)
+    replay = MotionLayerReplay.load(path)
+    assert replay.recording_sha256 == swing.recording_sha256
+    with pytest.raises(ValueError, match="recording_sha256"):
+        MotionLayerReplay(
+            replay.coordinate_order,
+            replay.layers,
+            replay.arrays,
+            recording_sha256="not-a-digest",
+        )
+    bad = _rewritten_manifest(path, lambda m: m.update(recording_sha256="XYZ"))
+    with pytest.raises(ValueError, match="recording_sha256"):
+        MotionLayerReplay.load(bad)
+
+
+def test_a_foreign_recording_identity_is_refused_on_load(tmp_path) -> None:
+    path, swing = _synthetic_replay(tmp_path)
+    foreign = _rewritten_manifest(path, lambda m: m.update(recording_sha256="0" * 64))
+    with pytest.raises(ValueError, match="different capture"):
+        MotionLayerReplay.load(foreign, capture=swing)
 
 
 def test_every_rendered_frame_is_stamped_with_the_notice(monkeypatch) -> None:

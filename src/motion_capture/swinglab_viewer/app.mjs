@@ -130,8 +130,15 @@ function render() {
   const split = splitOn(), { clientWidth: w, clientHeight: h } = $('stage');
   const views = split ? stageViews() : [{ x: 0, y: 0, w, h }];
   viewNames.forEach((label, i) => {
-    label.hidden = !split;
-    if (split) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
+    const subject = i ? ghost : swing;
+    label.hidden = !split && (i===1 || !swing || !mixer.active);
+    if (!label.hidden) {
+      const tag = subject?.skeleton.clubLabel ?? 'Markers only';
+      const other = !split && ghost && !soloMix() ? ' / Ref · '+ghost.skeleton.clubLabel : '';
+      const caption = (i ? 'Reference' : 'Player A')+' · '+tag+other;
+      if (label.textContent!==caption) label.textContent=caption;
+    }
+    if (!label.hidden) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
   });
   camera.aspect = Math.max(1, views[0].w) / Math.max(1, views[0].h); camera.updateProjectionMatrix();
   // Frame each viewport after layout changes without resetting the user's orbit or zoom.
@@ -160,7 +167,8 @@ function createSkeleton(tracks, { parsed = null, overlay = false }) {
   const warnings = new Map(parsed ? tracks.map((track) => [track, triadWarnings(parsed, track)]) : []);
   const tint = overlay ? { transparent: true, opacity: 0.72, depthTest: false, depthWrite: false } : {};
   const byItem = new Map(tracks.map((track) => [track.item, track]));
-  const bones = SKELETON_PAIRS.map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
+  const club = createClubView(tracks,overlay,tint);
+  const bones = SKELETON_PAIRS.filter(([,b])=>b!=='Club').map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
   const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial(tint), tracks.length);
   // Allocated before the first render: r128 compiles instance colors in only when they exist.
   joints.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * tracks.length), 3);
@@ -168,8 +176,9 @@ function createSkeleton(tracks, { parsed = null, overlay = false }) {
   const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: overlay ? 0xff93ca : 0x8fa6b0, ...tint }));
   joints.frustumCulled = lines.frustumCulled = false;
   return {
-    objects: [joints, lines],
+    objects: [joints, lines, ...club.objects],
     show(frame) {
+      this.clubLabel = club.show(frame);
       let vertex = 0, drawn = 0;
       for (const track of tracks) {
         if (!isPlaced(track, frame)) continue;
@@ -510,7 +519,7 @@ function applyFrameRotation(tracks, matrix) {
         positions[i+j] = x*sourcePositions[i]+y*sourcePositions[i+1]+z*sourcePositions[i+2];
       }
     }
-    return {...track, sourcePositions, positions};
+    return {...track, sourcePositions, positions, ...(track.club ? {club:applyFrameRotation(track.club,matrix)} : {})};
   });
 }
 /* frame-end */
@@ -518,6 +527,8 @@ function applyFrameRotation(tracks, matrix) {
 function captureTracks(parsed) {
   const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => fillTrack(buildTrack(parsed, item), parsed.sampleRate));
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
+  const club = tracks.find(t=>t.item==='Club');
+  if (club) club.club = digitizedClub(parsed);
   return tracks;
 }
 
@@ -654,7 +665,7 @@ function setCompact(on) {
 
 /** The demo loses the club briefly and the lead hand for longer. */
 function demoCapture() {
-  const parsed = parseRW3(generateDemoRW3(), 'demo.rw3');
+  const parsed = parseRW3(demoClubRW3(generateDemoRW3()), 'demo.rw3');
   for (const [item, start, end] of [['Club', 126, 129], ['Club', 150, 162], ['LHand', 60, 62]]) {
     for (const axis of ['X', 'Y', 'Z']) for (let f = start; f <= end; f++) parsed.rows[f][parsed.itemMap[item][axis]] = Number.NaN;
   }

@@ -188,7 +188,15 @@ class URDFParser:
             ParsedModel with parsed contents
         """
         xml_string, source_path = self._read_source(source)
+        return self._parse_document(xml_string, source_path, read_only)
 
+    def _parse_document(
+        self,
+        xml_string: str,
+        source_path: Path | None,
+        read_only: bool,
+    ) -> ParsedModel:
+        """Parse URDF XML text; ``source_path`` only anchors mesh lookup."""
         fast = self._try_rust_fast_path(xml_string, source_path, read_only)
         if fast is not None:
             return fast
@@ -301,8 +309,17 @@ class URDFParser:
             return None
 
     def parse_string(self, xml_string: str, read_only: bool = False) -> ParsedModel:
-        """Parse URDF from XML string."""
-        return self.parse(xml_string, read_only=read_only)
+        """Parse URDF from an XML string.
+
+        The argument is always treated as document content.
+
+        Raises:
+            TypeError: If ``xml_string`` is not a string.
+            ValueError: If it is not a valid URDF document.
+        """
+        if not isinstance(xml_string, str):
+            raise TypeError("xml_string must be a str")
+        return self._parse_document(xml_string, None, read_only)
 
     def _is_xacro(self, path: Path) -> bool:
         """Whether a path names a xacro file, by extension.
