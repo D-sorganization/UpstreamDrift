@@ -273,3 +273,131 @@ def test_numpy_scalars_are_valid_numbers():
     )
     two = np.int64(2)
     assert compare(swing, reference, samples_per_phase=two).traces  # type: ignore[arg-type]
+
+
+def test_narrow_numpy_sample_count_keeps_every_event_knot():
+    pair = synthetic_pair()
+    narrow = compare(*pair, samples_per_phase=np.int8(60))  # type: ignore[arg-type]
+    assert narrow.phase == compare(*pair, samples_per_phase=60).phase
+    assert len(narrow.phase) == 60 * (len(EVENTS) - 1) + 1
+    assert narrow.phase[::60] == tuple(range(len(EVENTS)))
+
+
+def with_frames(swing, transform):
+    """Swing with transform applied to every frame (or frame index)."""
+    frames = tuple(transform(i, f) for i, f in enumerate(swing.visuals.frames))
+    return replace(swing, visuals=replace(swing.visuals, frames=frames))
+
+
+def test_missing_load_after_determinable_start_is_not_determinable():
+    subject, reference = synthetic_pair(gain=1)
+
+    def determinable(swing):
+        return with_frames(
+            swing,
+            lambda i, f: replace(
+                f,
+                interfaces={
+                    name: replace(load, determinable=True)
+                    for name, load in f.interfaces.items()
+                },
+            ),
+        )
+
+    subject, reference = determinable(subject), determinable(reference)
+    kept = with_frames(
+        subject, lambda i, f: replace(f, interfaces={}) if f.time > 0.5 else f
+    )
+    result = compare(kept, reference, samples_per_phase=10)
+    item = trace(result, "hands.moment.z")
+    assert item.difference[0] is not None and item.difference[-1] is None
+    assert not item.determinable
+
+
+@pytest.mark.parametrize(
+    "value, error",
+    [
+        (NAN, ValueError),
+        (INF, ValueError),
+        (True, TypeError),
+        ("0.5", TypeError),
+    ],
+)
+def test_bad_frame_time_is_rejected_before_interpolation(value, error):
+    subject, reference = synthetic_pair(gain=1)
+    bad = with_frames(subject, lambda i, f: replace(f, time=value) if i == 60 else f)
+    with pytest.raises(error, match="time"):
+        compare(bad, reference, samples_per_phase=20)
+    with pytest.raises(error, match="time"):
+        compare(subject, bad, samples_per_phase=20)
+
+
+@pytest.mark.parametrize("kind", ["duplicate", "decreasing", "reversed"])
+def test_nonincreasing_frame_times_are_rejected(kind):
+    subject, reference = synthetic_pair(gain=1)
+    frames = list(subject.visuals.frames)
+    if kind == "duplicate":
+        frames[60] = replace(frames[60], time=frames[59].time)
+    elif kind == "decreasing":
+        frames[60] = replace(frames[60], time=frames[59].time - 0.001)
+    else:
+        frames[40:81] = frames[40:81][::-1]
+    bad = replace(subject, visuals=replace(subject.visuals, frames=tuple(frames)))
+    with pytest.raises(ValueError, match="increasing"):
+        compare(bad, reference, samples_per_phase=20)
+
+
+@pytest.mark.parametrize(
+    "value, error, where",
+    [
+        (True, TypeError, "linear"),
+        ("1", TypeError, "linear"),
+        (NAN, ValueError, "linear"),
+        (INF, ValueError, "moment"),
+        (True, TypeError, "angular"),
+    ],
+)
+def test_bad_vector_component_is_rejected_before_interpolation(value, error, where):
+    subject, reference = synthetic_pair(gain=1)
+
+    def break_frame(i, f):
+        if i != 60:
+            return f
+        if where == "linear":
+            groups = {
+                **f.groups,
+                "legs": replace(f.groups["legs"], linear=(value, 0.0, 0.0)),
+            }
+            return replace(f, groups=groups)
+        if where == "moment":
+            return replace(
+                f,
+                interfaces={
+                    "hands": replace(f.interfaces["hands"], moment=(0.0, value, 0.0))
+                },
+            )
+        angular = f.whole.angular["system_com"]
+        whole = replace(
+            f.whole,
+            angular={
+                **f.whole.angular,
+                "system_com": replace(angular, vector=(value, 0.0, 0.0)),
+            },
+        )
+        return replace(f, whole=whole)
+
+    bad = with_frames(subject, break_frame)
+    with pytest.raises(error, match=where):
+        compare(bad, reference, samples_per_phase=20)
+
+
+def test_numpy_body_scale_survives_strict_json():
+    subject, reference = synthetic_pair()
+    swing = replace(subject, scale=BodyScale(np.float32(80), np.int64(2), False))  # type: ignore[arg-type]
+    result = compare(swing, reference, samples_per_phase=2)
+    wire = json.loads(json.dumps(to_wire(result), allow_nan=False))
+    assert wire["subject_scale"] == {
+        "mass_kg": 80.0,
+        "height_m": 2.0,
+        "estimated": False,
+    }
