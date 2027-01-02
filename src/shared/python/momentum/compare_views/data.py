@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,7 +46,7 @@ class Pair:
     traces: Mapping[str, Mapping[str, Any]]
     limits: tuple[str, ...]
     # Fitted cameras per view, so a clip frames once instead of every frame.
-    cameras: dict[tuple[str, tuple[int, int], bool], dict[str, Camera]] = field(
+    cameras: dict[Hashable, dict[str, Camera]] = field(
         default_factory=dict, compare=False
     )
 
