@@ -89,3 +89,16 @@ def test_preconditions():
     bad = replace(other, frames=(frame,) + other.frames[1:])
     with pytest.raises(ValueError, match="groups"):
         compare(replace(subject, visuals=bad), reference)
+
+
+def test_swing_answers_for_its_own_error_inputs():
+    subject, _ = synthetic_pair()
+    floored = replace(subject, floors={"hands": (3.0, 4.0)})
+    assert floored.floor("hands", "force") == 3.0
+    assert floored.floor("hands", "moment") == 4.0
+    assert floored.floor("hands", "linear_momentum") == 0.0
+    assert floored.floor("thoracic", "force") == 0.0
+    assert len(floored.loads("hands")) == len(floored.visuals.frames)
+    assert floored.loads("missing") == []
+    guessed = replace(subject, scale=BodyScale(80.0, 1.8, True))
+    assert guessed.estimated

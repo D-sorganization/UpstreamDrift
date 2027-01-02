@@ -9,11 +9,11 @@ from dataclasses import asdict, dataclass, field, replace
 
 import numpy as np
 
-from . import Frame, MomentumVisuals, synthetic_fixture
+from ...core.physics_constants import GRAVITY_M_S2
+from . import Frame, Interface, MomentumVisuals, synthetic_fixture
 
 EVENTS = ("address", "top", "transition", "delivery", "impact", "finish")
 AXES = ("x", "y", "z", "magnitude")
-G = 9.80665
 Series = tuple[float | None, ...]
 
 
@@ -49,6 +49,24 @@ class Swing:
             raise ValueError(f"events must be increasing times for {EVENTS}")
         if not self.timing_sigma_s >= 0:
             raise ValueError("timing_sigma_s must not be negative")
+
+    @property
+    def estimated(self) -> bool:
+        """True when the body scale or the payload is estimated."""
+        return self.scale.estimated or self.visuals.estimated
+
+    def floor(self, interface: str, quantity: str) -> float:
+        """Model error floor of a load quantity; zero when none is supplied."""
+        force, moment = self.floors.get(interface, (0.0, 0.0))
+        return {"force": force, "moment": moment}.get(quantity, 0.0)
+
+    def loads(self, interface: str) -> list[Interface]:
+        """The interface's load in every frame that reports it."""
+        return [
+            f.interfaces[interface]
+            for f in self.visuals.frames
+            if interface in f.interfaces
+        ]
 
 
 @dataclass(frozen=True)
@@ -104,8 +122,8 @@ def _divisor(quantity: str, scale: BodyScale) -> float:
     return {
         "angular_momentum": mass * height**2,
         "linear_momentum": mass * height,
-        "force": mass * G,
-        "moment": mass * G * height,
+        "force": mass * float(GRAVITY_M_S2),
+        "moment": mass * float(GRAVITY_M_S2) * height,
     }[quantity]
 
 
@@ -149,6 +167,7 @@ class _Sampler:
         self.table = _table(swing)
 
     def frames(self) -> tuple[int, ...]:
+        """Index of the source frame nearest to each phase sample."""
         return tuple(int(np.abs(self.source - t).argmin()) for t in self.time)
 
     def sample(self, key: tuple[str, str], column: int) -> tuple[np.ndarray, ...]:
@@ -160,8 +179,7 @@ class _Sampler:
             np.abs(np.interp(self.time + d, self.source, y) - value)
             for d in (-sigma, sigma)
         ]
-        floor = self.swing.floors.get(key[0], (0.0, 0.0))
-        model = {"force": floor[0], "moment": floor[1]}.get(key[1], 0.0)
+        model = self.swing.floor(*key)
         return value, np.hypot(np.fmax(*shifted), model)
 
 
@@ -181,12 +199,7 @@ def _trace(
     sigma = np.hypot(ua / da, ub / db)
     use = window & np.isfinite(delta) & np.isfinite(sigma)
     noise = _rms(sigma[use]) if use.any() else 0.0
-    loads = [
-        f.interfaces[name]
-        for s in (subject, reference)
-        for f in s.swing.visuals.frames
-        if name in f.interfaces
-    ]
+    loads = [x for s in (subject, reference) for x in s.swing.loads(name)]
     return Trace(
         f"{name}.{quantity}.{AXES[column]}",
         *_UNITS[quantity],
@@ -199,10 +212,8 @@ def _trace(
         _series(sigma),
         _rms(delta[use]) / noise if noise > 0 else None,
         # every momentum is model-derived from differentiated poses
-        subject.swing.scale.estimated
-        or reference.swing.scale.estimated
-        or subject.swing.visuals.estimated
-        or reference.swing.visuals.estimated
+        subject.swing.estimated
+        or reference.swing.estimated
         or any(x.estimated for x in loads),
         all(x.determinable for x in loads),
     )
