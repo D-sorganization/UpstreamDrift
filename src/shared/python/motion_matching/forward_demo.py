@@ -156,7 +156,7 @@ def simulate(
         raise ValueError("The bundle carries no target motion")
     if type(impact) is not int or not 2 <= impact < len(bundle.target_q):
         raise ValueError("impact must be a step index inside the target")
-    times: Array = np.arange(len(bundle.target_q)) * bundle.dt_s
+    times = np.arange(len(bundle.target_q), dtype=np.float64) * bundle.dt_s
     if not np.allclose(bundle.target_time_s, times):
         raise ValueError("The target must be sampled on the bundle step")
     sim = plant(bundle)

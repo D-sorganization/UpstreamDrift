@@ -33,8 +33,6 @@ plant's affine response `A tau + b`, the torque minimizes
 BVLS). Torque is in N m and acceleration in rad/s². It is held for eight RK4
 substeps. There is no pelvis actuator, helper force, grip projection or ball.
 
-## Reading the Result
-
 `summary.json` reports tracking error, impact speed, torque against the
 unmodified limit, range excess beside the reference's own, and residuals. The
 root residual only checks the solver. Ground forces stay `unverified`.

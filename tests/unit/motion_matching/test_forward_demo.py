@@ -1,6 +1,7 @@
 """Actuated forward demo on synthetic motion only (#18585)."""
 
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -57,7 +58,7 @@ def bundle():
     loaded = demo.InputBundle.load(EVIDENCE / "trunk_visuals/driver_v2_bundle.npz")
     rates = np.zeros_like(loaded.reference_v)
     still = np.tile(loaded.q0, (13, 1))
-    clock = np.arange(13) * loaded.dt_s
+    clock = np.arange(13, dtype=np.float64) * loaded.dt_s
     changes = {"v0": rates[0], "reference_v": rates, "target_q": still}
     return replace(loaded, target_time_s=clock, **changes)
 
@@ -93,7 +94,8 @@ def test_divergence_is_reported_and_never_scored(bundle, monkeypatch):
 
 
 def test_simulate_rejects_invalid_requests(bundle):
-    for impact in (0, 1, 13, True, 2.0):
+    steps: tuple[Any, ...] = (0, 1, 13, True, 2.0)
+    for impact in steps:
         with pytest.raises(ValueError, match="impact"):
             demo.simulate(bundle, impact)
     for strength in (0.0, -1.0, np.nan, np.inf):
