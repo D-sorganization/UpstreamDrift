@@ -49,11 +49,13 @@ class CropCanvas(ImageCanvas):
         )
 
     def mousePressEvent(self, event: QMouseEvent | None) -> None:  # noqa: N802
+        """Record the image point of a left-click as the crop's first corner."""
         if event is not None and event.button() == Qt.MouseButton.LeftButton:
             self._start = self.image_point_from_widget(event.position().toPoint())
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent | None) -> None:  # noqa: N802
+        """Emit the rectangle between the press and release corners, if any."""
         if event is not None and self._start is not None:
             end = self.image_point_from_widget(event.position().toPoint())
             if end is not None:
@@ -171,6 +173,7 @@ class SwingEditor(QDialog):
             show_coaching(self.root, self, self._current)
 
     def current_edit(self) -> ViewEdit:
+        """Build the ``ViewEdit`` from the frame range and crop fields as shown."""
         crop = CropRect(
             **{name: field.value() for name, field in self.crop_fields.items()}
         )
@@ -238,6 +241,7 @@ class SwingEditor(QDialog):
         self._show_frame(self.slider.value())
 
     def set_crop(self, crop: CropRect | None) -> None:
+        """Write ``crop`` into the crop fields; None restores the full frame."""
         if self._reader is None:
             return
         crop = crop or CropRect(
@@ -251,6 +255,7 @@ class SwingEditor(QDialog):
         self._redraw()
 
     def reset_view(self) -> None:
+        """Return the frame range, crop and playhead to the whole clip."""
         self.first.setValue(0)
         self.last.setValue(self.slider.maximum())
         self.set_crop(None)
@@ -315,6 +320,7 @@ class SwingEditor(QDialog):
         self.play.setText("&Play selection")
 
     def save(self) -> bool:
+        """Persist the current selection; report False and say why on failure."""
         try:
             recipe = self._recipe()
             save_edits(self.root, recipe)
@@ -329,6 +335,7 @@ class SwingEditor(QDialog):
         return True
 
     def closeEvent(self, event: QCloseEvent | None) -> None:  # noqa: N802
+        """Offer to save unsaved edits, then stop playback and release the video."""
         if event is None:
             return
         if not self.exporter.can_close():
@@ -359,4 +366,5 @@ class SwingEditor(QDialog):
         event.accept()
 
     def reject(self) -> None:
-        self.close()  # Escape follows the same unsaved-change policy.
+        """Close through ``closeEvent`` so Escape follows the same policy."""
+        self.close()

@@ -52,18 +52,19 @@ EXPOSURE_TIP = (
 
 
 class CaptureFields(Protocol):
-    """The capture controls the form rows are built from (read-only)."""
+    """The capture controls the form rows are built from (read-only).
 
-    @property
-    def mode_combo(self) -> QWidget: ...
-    @property
-    def views_edit(self) -> QWidget: ...
-    @property
-    def exposure_edit(self) -> QWidget: ...
-    @property
-    def gain_edit(self) -> QWidget: ...
-    @property
-    def auto_exposure_combo(self) -> QWidget: ...
+    Each member is the widget the capture window builds for that row: the
+    resolution and frame-rate selector, the camera-angle list, the shutter and
+    amplification entries in the driver's own steps, and the automatic-shutter
+    selector.
+    """
+
+    mode_combo: QWidget
+    views_edit: QWidget
+    exposure_edit: QWidget
+    gain_edit: QWidget
+    auto_exposure_combo: QWidget
 
 
 @lru_cache(maxsize=1)
