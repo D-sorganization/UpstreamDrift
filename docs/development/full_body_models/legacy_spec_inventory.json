@@ -103,6 +103,16 @@
     },
     {
       "body_visual_backend": "loft",
+      "byte_size": 86940,
+      "canonical_sha256": "d1306157f83c4abaf0648daf3235c76cd585de9542a6b341dad3a406038703ba",
+      "category": "hipcal_evidence",
+      "hand_visual_backend": "capsule",
+      "has_skinned_wrists": false,
+      "raw_sha256": "f06a472440ba1695e504a97a19552ddf6f44fb6aaf61d32795f886d1045843e4",
+      "relative_path": "docs/development/full_body_models/evidence/ground_support/anthro_iron_grip13757/full_body_spec_hipcal_scaled.json"
+    },
+    {
+      "body_visual_backend": "loft",
       "byte_size": 56971,
       "canonical_sha256": "c2b834ab0fdd0619b4bec47e8f1a44c06cf3ab46a7907c817bf59ebe8dea51aa",
       "category": "hipcal_evidence",
@@ -122,14 +132,14 @@
       "relative_path": "docs/development/full_body_models/evidence/ground_support/anthro_iron_seeds_zmp/full_body_spec_hipcal_scaled.json"
     },
     {
-      "relative_path": "docs/development/full_body_models/evidence/ground_support/anthro_iron_seeds_zmp_grip13757/full_body_spec_hipcal_scaled.json",
-      "raw_sha256": "e70e6c937a55aebc3f37154e9bcef9fe8af06ce2f95c7c3dfcaae6d88c43b7ce",
-      "canonical_sha256": "4a7f26afc2d043a77745c72f228d26587035ba4a89e244c2e5852801c1430aa8",
-      "byte_size": 87014,
-      "hand_visual_backend": "capsule",
       "body_visual_backend": "loft",
+      "byte_size": 87014,
+      "canonical_sha256": "4a7f26afc2d043a77745c72f228d26587035ba4a89e244c2e5852801c1430aa8",
+      "category": "hipcal_evidence",
+      "hand_visual_backend": "capsule",
       "has_skinned_wrists": false,
-      "category": "hipcal_evidence"
+      "raw_sha256": "e70e6c937a55aebc3f37154e9bcef9fe8af06ce2f95c7c3dfcaae6d88c43b7ce",
+      "relative_path": "docs/development/full_body_models/evidence/ground_support/anthro_iron_seeds_zmp_grip13757/full_body_spec_hipcal_scaled.json"
     },
     {
       "body_visual_backend": "loft",
@@ -333,6 +343,7 @@
     "docs/development/full_body_models/evidence/ground_support/anthro_driver_pre_osv6/full_body_spec_hipcal_scaled.json",
     "docs/development/full_body_models/evidence/ground_support/anthro_driver_seeds/full_body_spec_hipcal_scaled.json",
     "docs/development/full_body_models/evidence/ground_support/anthro_iron/full_body_spec_hipcal_scaled.json",
+    "docs/development/full_body_models/evidence/ground_support/anthro_iron_grip13757/full_body_spec_hipcal_scaled.json",
     "docs/development/full_body_models/evidence/ground_support/anthro_iron_pre_osv6/full_body_spec_hipcal_scaled.json",
     "docs/development/full_body_models/evidence/ground_support/anthro_iron_seeds_zmp/full_body_spec_hipcal_scaled.json",
     "docs/development/full_body_models/evidence/ground_support/anthro_iron_seeds_zmp_grip13757/full_body_spec_hipcal_scaled.json",

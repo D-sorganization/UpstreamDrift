@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-20T17:55:53Z",
+  "generated_at": "2027-01-02T17:20:20Z",
   "rows": [
     {
       "acceptance": null,
@@ -1501,6 +1501,142 @@
       "sha256": "86ebd03557febda23ff1fd54989b6369becd4cebff55ca0656a480238ad57c8b"
     },
     {
+      "acceptance": {
+        "gates": [
+          {
+            "measured": 1.0,
+            "name": "capture_provenance",
+            "reason": "",
+            "status": "passed",
+            "threshold": 1.0,
+            "unit": "hash"
+          },
+          {
+            "measured": 0.09649321138416748,
+            "name": "whole_marker_rmse_m",
+            "reason": "whole RMSE 96.49 mm > 95.00 mm",
+            "status": "failed",
+            "threshold": 0.095,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "early_marker_rmse_m",
+            "reason": "missing early marker RMSE",
+            "status": "missing",
+            "threshold": 0.02,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "terminal_marker_rmse_m",
+            "reason": "missing terminal marker RMSE",
+            "status": "missing",
+            "threshold": 0.08,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "club_marker_rmse_m",
+            "reason": "missing club marker RMSE",
+            "status": "missing",
+            "threshold": 0.1,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "pelvis_yaw_rmse_rad",
+            "reason": "missing pelvis yaw metric",
+            "status": "missing",
+            "threshold": 0.10472,
+            "unit": "rad"
+          },
+          {
+            "measured": null,
+            "name": "max_normal_force_n",
+            "reason": "missing contact forces in dynamics receipt",
+            "status": "failed",
+            "threshold": 2353.5959999999995,
+            "unit": "N"
+          },
+          {
+            "measured": 0.009590506839055081,
+            "name": "max_closure_residual_m",
+            "reason": "closure residual 9.59 mm > 5.00 mm",
+            "status": "failed",
+            "threshold": 0.005,
+            "unit": "m"
+          },
+          {
+            "measured": 0.0,
+            "name": "weight_fraction",
+            "reason": "weight fraction range [0.00, 5.98] outside [0.2, 3.0]",
+            "status": "failed",
+            "threshold": 0.2,
+            "unit": "BW"
+          },
+          {
+            "measured": null,
+            "name": "open_loop_replay",
+            "reason": "missing open-loop replay artifact",
+            "status": "missing",
+            "threshold": 0.06,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "collocation_defect",
+            "reason": "missing per-node collocation defect artifact",
+            "status": "missing",
+            "threshold": 0.005,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "stabilized_replay",
+            "reason": "missing stabilized replay artifact",
+            "status": "missing",
+            "threshold": 0.04,
+            "unit": "m"
+          },
+          {
+            "measured": 1.8272980501392757,
+            "name": "horizon_truncation",
+            "reason": "",
+            "status": "passed",
+            "threshold": 1.8,
+            "unit": "s"
+          }
+        ],
+        "horizon": "G3",
+        "is_physically_accepted": false,
+        "qualification_note": "Physical or kinematic thresholds violated",
+        "status": "REJECTED"
+      },
+      "artefacts": {
+        "gif": null,
+        "mot": null,
+        "npz": null
+      },
+      "candidate_sha": "2caa3ce94e596dd61d50172229ad04a98c5235be6388566b4376be4ba41e2fcf",
+      "capture": "iron",
+      "engine": "mujoco",
+      "horizon_s": 1.8272980501392757,
+      "lane": "ground_support",
+      "metrics": {
+        "club_marker_rmse_m": null,
+        "early_marker_rmse_m": null,
+        "fd_address_to_impact_rmse_m": 0.06541950632583603,
+        "fd_after_impact_rmse_m": 0.15092117488987963,
+        "pelvis_yaw_rmse_rad": null,
+        "terminal_marker_rmse_m": null,
+        "whole_marker_rmse_m": 0.09649321138416748
+      },
+      "reason": null,
+      "receipt_path": "docs/development/full_body_models/evidence/ground_support/anthro_iron_grip13757/receipt.json",
+      "sha256": "bd2fcbc348f1325cbb264b3f8d4eca6d2379202636bf2677a32bfaadd0c679bc"
+    },
+    {
       "acceptance": null,
       "artefacts": {
         "gif": null,
@@ -1628,6 +1764,142 @@
       "reason": null,
       "receipt_path": "docs/development/full_body_models/evidence/ground_support/anthro_iron_seeds_zmp/receipt.json",
       "sha256": "a479a8a8f24e6ff7a67b60e7e227ac8f4a31c986a9c3ac984aeeb781cfde684d"
+    },
+    {
+      "acceptance": {
+        "gates": [
+          {
+            "measured": 1.0,
+            "name": "capture_provenance",
+            "reason": "",
+            "status": "passed",
+            "threshold": 1.0,
+            "unit": "hash"
+          },
+          {
+            "measured": 3.000576409248883,
+            "name": "whole_marker_rmse_m",
+            "reason": "whole RMSE 3000.58 mm > 95.00 mm",
+            "status": "failed",
+            "threshold": 0.095,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "early_marker_rmse_m",
+            "reason": "missing early marker RMSE",
+            "status": "missing",
+            "threshold": 0.02,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "terminal_marker_rmse_m",
+            "reason": "missing terminal marker RMSE",
+            "status": "missing",
+            "threshold": 0.08,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "club_marker_rmse_m",
+            "reason": "missing club marker RMSE",
+            "status": "missing",
+            "threshold": 0.1,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "pelvis_yaw_rmse_rad",
+            "reason": "missing pelvis yaw metric",
+            "status": "missing",
+            "threshold": 0.10472,
+            "unit": "rad"
+          },
+          {
+            "measured": null,
+            "name": "max_normal_force_n",
+            "reason": "missing contact forces in dynamics receipt",
+            "status": "failed",
+            "threshold": 2353.5959999999995,
+            "unit": "N"
+          },
+          {
+            "measured": 0.22887526883926984,
+            "name": "max_closure_residual_m",
+            "reason": "closure residual 228.88 mm > 5.00 mm",
+            "status": "failed",
+            "threshold": 0.005,
+            "unit": "m"
+          },
+          {
+            "measured": 0.0,
+            "name": "weight_fraction",
+            "reason": "weight fraction range [0.00, 189.87] outside [0.2, 3.0]",
+            "status": "failed",
+            "threshold": 0.2,
+            "unit": "BW"
+          },
+          {
+            "measured": null,
+            "name": "open_loop_replay",
+            "reason": "missing open-loop replay artifact",
+            "status": "missing",
+            "threshold": 0.06,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "collocation_defect",
+            "reason": "missing per-node collocation defect artifact",
+            "status": "missing",
+            "threshold": 0.005,
+            "unit": "m"
+          },
+          {
+            "measured": null,
+            "name": "stabilized_replay",
+            "reason": "missing stabilized replay artifact",
+            "status": "missing",
+            "threshold": 0.04,
+            "unit": "m"
+          },
+          {
+            "measured": 1.8272980501392757,
+            "name": "horizon_truncation",
+            "reason": "",
+            "status": "passed",
+            "threshold": 1.8,
+            "unit": "s"
+          }
+        ],
+        "horizon": "G3",
+        "is_physically_accepted": false,
+        "qualification_note": "Physical or kinematic thresholds violated",
+        "status": "REJECTED"
+      },
+      "artefacts": {
+        "gif": null,
+        "mot": null,
+        "npz": null
+      },
+      "candidate_sha": "2caa3ce94e596dd61d50172229ad04a98c5235be6388566b4376be4ba41e2fcf",
+      "capture": "iron",
+      "engine": "mujoco",
+      "horizon_s": 1.8272980501392757,
+      "lane": "ground_support",
+      "metrics": {
+        "club_marker_rmse_m": null,
+        "early_marker_rmse_m": null,
+        "fd_address_to_impact_rmse_m": null,
+        "fd_after_impact_rmse_m": null,
+        "pelvis_yaw_rmse_rad": null,
+        "terminal_marker_rmse_m": null,
+        "whole_marker_rmse_m": 3.000576409248883
+      },
+      "reason": null,
+      "receipt_path": "docs/development/full_body_models/evidence/ground_support/anthro_iron_seeds_zmp_grip13757/receipt.json",
+      "sha256": "e570951f6526c112c685137082aec76d2c15f0135ad970451277f209ac5be348"
     },
     {
       "acceptance": {
@@ -6639,5 +6911,5 @@
     }
   ],
   "schema_version": "1.0.0",
-  "total_receipts": 164
+  "total_receipts": 166
 }
