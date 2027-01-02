@@ -14,7 +14,7 @@ from ..geometry.mesh import circle, tube
 from ..overlays import SegmentVisibility, joint_connectors, shoulder_board
 from ..render.context import Context, hex_colour
 from ..render.golfer import Surface
-from ..render.stage import Camera, Mesh, Stage, fit_camera, stage_points
+from ..render.stage import Camera, Limb, Mesh, Stage, fit_camera, stage_points
 from ..render.views import _meshes, _tube
 from .data import Pair
 
@@ -250,7 +250,7 @@ def overlay(pair: Pair, scene: Scene, sample: int) -> Stage:
     ghosts = tuple(
         _ghost(mesh, offset, 0.8) for mesh in glyph_meshes if not mesh.outline
     )
-    limbs = ()
+    limbs: tuple[Limb, ...] = ()
     body: tuple[Mesh, ...] = ()
     if golfer is None:
         limbs = tuple(

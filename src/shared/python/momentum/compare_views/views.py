@@ -173,7 +173,7 @@ def _notes(pair: Pair, layout: str, panel: str) -> Sequence[str]:
     if layout == "overlay" and panel == "angular_momentum":
         key += " Rings: right subject, left reference."
     source = "Synthetic data" if synthetic else "Model-derived, estimated"
-    cues = ()
+    cues: tuple[str, ...] = ()
     if panel == "angular_momentum":
         cues = (f"Full ring {pair.ring_ref('group_com'):.0f} N·m·s. Yellow: differs",)
     first = f"{key} {' '.join(cues)}".strip()
