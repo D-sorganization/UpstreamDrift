@@ -219,6 +219,30 @@ python3 -m scripts.kinetics_showcase --input dynamics.npz --out videos --only zt
 6. Run the decode check and the key-frame visual QC.
 7. Add the video to the calculation reference (see `AGENTS.md`).
 
+## Golfer Avatar Files
+
+One `golfer-avatar-v1` JSON file describes a stylised golfer: a generic id
+(`golfer_a`, `golfer_12`), the body build that compiles the physics spec, and
+the clothing and general appearance that the renderers read. Start from
+[`avatar_example.json`](../../src/shared/python/humanoid_character_builder/presets/avatar_example.json),
+whose values are synthetic.
+
+```bash
+python3 -m src.shared.python.humanoid_character_builder.avatar_file FILE --out DIR
+```
+
+`DIR` receives `<id>.json` (current golfer model), `<id>.appearance.json` and
+`<id>.avatar.lock.json` (SHA-256 of the input and both outputs). The same file
+gives byte-identical outputs.
+
+- A real golfer's file, outputs and renders are private. Keep them outside the
+  repository; an output folder inside it is refused. Publishing a likeness
+  needs permission.
+- Face-shape fields and image textures are refused.
+- To dress a matched swing, pass `<id>.appearance.json` as `--appearance` to
+  `native_viewer_export`. The swing keeps its own fitted physics spec.
+- Limits: right-handed only. `body_build` changes the drawn girth, not mass.
+
 ## Assets and Licences
 
 The repository is public. Do not commit capture data, personal or golfer names,

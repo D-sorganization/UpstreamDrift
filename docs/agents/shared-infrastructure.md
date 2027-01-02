@@ -46,6 +46,7 @@ CI fails when this index is stale.
 - [Force and Torque Overlay Pipeline](shared-infrastructure/force-and-torque-overlay-pipeline.md)
 - [Forward Torque QP](shared-infrastructure/forward-torque-qp.md)
 - [Golf View Presets and Bundle Overlay Provider](shared-infrastructure/golf-view-presets-and-bundle-overlay-provider.md)
+- [Golfer Avatar Parameter File](shared-infrastructure/golfer-avatar-parameter-file.md)
 - [GRF Plausibility Gate](shared-infrastructure/grf-plausibility-gate.md)
 - [Grip Load Reports](shared-infrastructure/grip-load-reports.md)
 - [Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)](shared-infrastructure/grip-modelling-gripspec-procedural-builder-contact-and-preview.md)

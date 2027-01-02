@@ -1,0 +1,13 @@
+{
+  "schema_version": "golfer-avatar-v1",
+  "golfer_id": "golfer_a",
+  "build": { "stature_m": 1.8, "mass_kg": 80.0 },
+  "appearance": {
+    "skin_tone": "#b07a55",
+    "top_color": "#1f4e8c",
+    "bottom_color": "#262b33",
+    "glove": "lead",
+    "body_build": 0.0,
+    "head": { "cap_style": "baseball_cap", "facial_hair": "none" }
+  }
+}
