@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import defusedxml.ElementTree as ET
+from collections.abc import Callable
 from typing import Any
 
 from src.shared.python.model_generation.api.rest_api_contracts import (
@@ -18,6 +19,37 @@ from src.shared.python.model_generation.api.rest_api_support import (
 )
 
 
+def _parse_graph_entries(
+    kind: str,
+    entries: Any,
+    factory: Callable[[dict[str, Any]], Any],
+) -> tuple[list[Any] | None, APIResponse | None]:
+    """Translate JSON graph entries, returning the first rejection as a 400.
+
+    Each entry is delegated to the record's own ``from_dict`` so the
+    dataclass stays the single source of truth for required fields;
+    only the failure is translated (ported from Tools #6694).
+    """
+    if not isinstance(entries, list):
+        return None, APIResponse.error(f"'{kind}s' must be a list")
+    parsed: list[Any] = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            return None, APIResponse.error(
+                f"Invalid {kind} at index {index}: expected an object"
+            )
+        try:
+            parsed.append(factory(entry))
+        except KeyError as error:
+            missing = error.args[0] if error.args else None
+            return None, APIResponse.error(
+                f"Invalid {kind} at index {index}: missing required field {missing!r}"
+            )
+        except (TypeError, ValueError) as error:
+            return None, APIResponse.error(f"Invalid {kind} at index {index}: {error}")
+    return parsed, None
+
+
 class GenerationConversionRoutesMixin:
     """Route handlers for model generation and file-format conversion."""
 
@@ -30,11 +62,14 @@ class GenerationConversionRoutesMixin:
         body = request_body(ensure_request(request))
         robot_name = body.get("name", "humanoid")
         builder = ParametricBuilder(robot_name=robot_name)
-        builder.set_parameters(
-            height_m=body.get("height", 1.7),
-            mass_kg=body.get("mass", 70.0),
-            **body.get("proportions", {}),
-        )
+        try:
+            builder.set_parameters(
+                height_m=body.get("height", 1.7),
+                mass_kg=body.get("mass", 70.0),
+                **body.get("proportions", {}),
+            )
+        except (TypeError, ValueError) as error:
+            return APIResponse.error(f"Invalid generation parameters: {error}")
         builder.add_humanoid_segments()
         result = builder.build()
         if not result.success:
@@ -63,11 +98,22 @@ class GenerationConversionRoutesMixin:
             return APIResponse.error("Missing 'links' in request body")
 
         robot_name = body.get("name", "robot")
+        links, failure = _parse_graph_entries(
+            "link", body.get("links", []), Link.from_dict
+        )
+        if failure is not None:
+            return failure
+        joints, failure = _parse_graph_entries(
+            "joint", body.get("joints", []), Joint.from_dict
+        )
+        if failure is not None:
+            return failure
+
         builder = ManualBuilder(robot_name=robot_name)
-        for link_data in body.get("links", []):
-            builder.add_link(Link.from_dict(link_data))
-        for joint_data in body.get("joints", []):
-            builder.add_joint(Joint.from_dict(joint_data))
+        for link in links:
+            builder.add_link(link)
+        for joint in joints:
+            builder.add_joint(joint)
         result = builder.build()
         if not result.success:
             return APIResponse.error(result.error_message or "Build failed")

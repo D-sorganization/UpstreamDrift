@@ -16,6 +16,7 @@ from src.shared.python.model_generation.api.rest_api_support import (
     maybe_file_response,
     request_body,
     request_content,
+    require_positive_number,
     temporary_payload_file,
     validate_mesh_upload,
 )
@@ -71,6 +72,18 @@ class AssetLibraryEditorRoutesMixin:
             return APIResponse.error("Must provide either 'mass' or 'density'")
 
         try:
+            mass_value = (
+                require_positive_number(mass, "mass") if mass is not None else None
+            )
+            density_value = (
+                require_positive_number(density, "density")
+                if density is not None
+                else None
+            )
+        except ValueError as error:
+            return APIResponse.error(str(error))
+
+        try:
             validate_mesh_upload(
                 payload=mesh_content,
                 filename=str(body.get("filename") or ""),
@@ -93,7 +106,7 @@ class AssetLibraryEditorRoutesMixin:
                 mesh: Any = trimesh.load(mesh_path)
                 volume = mesh.volume
                 inertia_tensor, calculated_mass = self._mesh_inertia(
-                    mesh, mass, density
+                    mesh, mass_value, density_value
                 )
         except (PermissionError, OSError, ValueError, TypeError) as error:
             return APIResponse.error(f"Mesh processing failed: {error}")
