@@ -179,10 +179,10 @@ def verify_showcase_manifest(
         ids = _unique(body["preset_ids"])
         assets = tuple(RenderedAsset(**row) for row in body["assets"])
         extra = set(_unique(body.get("comparison_ids", ()), allow_empty=True))
-        canonical = set(ids) - extra
-        if len(canonical) != CANONICAL_PRESET_COUNT or canonical | extra != {
-            _text(a.preset_id) for a in assets
-        }:
+        listed = set(ids)
+        covered = listed == {_text(a.preset_id) for a in assets}
+        nine = len(listed - extra) == CANONICAL_PRESET_COUNT
+        if not (covered and nine and extra <= listed):
             raise PresetSetError("Asset coverage mismatch")
         _unique(a.rel_path for a in assets)
         for asset in assets:

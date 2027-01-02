@@ -123,12 +123,15 @@ def test_comparison_package_keeps_the_nine(tmp_path: Path) -> None:
         with pytest.raises(sc.PresetSetError):
             sc.validate_preset_set(bad, canonical_ids=IDS, comparison_ids=ids)
     path = tmp_path / "pkg/showcase_manifest.json"
-    body = json.loads(path.read_bytes())
-    del body["manifest_sha256"]
-    body["preset_ids"].remove(IDS[0])
-    body["assets"] = [a for a in body["assets"] if a["preset_id"] != IDS[0]]
-    encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
-    body["manifest_sha256"] = hashlib.sha256(encoded).hexdigest()
-    path.write_text(json.dumps(body))
-    with pytest.raises(sc.PresetSetError):
-        verify(tmp_path)
+    original = path.read_bytes()
+    for gone, keep_assets in ((IDS[0], False), ("compare", True)):
+        body = json.loads(original)
+        del body["manifest_sha256"]
+        body["preset_ids"].remove(gone)
+        if not keep_assets:
+            body["assets"] = [a for a in body["assets"] if a["preset_id"] != gone]
+        encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        body["manifest_sha256"] = hashlib.sha256(encoded).hexdigest()
+        path.write_text(json.dumps(body))
+        with pytest.raises(sc.PresetSetError):
+            verify(tmp_path)
