@@ -161,6 +161,46 @@ def test_com_tolerance_still_rejects_beyond_scaled_length():
         check_parts(_parent_with_com_offset(2e-9))
 
 
+def _concentric_parent():
+    parts = {
+        name: {
+            "mass_kg": 1.0,
+            "com_m": [0.0, 0.0, 0.3],
+            "inertia_com_kg_m2": np.eye(3).tolist(),
+        }
+        for name in ("a", "b")
+    }
+    return {
+        "mass_kg": 2.0,
+        "com_m": [0.0, 0.0, 0.1 + 0.2],
+        "inertia_com_kg_m2": (2 * np.eye(3)).tolist(),
+        "parts": parts,
+    }
+
+
+def test_com_tolerance_accepts_one_ulp_concentric_difference():
+    check_parts(_concentric_parent())
+
+
+def test_com_tolerance_scales_with_dimensions_m_length():
+    parent = _parent_with_com_offset(5e-10)
+    parent["dimensions_m"] = [10.0, 0.1, 0.1]
+    check_parts(parent)
+    parent["com_m"][2] = 5.0 + 2e-9
+    with pytest.raises(ValueError, match="recombination"):
+        check_parts(parent)
+
+
+@pytest.mark.parametrize("bad", [np.True_, np.False_])
+def test_numpy_bool_anthropometry_rejected(bad):
+    with pytest.raises(TypeError, match="bool"):
+        build_segments(
+            bad,
+            80.0,
+            {"l": (0.06, 0.06, 0.18), "r": (0.06, 0.06, 0.18)},
+        )
+
+
 def test_impossible_ankle_location():
     with pytest.raises(ValueError, match="foot landmarks"):
         build_segments(1.8, 80.0, {"l": (0.06, 0.01, 0.18), "r": (0.06, 0.06, 0.18)})
