@@ -1,58 +1,66 @@
-# Golfer Grip Calibration
+# Golfer Grip Posterior in the Pipeline
 
-This is the first synthetic grip-fit test for #18292. It consumes reconstructed
-point or video poses, before bow injection or impact face adjustment. Never
-infer missing anatomical axes from markerless joint names. Use the current
-anthropometric base and signed model limits from the same golfer document.
-See the [frame map](wrist_frame_map.md) for conversion to ISB signs.
+One grip solver serves the repository:
+`motion_matching.grip_posterior` (#18296). It fits a constant lead-hand to
+club transform across swings. This page covers how the ground-support pipeline
+consumes it and the held-out trail pivot gate (#18292). Synthetic evidence
+only; no physical validation has been run.
 
-## Inputs and Audit
+## Frames
 
-Call `fit_golfer_grip` once per hand across swings of one golfer and club.
-Supply SI world points, local-to-world rotations, increasing seconds, phase
-names and an independently chosen maximum point residual in metres. The club
-origin is a repeatable grip landmark, +y points down the shaft, and forearm +z
-is the proximal roll axis. The synthetic fixture uses a 4 mm budget, not a
-camera accuracy estimate. Flat coincident ISB frames must read zero on both
-sides. Inspect phase distance extrema, the angle between roll and shaft axes,
-and uncorrected coordinates alongside the fit. A single frame beyond the
-point budget rejects the calibration, including at address.
+The hand frame is the follower frame of the spec's lead wrist joint. The club
+grip frame has the club body's axes with its origin at the wrist point, so the
+joint's `child_to_follower` rotation is the transpose of `hand_to_club`. Do not
+use the club body origin: it is about a metre from the wrist and ties rotation
+to the 5 mm translation prior.
 
-## Calculation and Acceptance
+## Fit and Apply
 
-With club pose (C,o), proximal forearm F and wrist centre w, average
-Cᵀ(w−o) within swings then equally across swings to obtain offset d.
-Fit one club-local hand orientation H from the near-branch decomposition of
-FᵀCH. Recover the club from the lead hand A by C = AHᵀ and o = w−Cd.
-Pass the resulting club poses to the trail fit with hand="trail". Only
-the lead fit estimates a constant shaft twist per swing. Before fitting d,
-least squares aligns swing means of club-local wrist points by inverse
-twist. Residuals are disagreement from their mean divided by the point
-budget and 0.1 times twist in radians. This weak face prior preserves
-within-swing face changes and never squares impact or adds wrist bow.
-An on-axis wrist cannot resolve twist.
+1. Build `SwingGripObservation` items in those frames, in SI units. Keep
+   captured data local.
+2. Fit with `fit_grip_posterior(swings, prior=lead_grip_prior(spec))`.
+3. `save_grip_view(posterior_for_route(posterior, route), path)`.
+4. Run the pipeline with `--grip-posterior path`.
 
-Divide each angle by the magnitude of its corresponding signed stop. Require
-absolute roll and the Euclidean norm of normalized cock and flexion each ≤ 1.
-The ellipse is a modeling hypothesis. Minimize squared usage and roll-rate
-changes (scaled by 360 degrees/s), with a 50-fold residual above 0.995 usage.
-Rotation-vector weights in radians are (0.02, 0.005, 0.02). Start least
-squares at identity and ±90 degrees about each coordinate axis. Reject failed
-solves and any violation before ranking costs. Never clip. Opposing synthetic
-face offsets can fail the common fit. Search failure is not proof of
-anatomical impossibility. Usage ≥ 0.99 flags limit dependence.
+`pipeline.grip_posterior_stage` replaces only the lead wrist rotation and keeps
+`subject.grip_rotation_deg` consistent when the spec records it. The applied
+spec carries `grip_posterior` with the parent hash, verification status and
+`evidence: inferred`, and the wrists are then bounded as for any fitted grip.
+Without the flag the committed spec is read unchanged. The applied spec is
+marked `unqualified`: its upper body no longer matches the qualified base.
 
-## Evidence and Limits
+It rejects a posterior that failed its address or reference checks, a wrist
+point moved more than 5 mm, left-handed specs, configured grips
+(`subject.grip_config`), and `--anthropometric` or `--recalibrate-upper`, which
+rebuild the arm joints. An `unverified_no_reference` posterior is accepted and
+recorded as such: constant frame errors inside the address gates remain
+undetectable without a marked reference.
 
-Run `python -m pytest tests/unit/motion_matching/test_golfer_grip.py`.
-The synthetic round trip tests kinematics only. Grip, roll, face, pivot and
-individual hand loads remain inferred. Only net club wrench is defensible
-given independent dynamics inputs. No marked capture or held-out physical
-benefit is established. A shaft pivot P rotates both the hand orientation
-and the wrist offset. Check the local wrist against Pd, since checking d
-alone can accept a pivot that violates the point budget. The trail pivot
-gate requires a predeclared angle series within the supplied
-bound, feasible wrist and point residuals, and strictly lower Frobenius
-error against marked hand rotations in every independent validation swing.
-Split swings before fitting. With no validation marks the gate stays shut.
-No inverse or forward dynamics accuracy follows from a feasible grip.
+## Trail Pivot Gate
+
+`select_trail_pivot` takes the rigid trail-hand posterior, unseen marked swings
+and a predeclared pivot per frame about the shaft. The club frame origin of
+those observations must lie on the shaft with +y down it. The pivot moves the
+off-axis wrist point as well as the orientation. Every swing must stay within
+the pivot bound, point budget and wrist envelope (roll stops plus a
+cock/flexion ellipse, a modelling hypothesis) and reduce the marked rotation
+error. No pipeline stage applies a pivot: the trail closure stays rigid.
+
+## Not Carried Over
+
+The earlier draft solver on this branch (commit `e6c3bbfc`) also had per-swing
+face-bias offsets, coupled wrist hard stops inside the fit, multi-start and a
+phase-distance and shaft-angle audit. None is in the posterior. The envelope
+inside the fit waits for one canonical wrist range table (#18297).
+
+## Evidence
+
+```bash
+python3 -m pytest tests/unit/motion_matching/test_grip_posterior.py \
+  tests/unit/motion_matching/test_grip_posterior_pivot.py \
+  tests/unit/motion_matching/pipeline/test_grip_posterior_stage.py
+```
+
+Grip, roll, face angle, pivot and per-hand loads remain inferred. Only the net
+club wrench is defensible. No full pipeline run on a capture was made, and no
+inverse or forward dynamics accuracy claim follows.

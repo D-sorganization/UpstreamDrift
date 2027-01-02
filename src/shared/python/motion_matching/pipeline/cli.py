@@ -140,7 +140,10 @@ from src.shared.python.motion_matching.pipeline.reference import (
 from src.shared.python.motion_matching.pipeline.weld_projection import (
     weld_consistent_track,
 )
-from src.shared.python.motion_matching.pipeline import bundle_stage
+from src.shared.python.motion_matching.pipeline import (
+    bundle_stage,
+    grip_posterior_stage,
+)
 from src.shared.python.motion_matching.pipeline.marker_selection import (
     DEFAULT_LEG_SEED_SOURCE,
     add_marker_selection_argument,
@@ -468,6 +471,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_knee_flexion_argument(parser)
     add_marker_selection_argument(parser)
     bundle_stage.add_bundle_arguments(parser)
+    grip_posterior_stage.add_grip_posterior_argument(parser)
     return parser
 
 
@@ -1474,7 +1478,8 @@ def _bundle_adjust(
 def calibrate_run(args: argparse.Namespace) -> CalibratedRun:
     """Run the pipeline through the calibrated address (no trajectory or dynamics)."""
     ctx = _init_pipeline(args)
-    base_spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
+    committed = json.loads(Path(args.spec).read_text(encoding="utf-8"))
+    base_spec = grip_posterior_stage.apply_from_args(committed, args)
     upper_base = json.loads(UPPER_SPEC.read_text(encoding="utf-8"))
     capture = load_tour_capture(ctx.c3d_path)
     chosen = select_markers(
@@ -1489,13 +1494,13 @@ def calibrate_run(args: argparse.Namespace) -> CalibratedRun:
     mode = getattr(args, "foot_progression", "off")
     lane.feet = build_foot_targets(lane, mode)
     lane.knees = knee_targets_from_args(lane, base_spec, args)
-    provenance = BaseSpecProvenance.of(base_spec)  # pre-seeding hash (#12820)
+    provenance = BaseSpecProvenance.of(committed)  # file hash (#12820)
     if lane.feet is not None:
         seed_kin = plant.create_ik(lane.leg_seeds())
         seeded, seed = seed_feet(
             base_spec, seed_kin, lane.feet, document_seed(base_spec, seed_kin)
         )
-        provenance = BaseSpecProvenance.of(base_spec, mode, seed)
+        provenance = BaseSpecProvenance.of(committed, mode, seed)
         base_spec = seeded
     if args.bound_wrists and args.free_wrists:
         raise ValueError("--bound-wrists and --free-wrists exclude each other")

@@ -1,4 +1,4 @@
 ---
 issue: 18292
-summary: "Fit a constant golfer grip across reconstructed swings with wrist envelope and geometry checks."
+summary: "Let the pipeline opt in to the shared grip posterior (--grip-posterior) and gate a held-out bounded trail pivot."
 ---
