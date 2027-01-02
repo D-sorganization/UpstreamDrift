@@ -166,15 +166,22 @@ test('controls: step, speed, keys, cameras, traces and a clear stage', SKIP, asy
       assert.deepEqual(await page.locator('#rate option').evaluateAll((o) => o.map((e) => e.value)), ['0.1', '0.25', '0.5', '1']);
       await page.locator('#rate').selectOption('0.1');
       await frame.evaluate((input) => { input.value = 0; input.dispatchEvent(new Event('input')); });
-      // Measure the page clock; a contended Playwright stop-click can arrive seconds late.
-      const reached = await page.evaluate(() => new Promise(resolve => {
+      // Measure the page clock up to the last animation frame; a contended stop-click or frame can arrive late.
+      const playback = await page.evaluate(() => new Promise(resolve => {
+        const orig = window.requestAnimationFrame.bind(window);
+        const start = performance.now();
+        let lastTick = start;
+        window.requestAnimationFrame = (cb) => orig((now) => { lastTick = now; return cb(now); });
         document.getElementById('play').click();
         setTimeout(() => {
           document.getElementById('play').click();
-          resolve(Number(document.getElementById('frame').value));
+          window.requestAnimationFrame = orig;
+          resolve({ frame: Number(document.getElementById('frame').value), tickMs: lastTick - start });
         }, 500);
       }));
-      assert.ok(reached >= 1 && reached <= 40, `0.1x reached frame ${reached} in about 0.5 s`);
+      const expected = Math.min(500, Math.max(0, playback.tickMs)) * 240 * 0.1 / 1000;
+      const reached = playback.frame;
+      assert.ok(reached >= Math.max(1, Math.floor(expected * 0.85)) && reached <= 40, `0.1x reached frame ${reached} in ${playback.tickMs.toFixed(0)} ms (expected ~${expected.toFixed(1)})`);
       assert.deepEqual(problems, []);
       await page.close();
     }
