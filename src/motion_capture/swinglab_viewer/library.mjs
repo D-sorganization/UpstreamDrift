@@ -79,7 +79,9 @@ function setupLibrary() {
       if($('mixCamera').value==='Home' && swing.studio.canMixPose){
         aim('Home');
         if(i===9 && Number.isFinite(swing.studio.chestYaw)){
-          orbit.yaw=swing.studio.chestYaw-.45;
+          orbit.target.copy(swing.studio.finishCenter);
+          orbit.distance=swing.studio.finishDistance;
+          orbit.yaw=swing.studio.chestYaw-1.05;
           orbit.pitch=.22;
           render();
         }
@@ -136,6 +138,7 @@ function setupLibrary() {
     mode.value = !ghost ? 'solo' : $('split').checked ? 'split' : 'overlay';
     mixer.enter();
     compare(true);
+    if($('mixCamera').value==='Home')aim('Home');
     refreshGrip();
   };
   if (location.hash==='#library' && generation===initialGeneration) select(0);

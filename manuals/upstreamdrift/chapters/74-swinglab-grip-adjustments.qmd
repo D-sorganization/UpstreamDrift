@@ -153,3 +153,28 @@ yield a downward shaft. The Home finish view turns toward the fitted chest.
 Run `node --test tests/unit/motion_capture/swinglab_grip_native.test.mjs tests/unit/motion_capture/swinglab_sparse_browser.test.mjs`
 with native assets and Playwright available. Check weld closure, equal-clock
 identity, distal selection, independent sliders and reference skin pixels.
+
+### Upper-Arm Sensors and Driver Seating
+
+When digitized or explicit elbow observations are absent, treat an
+UprArm position as a segment proxy at $(S+E)/2$ between the fitted
+shoulder and elbow. This approximation has no subject calibration.
+Original landmark RMS retains the raw joint comparison. With both
+upper-arm proxies, no shoulders and both wrists above the hip, try the
+same bent start with yaw $\theta=\mathrm{atan2}(-d_x,d_y)$ from the
+left minus right proxy vector $d$. Initialize hip yaw at $0.6\theta$
+and thoracic yaw at $0.4\theta$ clipped to $\pm0.85$ rad. Apply the
+same weld and target acceptance checks. An address-only initialization
+can converge to a poor raised-club solution.
+
+For the single raised wrist case above, the projected target alone
+can displace the driver from the recorded tip. With a valid adjusted
+target, retain its weight of two and add $1.5(c-c_{obs})$ in normalized
+metres for model and measured tip positions. Weight the surviving wrist
+residual by 1.5 as well. These are heuristic solver weights. Report
+unweighted target RMS and the original tip discrepancy in capture mm
+as before. The fixed driver reach can exceed the normalized sensor span.
+Neither a missing hand nor a shaft orientation is independently recovered.
+The colored shoulder-to-wrist lines show inferred joint paths through
+occlusion. Body isolation intentionally excludes both arms and club.
+Use the synthetic checks above to verify short-reach seating and labels.

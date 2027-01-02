@@ -157,9 +157,25 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
     }
     return {fit,world:gripRig.evaluate(fit.pose,settings)};
   }
-  const home=basis && {distance:3.7/basis.normalize.scale,
-    target:new V(.2,0,.96).applyMatrix4(basis.toDisplay).toArray()};
-  return {object,figure,home,canMixPose,
+  // Leave room above a raised driver for the provenance banner.
+  const high=hasClub && basis && source.some(t=>t.item==='Clubhead' &&
+    t.valid.some((ok,i)=>ok && basis.normalize(trackPoint(t,i))[2]>1.6));
+  const framing=(distance,height)=>basis && {distance:distance/basis.normalize.scale,
+    target:new V(.2,0,height).applyMatrix4(basis.toDisplay).toArray()};
+  const home=framing(3.7,.96),wide=high?framing(5.1,1.4):home;
+  const guides=reference?[]:['L','R'].map((side,i)=>{
+    const geometry=new THREE.BufferGeometry();
+    const material=new THREE.LineBasicMaterial({color:i?0xffbd76:0x70deff,depthTest:false,depthWrite:false,transparent:true});
+    const line=new THREE.Line(geometry,material);
+    line.visible=false;
+    line.renderOrder=10;
+    figure.add(line);
+    return {line,side};
+  });
+  return {object,figure,canMixPose,
+    get home(){return layered?wide:home;},
+    finishCenter:basis && new V(.2,0,1.02).applyMatrix4(basis.toDisplay),
+    finishDistance:basis && 3.9/basis.normalize.scale,
     get mixed(){return Boolean(clocks && (clocks.body!==clocks.arms || $('isolate').value!=='both'));},
     setClocks(body,arms){
       if(!canMixPose || ![body,arms].every(i=>Number.isInteger(i) && i>=0 && i<tracks[0].frames))
@@ -195,11 +211,21 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
       const front=at('LS').sub(at('RS')).cross(at('Hub').sub(at('Hip')));
       this.chestYaw=Math.atan2(front.y,front.x);
       const part=layered?$('isolate').value:'both';
+      this.armGuide=!reference && !this.mixed && part==='both' && sparseRaisedWrist(
+        fitTargets(tracks[0].targets,clocks?.body??i),basis.normalize,hasClub);
+      for(const {line,side} of guides){
+        line.visible=this.armGuide;
+        if(line.visible){
+          line.geometry.setFromPoints(['S','E','W'].map(j=>vec(rendered.frames[side+j].slice(12,15))));
+          line.geometry.computeBoundingSphere();
+        }
+      }
       this.armBounds=part==='arms'?new THREE.Box3().setFromPoints(
         ['LS','RS','LE','RE','LW','RW','Grip'].map(at)):null;
       draw.forEach(fn=>fn(rendered,fit.club,part,settings));
-      if(this.mixed)return 'Inferred 55-DOF Pose · Fitted clocks · Recorded markers hidden';
-      return 'Inferred 55-DOF Pose · '+fit.label;
+      if(this.mixed)return 'Inferred 55-DOF Pose · Fitted clocks · Recorded markers hidden'+
+        (part==='body'?' / Arms and club hidden':'');
+      return 'Inferred 55-DOF Pose · '+fit.label+(this.armGuide?' / Inferred arms (L blue, R amber)':'');
     },
     layers(enabled){layered=Boolean(enabled);clocks=null;},
     tint(enabled){paint(enabled?'sides':null);},

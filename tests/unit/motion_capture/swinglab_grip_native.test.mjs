@@ -45,6 +45,12 @@ test('native wrists and forearms re-solve within bounds and reset deterministica
   assert.ok(!model.sparseRaisedWrist({...sparse,RW:marker.RW},normalize,true));
   const raised=model.fitGripFrame(sparse,normalize,model.seed,24,true,defaultGrip());
   assert.ok(raised.gapM<=.002);
+  // A short measured reach must still influence the fixed driver's endpoint.
+  const short={...sparse,Clubhead:[.65,.1,.85]};
+  const seated=model.fitGripFrame(short,normalize,model.seed,24,true,defaultGrip());
+  assert.ok(seated.gapM<=.002);
+  assert.match(seated.label,/tip discrepancy/);
+  assert.ok(seated.clubErrorM<.42, String(seated.clubErrorM));
   const hybrid=model.mixFittedPose(aligned.pose,raised.pose);
   for(const k of ['HipInputZ','NeckInputX','hip_flexion_l','thoracic_flexion'])
     assert.equal(hybrid[k],aligned.pose[k]);

@@ -36,6 +36,8 @@ function siteGap(a,b){
 function surfaceOffset(frame,key){
   const names=frame.surfaceMarkers?.[key];
   if(!names)return;
+  // Position-only upper-arm sensors are segment samples, not elbow centres.
+  if(names.length===1 && names[0]===key[0]+'UprArm')return {shoulder:key[0]+'S'};
   const sites=names.map(name=>fitMarkers[name]);
   if(!sites.every(site=>site&&site.body===sites[0].body))throw Error('Missing marker attachment');
   return {body:sites[0].body,offset:mean(...sites.map(site=>site.offset_m))};
@@ -157,16 +159,21 @@ function fitFrame(frame,normalize,previous,iterations,club,faceTarget=null){
     pose.thoracic_axial_rotation=THREE.MathUtils.clamp(yaw*.5,-.85,.85);
   }
   const highSparse=sparseRaisedWrist(frame,normalize,club);
+  // Keep the direction-retargeted driver, but constrain it to the original
+  // observation too when a single wrist leaves the seating ambiguous.
+  const measured=highSparse&&adjustedClub?normalize(frame.Clubhead):null;
   const radius=vec(seedPosition('LS')).distanceTo(vec(seedPosition('RS')))/2;
   let closing=false,project=false;
   function errors(weighted){
     const {frames,bodies}=fk(pose),r=[];
     for(const [key,p,site] of targets){
       const body=site?.body||key,offset=site?.offset;
-      const m=frames[body]||bodies[body],w=weighted&&key==='Clubhead'?2:1;
+      const m=frames[body]||bodies[body],shoulder=frames[site?.shoulder];
+      const w=!weighted?1:key==='Clubhead'?2:measured&&key===anchor?1.5:1;
       for(let i=0;i<3;i++){
         const shift=offset?offset[0]*m[i]+offset[1]*m[4+i]+offset[2]*m[8+i]:0;
-        r.push(w*(m[12+i]+shift-p[i]));
+        const point=shoulder?(m[12+i]+shoulder[12+i])/2:m[12+i]+shift;
+        r.push(w*(point-p[i]));
       }
     }
     if(weighted){
@@ -177,6 +184,7 @@ function fitFrame(frame,normalize,previous,iterations,club,faceTarget=null){
         const radial=v=>v.clone().addScaledVector(axis,-axis.dot(v)).normalize();
         r.push(...radial(n).sub(radial(normal)).multiplyScalar(.85).toArray());
       }
+      if(measured)for(let i=0;i<3;i++)r.push(1.5*(frames.Clubhead[12+i]-measured[i]));
       if(highSparse){
         // Sparse arm sensors can admit a lower residual through the rib cage.
         // Penalize forearm and shaft intrusion into a capsule on the trunk.
@@ -265,11 +273,20 @@ function fitGripFrame(frame,normalize,previous,iterations,club,settings){
   settings=validateGrip(settings);
   activeGrip=defaultGrip();
   let neutral=fitFrame(frame,normalize,previous,iterations,club);
-  // A high single wrist and no shoulder line leave the address seed prone
-  // to folding the arms into the torso. Try a flexed-elbow start as well.
-  if(sparseRaisedWrist(frame,normalize,club)){
+  // With no shoulder line, try a flexed-elbow start. Paired raised
+  // hands allow a turn seed from the bilateral upper-arm sensors.
+  const paired=club && frame.LE && frame.RE && frame.Hip && frame.LW && frame.RW && !frame.LS && !frame.RS &&
+    frame.surfaceMarkers?.LE?.[0]==='LUprArm' && frame.surfaceMarkers?.RE?.[0]==='RUprArm' &&
+    Math.min(normalize(frame.LW)[2],normalize(frame.RW)[2])>normalize(frame.Hip)[2];
+  if(paired || sparseRaisedWrist(frame,normalize,club)){
     const raised={...seed,LSInputX:1.5,RSInputX:-1.5,
       LSInputY:1.5,RSInputY:1.5,LEInput:-1.5,REInput:-1.5};
+    if(paired){
+      const offset=vec(normalize(frame.LE)).sub(vec(normalize(frame.RE)));
+      const yaw=Math.atan2(-offset.x,offset.y);
+      raised.HipInputZ=.6*yaw;
+      raised.thoracic_axial_rotation=THREE.MathUtils.clamp(.4*yaw,-.85,.85);
+    }
     const bent=fitFrame(frame,normalize,raised,36,club);
     const loss=fit=>Math.hypot(...Object.values(fit.segments));
     if(bent.gapM<=closureLimitM && (neutral.gapM>closureLimitM || loss(bent)<loss(neutral)))neutral=bent;

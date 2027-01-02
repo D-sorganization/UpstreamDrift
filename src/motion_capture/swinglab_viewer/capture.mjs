@@ -142,7 +142,7 @@ function landmarks(data,row){
     const prefix=side.toUpperCase();
     const get=(short,long)=>find(new RegExp('^('+side+'('+short+')|'+word+'_'+long+')$'));
     result[prefix+'S']=local.uprbody?.[side==='l'?0:1]||surface(prefix+'S',[prefix+'ShoulderTop',prefix+'ShoulderBack'])||get('sho','shoulder');
-    result[prefix+'E']=mean(arm?.[0],arm?.[1])||surface(prefix+'E',[prefix+'ElbowOut'])||get('elb|uprarm','elbow');
+    result[prefix+'E']=mean(arm?.[0],arm?.[1])||surface(prefix+'E',[prefix+'ElbowOut'])||get('elb','elbow')||surface(prefix+'E',[prefix+'UprArm']);
     result[prefix+'W']=mean(hand?.[0],hand?.[1])||mean(points[side+'wra'],points[side+'wrb'])||surface(prefix+'W',[prefix+'WristTop'])||get('wra|wrb','wrist')||points[side+'hand']||get('fin','palm');
     result['tibia_'+side]=mean(shin?.[0],shin?.[1])||get('kne|kneeout|shin','knee');
     result['talus_'+side]=mean(shin?.[2],shin?.[3])||get('ank|ankleout|foot','ankle');

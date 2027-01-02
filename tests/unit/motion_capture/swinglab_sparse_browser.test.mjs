@@ -9,6 +9,15 @@ import {generateDemoRW3} from '../../../src/motion_capture/rw3_viewer/core.mjs';
 import {buildSwingLabHtml} from '../../../src/motion_capture/swinglab_viewer/build.mjs';
 import {readyViewer} from './swinglab_browser_controls.mjs';
 
+import {readCapture} from '../../../src/motion_capture/swinglab_viewer/capture.mjs';
+
+test('upper-arm sensors retain their segment identity without overriding elbows',()=>{
+  const parse=text=>readCapture(new TextEncoder().encode(text).buffer).frames[0];
+  const demo=generateDemoRW3();
+  assert.deepEqual(parse(demo).surfaceMarkers.LE,['LUprArm']);
+  assert.equal(parse(demo.replaceAll('LUprArm','LElb')).surfaceMarkers.LE,undefined);
+});
+
 let chromium;
 try { ({chromium}=createRequire(import.meta.url)('playwright')); } catch { /* optional */ }
 
@@ -35,6 +44,8 @@ test('position-only swings retain independent fitted clocks and a tinted referen
   await page.uncheck('#linkClocks');
   await page.locator('#armClock').fill('40');
   assert.equal(await page.inputValue('#bodyClock'),'0');
+  await page.selectOption('#isolate','body');
+  assert.match(await page.textContent('#fitStatus'),/arms and club hidden/i);
   await page.selectOption('#isolate','arms');
   assert.match(await page.textContent('#fitStatus'),/fitted clocks/i);
   await page.selectOption('#primarySwing','2');
