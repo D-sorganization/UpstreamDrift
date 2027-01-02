@@ -19,6 +19,7 @@ from src.shared.python.motion_matching.impact_force import (
 )
 from src.shared.python.motion_matching.club_face_target import merge_axis_targets
 from src.shared.python.motion_matching.pipeline.address_feet import planted_stance
+from src.shared.python.motion_matching.pipeline.lane import trajectory_weld_options
 from src.shared.python.motion_matching.pipeline.marker_selection import (
     base_leg_seeds,
 )
@@ -506,6 +507,7 @@ def consistency_resolve(
         **planted_stance(lane),
         **getattr(lane, "stance_anchor", {}),  # soft anchor (#15296); default {}
         prior_trajectory=q_smooth,
+        **trajectory_weld_options(lane),
         bounds=lane.bounds,
         axis_targets_per_frame=merge_axis_targets(
             lane.gaze_axis_targets_cache, lane_axis_targets(lane)

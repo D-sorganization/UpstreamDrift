@@ -53,6 +53,7 @@ from src.shared.python.motion_matching.pipeline.fd_phase import (
     model_face_path,
 )
 from src.shared.python.motion_matching.pipeline.address_feet import planted_stance
+from src.shared.python.motion_matching.pipeline.lane import trajectory_weld_options
 from src.shared.python.motion_matching.pipeline.replay_sensitivity import (
     post_impact_window_rms,
 )
@@ -153,6 +154,13 @@ class TrackerGains:
             upper_body_omega_rad_s=None if upper is None else float(upper),
             lower_limb_omega_rad_s=None if lower is None else float(lower),
         )
+
+
+def _replay_gains(lane: Lane, backend: str) -> TrackerGains:
+    """Use the same seated-iron feedback bandwidth in replay and its receipt."""
+    if backend == "kkt" and getattr(lane, "seated_iron", False) is True:
+        return TrackerGains(omega_rad_s=20.0)
+    return TrackerGains()
 
 
 def build_tracking_controller(
@@ -328,6 +336,7 @@ def replay(
         lane.times,
         q_track,
         tracking_backend=tracking_backend,
+        gains=_replay_gains(lane, tracking_backend),
         split_time_s=split,
         reference_hook=reference_hook,
     )
@@ -668,6 +677,7 @@ def zmp_filter(
             **planted_stance(lane),
             prior_trajectory=q_track,
             bounds=lane.bounds,
+            **trajectory_weld_options(lane),
             com_targets_per_frame=goals,
             axis_targets_per_frame=lane_axis_targets(lane),
             marker_weights=lane_split_weights(lane),
@@ -959,7 +969,7 @@ def build_dynamics_report(
         "controller": {
             "type": "computed torque tracking, unactuated root",
             "backend": validate_tracking_backend(inputs.tracking_backend),
-            "omega_rad_s": OMEGA_RAD_S,
+            "omega_rad_s": _replay_gains(lane, inputs.tracking_backend).omega_rad_s,
             "zeta": 1.0,
             "balance": BALANCE,
             "tracking_cutoff_hz": TRACKING_CUTOFF_HZ,

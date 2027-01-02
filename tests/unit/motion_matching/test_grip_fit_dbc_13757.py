@@ -402,3 +402,56 @@ def test_valid_inputs_still_accepted() -> None:
     assert objective.cost(np.eye(3)) >= 0.0
     rotation = Rotation.from_euler("xyz", [10, -20, 30], degrees=True).as_matrix()
     assert np.allclose(module.grip_rotation([10, -20, 30]), rotation)
+
+
+def _prior_sweep(relative: np.ndarray) -> np.ndarray:
+    """Report unpenalized RMS excess, neutral distance and set in degrees."""
+    from src.shared.python.motion_matching.grip_contract import hand_from_euler
+
+    rows = []
+    for weight in (0.0, 0.001, 0.1):
+        fit = module.fit_grip_rotation(
+            relative,
+            BASE,
+            RANGES,
+            grid_step_deg=30.0,
+            neutral_prior_weight_deg2=weight,
+            side="L",
+        )
+        excess = module.excess_deg(fit.angles_after_deg, RANGES)
+        rms = float(np.sqrt(np.mean(excess**2)))
+        gamma = hand_from_euler(fit.rotation_deg).gamma_deg
+        rows.append((rms, fit.neutral_deviation_after_deg, gamma))
+    result = np.array(rows)
+    if np.ptp(result[:, 0]) < 1e-9:
+        raise ValueError("no residual contrast to support a prior choice")
+    return result
+
+
+def test_synthetic_prior_tradeoff() -> None:
+    """A strong prior buys neutral proximity at a measurable ROM cost."""
+    from src.shared.python.motion_matching.grip_contract import (
+        HandAngles,
+        hand_to_euler,
+    )
+
+    grip = module.grip_rotation(hand_to_euler(HandAngles(15, 40, 12)))
+    limits = np.array(RANGES).T
+    wrist = module.wrist_rotation(np.deg2rad(limits), BASE)
+    rows = _prior_sweep(wrist @ grip.T)
+    assert np.isfinite(rows).all()
+    assert rows[0, 0] < rows[-1, 0]
+    assert rows[0, 1] > rows[-1, 1]
+    spread = float(np.ptp(rows[:, 2]))
+    assert spread > 0
+    print("RMS, neutral distance, gamma (deg)", rows, "gamma spread", spread)
+
+
+def test_flat_data_cannot_select_a_prior() -> None:
+    """A static pose equally compatible with multiple grips cannot choose one."""
+    from src.shared.python.motion_matching.grip_contract import neutral_euler_deg
+
+    neutral = module.grip_rotation(neutral_euler_deg("L"))
+    static = module.wrist_rotation(np.zeros((6, 3)), BASE) @ neutral.T
+    with pytest.raises(ValueError, match="no residual contrast"):
+        _prior_sweep(static)

@@ -1,7 +1,7 @@
 {
   "representation": "native-full-body-osim-v1",
-  "model_sha256": "d9f3380800c32661b6b8e705a23b3a8e4bc8e6c0acd5e4ac370a86569dcd2893",
-  "osim_sha256": "4bb471c17c39073cd666dd4c31826116e46cdff5ee9dd983f38e0a3e1e96dac9",
+  "model_sha256": "0bde9a4239f4af710d5f9f0063a97a549fb12b74d5abfb53a9bd35d4976aadf9",
+  "osim_sha256": "a3739d3e64b2afaac13139f494e96c8d83e5b2e12992716191672ee9fe509fac",
   "coordinate_count": 44,
   "coordinate_order": [
     "TranslationInputX",

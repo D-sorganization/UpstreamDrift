@@ -43,6 +43,10 @@ from src.shared.python.motion_matching.pipeline.address import (
     record_calibrated_address,
     solve_address_stage,
 )
+from src.shared.python.motion_matching.pipeline.address_club import (
+    iron_tracking_address,
+    seated_iron_spec,
+)
 from src.shared.python.motion_matching.pipeline.address_feet import (
     CANONICAL_FOOT_PROGRESSION,
     build_foot_targets,
@@ -1299,6 +1303,72 @@ def _maybe_replay_sensitivity(
     )
 
 
+def _prepare_track(
+    ctx: PipelineContext,
+    lane: Lane,
+    kin: Any,
+    sim: Any,
+    q_ref: np.ndarray,
+    ik_report: dict[str, Any],
+    cal_res: _CalibrateAndScaleResult,
+) -> tuple[Any, ...]:
+    """Filter, neck-solve and replay ``q_ref``; return track and reports."""
+    args = ctx.args
+    tracking = getattr(args, "tracking", "kkt")
+    q_track = smooth_lane_into_receipt(q_ref, lane, TRACKING_CUTOFF_HZ, sim, ik_report)
+    if getattr(lane, "ball_impact", None) is not None:
+        q_track = iron_tracking_address(
+            q_track, lane, sim, kin, cal_res.scaled_spec, cal_res.address2.q, ik_report
+        )
+    zmp = lane_reference_zmp(sim, lane, q_track)
+    q_track, zmp, zmp_filter_report, centroidal_report = _feasibility_filters(
+        args, (lane, kin, sim, ctx.log), q_track, zmp
+    )
+    # After the filters, which re-pose the body; the ZMP keeps the IK neck.
+    fd_neck, q_track, neck_solve, hook = _fd_neck(args, lane, kin, q_ref, q_track)
+    q_track, zmp, shooting_report = _maybe_shooting_fit(
+        args, (lane, kin, sim, ctx.log), q_track, q_ref, zmp, tracking
+    )
+    q_track, weld_report = weld_consistent_track(kin, cal_res.scaled_spec, q_track)
+    record, sim_q = replay(
+        sim, lane, q_track, tracking_backend=tracking, reference_hook=hook
+    )
+    return (
+        q_track,
+        zmp,
+        record,
+        sim_q,
+        hook,
+        weld_report,
+        zmp_filter_report,
+        centroidal_report,
+        shooting_report,
+        neck_solve,
+        fd_neck,
+        tracking,
+    )
+
+
+def _record_iron_wrist_bounds(
+    cal_res: _CalibrateAndScaleResult,
+    base_spec: dict[str, Any],
+    kin: Any,
+    sim_q: np.ndarray,
+) -> None:
+    """Record calibrated/replay wrist-bound flags for iron7 runs."""
+    if (base_spec.get("club") or {}).get("name") != "iron7":
+        return
+    order = list(kin.coordinate_order)
+    cal_res.address_report["wrist_within_bounds"] = {
+        stage: {
+            name: bool(lo <= q[order.index(name)] <= hi)
+            for name, (lo, hi) in wrist_bounds().items()
+            if name in order
+        }
+        for stage, q in (("calibrated", cal_res.address2.q), ("replay", sim_q[0]))
+    }
+
+
 def _simulate_and_receipt(
     ctx: PipelineContext,
     lane: Lane,
@@ -1314,21 +1384,21 @@ def _simulate_and_receipt(
 ) -> dict[str, Any]:
     """Execute forward dynamics tracking replay, renders, and receipt generation."""
     args = ctx.args
-    tracking = getattr(args, "tracking", "kkt")
-    q_track = smooth_lane_into_receipt(q_ref, lane, TRACKING_CUTOFF_HZ, sim, ik_report)
-    zmp = lane_reference_zmp(sim, lane, q_track)
-    q_track, zmp, zmp_filter_report, centroidal_report = _feasibility_filters(
-        args, (lane, kin, sim, ctx.log), q_track, zmp
-    )
-    # After the filters, which re-pose the body; the ZMP keeps the IK neck.
-    fd_neck, q_track, neck_solve, hook = _fd_neck(args, lane, kin, q_ref, q_track)
-    q_track, zmp, shooting_report = _maybe_shooting_fit(
-        args, (lane, kin, sim, ctx.log), q_track, q_ref, zmp, tracking
-    )
-    q_track, weld_report = weld_consistent_track(kin, cal_res.scaled_spec, q_track)
-    record, sim_q = replay(
-        sim, lane, q_track, tracking_backend=tracking, reference_hook=hook
-    )
+    (
+        q_track,
+        zmp,
+        record,
+        sim_q,
+        hook,
+        weld_report,
+        zmp_filter_report,
+        centroidal_report,
+        shooting_report,
+        neck_solve,
+        fd_neck,
+        tracking,
+    ) = _prepare_track(ctx, lane, kin, sim, q_ref, ik_report, cal_res)
+    _record_iron_wrist_bounds(cal_res, base_spec, kin, sim_q)
     finish = finish_feasibility_report(
         sim,
         times_track=lane.times,
@@ -1497,6 +1567,9 @@ def calibrate_run(args: argparse.Namespace) -> CalibratedRun:
         )
         provenance = BaseSpecProvenance.of(base_spec, mode, seed)
         base_spec = seeded
+    seated = seated_iron_spec(base_spec)
+    lane.seated_iron = seated is not base_spec
+    base_spec = seated
     if args.bound_wrists and args.free_wrists:
         raise ValueError("--bound-wrists and --free-wrists exclude each other")
     if args.bound_wrists or (fitted_grip(base_spec) and not args.free_wrists):
@@ -1546,6 +1619,17 @@ def run_address_stage(args: argparse.Namespace) -> dict[str, Any]:
     angles, translations = split_address_coordinates(names, cal_res.address2.q)
     report["address_coordinates_deg"] = angles
     report["address_translations_m"] = translations
+    # Compare native coordinates directly in radians so a boundary value
+    # cannot cross its IK limit through degree conversion.
+    report["wrist_check"] = {
+        name: {
+            "angle_deg": angles[name],
+            "limits_deg": np.degrees([lo, hi]).tolist(),
+            "within_bounds": bool(lo <= cal_res.address2.q[names.index(name)] <= hi),
+        }
+        for name, (lo, hi) in wrist_bounds().items()
+        if name in angles
+    }
     out = Path(args.out) / "address_report.json"
     out.write_text(json.dumps(report, indent=2, sort_keys=True, default=str) + "\n")
     return report

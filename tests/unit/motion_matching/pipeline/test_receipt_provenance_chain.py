@@ -35,7 +35,7 @@ CURRENT_BASELINE_CAPTURES = (
     (
         "anthro_iron",
         DOCS / "full_body_spec_anthro_iron7.json",
-        EVIDENCE / "anthro_iron",
+        EVIDENCE / "anthro_iron_grip13757",
     ),
     (
         "anthro_driver_seeds",
@@ -45,7 +45,7 @@ CURRENT_BASELINE_CAPTURES = (
     (
         "anthro_iron_seeds_zmp",
         DOCS / "full_body_spec_anthro_iron7.json",
-        EVIDENCE / "anthro_iron_seeds_zmp",
+        EVIDENCE / "anthro_iron_seeds_zmp_grip13757",
     ),
 )
 

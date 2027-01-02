@@ -12,6 +12,7 @@ from src.shared.python.motion_matching.full_body_ik import (
     IKTermination,
     IKTrajectory,
     PoseFit,
+    SolvePoseOptions,
     _run_lm_loop,
     _run_trf_loop,
     compute_marker_rms_trajectory,
@@ -55,14 +56,17 @@ def test_marker_ik_convergence_and_reporting() -> None:
     fl = lambda x: (x - 2.0, np.eye(1))  # noqa: E731
     fd = lambda x: (np.array([100.0 if abs(x[0]) > 0.01 else 1.0]), np.eye(1))  # noqa: E731
     fn = lambda x: (np.array([float("nan")]), np.eye(1))  # noqa: E731
-    q, _, term = _run_lm_loop(fl, _Q0, _FREE, *_B_LM)
+    q, _, term = _run_lm_loop(fl, _Q0, _FREE, *_B_LM, SolvePoseOptions())
     assert term == IKTermination.CONVERGED and q[0] == pytest.approx(2.0, abs=1e-5)
-    t_lc = _run_lm_loop(fl, _Q0, _FREE, *_B_LM, iterations=1)[2]
-    t_ld = _run_lm_loop(fd, _Q0, _FREE, *_B_LM, damping=1e11)[2]
+    t_lc = _run_lm_loop(fl, _Q0, _FREE, *_B_LM, SolvePoseOptions(iterations=1))[2]
+    t_ld = _run_lm_loop(fd, _Q0, _FREE, *_B_LM, SolvePoseOptions(damping=1e11))[2]
     assert (
         t_lc == IKTermination.ITERATION_CAP and t_ld == IKTermination.DAMPING_DIVERGED
     )
-    assert _run_lm_loop(fn, _Q0, _FREE, *_B_LM)[2] == IKTermination.NON_FINITE
+    assert (
+        _run_lm_loop(fn, _Q0, _FREE, *_B_LM, SolvePoseOptions())[2]
+        == IKTermination.NON_FINITE
+    )
 
     fh = lambda x: (x - 0.5, np.eye(1))  # noqa: E731
     fs = lambda x: ((x - 5.0) ** 2, np.array([[2.0 * (x[0] - 5.0)]]))  # noqa: E731

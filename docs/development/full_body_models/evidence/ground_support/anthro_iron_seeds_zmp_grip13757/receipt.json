@@ -1,0 +1,2204 @@
+{
+  "backend": "mujoco",
+  "ik_backend": "lm",
+  "tracking_backend": "kkt",
+  "base_spec_sha256": "715a5c4cf243b3926864a5cff5112a30a692f9f23bd0cf36ab2835f48e35b52b",
+  "foot_progression_mode": "style",
+  "foot_seed_deg": {
+    "hip_rotation_l": -4.6027308924966395,
+    "hip_rotation_r": -9.607738447471068
+  },
+  "base_spec_file": "full_body_spec_anthro_iron7.json",
+  "spec_file": "full_body_spec_hipcal_scaled.json",
+  "hipcal_spec_file": "full_body_spec_hipcal.json",
+  "recalibrate_upper": false,
+  "anthropometric": null,
+  "de_leva_table_sha256": "f3aff01daf746bd965d888622d74461563a4b7ef2331ae03cdc75f87a18f524b",
+  "posture_top_of_backswing": {
+    "spine_bend_deg": {
+      "total_deg": 22.126224544747128,
+      "forward_deg": -7.390497251053926,
+      "lateral_deg": -23.602448066817036
+    },
+    "clavicle_link_below_horizontal_deg": {
+      "L": 30.823151727166078,
+      "R": -12.041970798110585
+    },
+    "hips_to_shoulder_centre_m": 0.5224276466226677
+  },
+  "spec_sha256": "e70e6c937a55aebc3f37154e9bcef9fe8af06ce2f95c7c3dfcaae6d88c43b7ce",
+  "spec_canonical_sha256": "4a7f26afc2d043a77745c72f228d26587035ba4a89e244c2e5852801c1430aa8",
+  "hip_calibration": {
+    "spec_sha256": "c955cbdfee287ccc1dce0e100da0e3b5acabf21c7db8de78a181d0f910a9f595",
+    "centre_r_hip_frame_m": [
+      -0.005010614545412944,
+      -0.10510059317219156,
+      -0.024975960967052332
+    ],
+    "centre_l_hip_frame_m": [
+      -0.004559604579806644,
+      0.10533385137723617,
+      -0.08163949804960423
+    ],
+    "radius_r_m": 0.427787469763435,
+    "radius_l_m": 0.3951702797853388,
+    "sphere_sd_r_m": 0.0020955726515846877,
+    "sphere_sd_l_m": 0.0019177609603915925,
+    "frames": 649,
+    "pelvis_axes_in_hip_frame": [
+      [
+        0.999997703284884,
+        -0.0021432276960674083,
+        1.0842021724855044e-19
+      ],
+      [
+        0.0005572555192805302,
+        0.2600070167280206,
+        0.965606566215496
+      ],
+      [
+        -0.0020695147362175988,
+        -0.9656043484922993,
+        0.2600076138914377
+      ]
+    ],
+    "waist_fit_max_residual_m": 0.03007907973862689,
+    "hip_zero_twist_deg": {
+      "r": -1.5321510869384631,
+      "l": 26.381705418453993
+    },
+    "hip_zero_twist_mode": "capture",
+    "hip_zero_twist_measured_deg": {
+      "r": -1.5321510869384631,
+      "l": 26.381705418453993
+    }
+  },
+  "candidate_sha256": "2caa3ce94e596dd61d50172229ad04a98c5235be6388566b4376be4ba41e2fcf",
+  "capture": "iron",
+  "capture_sha256": "00a70c1ec0a887c28f9c0397766904eb9e79dee9f6d2bbd0cbb0062445adf561",
+  "club": {
+    "grip_mass_kg": 0.05,
+    "head_mass_kg": 0.268,
+    "length_m": 0.94,
+    "name": "iron7",
+    "shaft_mass_kg": 0.11,
+    "total_mass_kg": 0.428,
+    "wrist_to_head_m": 0.9079999999999999
+  },
+  "grip_rotation_deg": {
+    "L": [
+      -75.38953777384427,
+      -9.717423985903068,
+      4.580138385857464
+    ],
+    "R": [
+      75.38953777384427,
+      -9.717423985903068,
+      175.41986161414255
+    ]
+  },
+  "handedness": "right",
+  "grip_provenance": null,
+  "spec_revision": null,
+  "wrists_bounded": true,
+  "labels": [
+    "BackLeft",
+    "BackRight",
+    "BackTop",
+    "HeadFront",
+    "HeadSide",
+    "HeadTop",
+    "LElbowOut",
+    "LShoulderBack",
+    "LShoulderTop",
+    "LUArmHigh",
+    "LWristTop",
+    "Marker_2:2:1",
+    "Marker_2:2:2",
+    "Marker_2:2:3",
+    "Marker_3:3:1",
+    "Marker_3:3:2",
+    "Marker_3:3:3",
+    "RElbowOut",
+    "RShoulderBack",
+    "RShoulderTop",
+    "RUArmHigh",
+    "RWristTop",
+    "WaistLBack",
+    "WaistLeft",
+    "WaistRBack",
+    "WaistRight",
+    "RKneeOut",
+    "LKneeOut",
+    "RAnkleOut",
+    "LAnkleOut",
+    "RToeIn",
+    "RToeOut",
+    "LToeIn",
+    "LToeOut"
+  ],
+  "ground": {
+    "height_m": -0.0005715160816907872,
+    "lowest_toe_marker_m": 0.02942848391830921,
+    "standoff_m": 0.03,
+    "policy": "lowest valid toe marker minus standoff, along the ground normal",
+    "stance_tolerance_m": 0.02,
+    "stance_rule": "heights relative to address; both feet flat at frame 0",
+    "toe_spheres": {
+      "toe_r": {
+        "body": "calcn_r",
+        "position_m": [
+          0.23,
+          -0.01,
+          0.0
+        ],
+        "radius_m": 0.025
+      },
+      "toe_l": {
+        "body": "calcn_l",
+        "position_m": [
+          0.23,
+          -0.01,
+          0.0
+        ],
+        "radius_m": 0.025
+      }
+    },
+    "stance_fraction": {
+      "heel_r": 0.7473363774733638,
+      "forefoot_r": 0.7534246575342466,
+      "toe_r": 0.7534246575342466,
+      "heel_l": 1.0,
+      "forefoot_l": 0.7534246575342466,
+      "toe_l": 0.7534246575342466
+    }
+  },
+  "address": {
+    "seed_offsets": {
+      "marker_rms_m": 0.12113826317109401,
+      "segment_rms_m": {
+        "head": 0.11405928395480325,
+        "trunk": 0.14769986555472597,
+        "pelvis": 0.11933651639718171,
+        "left_arm": 0.09783943681312396,
+        "right_arm": 0.17969615223743501,
+        "left_leg": 0.024936293573742153,
+        "right_leg": 0.03769174939374746,
+        "club": 0.14861650681486335
+      }
+    },
+    "stance_spheres": [
+      "heel_r",
+      "forefoot_r",
+      "toe_r",
+      "heel_l",
+      "forefoot_l",
+      "toe_l"
+    ],
+    "static_trial": {
+      "frames": 24,
+      "neutral_fit_rms_m": 0.14061376674544857,
+      "neutral_posture": {
+        "spine_bend_deg": {
+          "total_deg": 10.106369339284651,
+          "forward_deg": 9.279209712238512,
+          "lateral_deg": -4.309756707795798
+        },
+        "clavicle_link_below_horizontal_deg": {
+          "L": -23.427418824644576,
+          "R": 46.73402652868369
+        },
+        "hips_to_shoulder_centre_m": 0.5302311282834755
+      },
+      "marker_rms_m": 0.07887723397511359,
+      "posture": {
+        "spine_bend_deg": {
+          "total_deg": 20.350653063516894,
+          "forward_deg": -0.3446887553522373,
+          "lateral_deg": -27.419519169004197
+        },
+        "clavicle_link_below_horizontal_deg": {
+          "L": -30.50385493186767,
+          "R": 34.34066762886852
+        },
+        "hips_to_shoulder_centre_m": 0.5280543004044104
+      },
+      "girdle_prior": {
+        "applied": true,
+        "assumed_protraction_deg": 10.0
+      },
+      "fixed_marker_bodies": [
+        "Clubhead",
+        "ClubheadShaft",
+        "LScap",
+        "RScap"
+      ]
+    },
+    "foot_progression": {
+      "enabled": true,
+      "source": "style",
+      "notes": "trail foot: owner style target 20 deg (#12683, owner-set, not measured); lead foot: capture address median (ankle-toe axis, malleolus-corrected)",
+      "tolerance_deg": 0.5,
+      "feet": {
+        "left": {
+          "role": "lead",
+          "target_deg": 14.998533032325602,
+          "target_is_default": false,
+          "target_source": "capture",
+          "model_deg": 15.05036463436556,
+          "error_deg": 0.0518316020399574,
+          "capture": {
+            "side": "left",
+            "role": "lead",
+            "angle_deg": 14.998533032325602,
+            "raw_angle_deg": 0.9742434915628998,
+            "forefoot_angle_deg": 17.807168321309533,
+            "window_frames": 93,
+            "spread_deg": 0.014760038493339067,
+            "reliable": true,
+            "is_default": false,
+            "reason": "measured over the address window"
+          }
+        },
+        "right": {
+          "role": "trail",
+          "target_deg": 20.0,
+          "target_is_default": false,
+          "target_source": "style",
+          "model_deg": 19.64376482052709,
+          "error_deg": -0.35623517947291106,
+          "capture": {
+            "side": "right",
+            "role": "trail",
+            "angle_deg": -0.37171697863684805,
+            "raw_angle_deg": -16.763875354871036,
+            "forefoot_angle_deg": -4.304226516190024,
+            "window_frames": 93,
+            "spread_deg": 0.13646013288826525,
+            "reliable": true,
+            "is_default": false,
+            "reason": "measured over the address window"
+          }
+        }
+      },
+      "trajectory": {
+        "stride_frames": 6,
+        "finish_model_deg": {
+          "left": 47.10277801158856,
+          "right": -55.83336751713587
+        },
+        "series_model_deg": {
+          "left": [
+            15.836,
+            14.75,
+            14.957,
+            14.971,
+            14.936,
+            14.932,
+            14.937,
+            14.943,
+            14.95,
+            14.959,
+            14.966,
+            14.974,
+            14.982,
+            14.989,
+            14.996,
+            15.069,
+            15.397,
+            14.952,
+            14.92,
+            14.861,
+            15.082,
+            14.776,
+            14.844,
+            15.44,
+            14.936,
+            15.021,
+            14.975,
+            15.071,
+            15.104,
+            15.072,
+            14.988,
+            14.946,
+            14.973,
+            14.985,
+            15.036,
+            15.024,
+            15.107,
+            15.062,
+            15.074,
+            15.054,
+            15.02,
+            15.097,
+            14.986,
+            15.05,
+            14.937,
+            14.975,
+            14.971,
+            14.662,
+            14.741,
+            14.675,
+            14.701,
+            14.617,
+            14.59,
+            14.571,
+            14.733,
+            14.767,
+            14.466,
+            10.433,
+            11.359,
+            12.246,
+            11.117,
+            11.921,
+            12.508,
+            9.911,
+            11.534,
+            12.215,
+            12.657,
+            12.735,
+            14.592,
+            14.622,
+            14.879,
+            14.804,
+            14.879,
+            14.832,
+            14.864,
+            15.014,
+            15.821,
+            14.966,
+            15.044,
+            15.042,
+            15.064,
+            15.12,
+            15.086,
+            21.223,
+            23.089,
+            24.458,
+            25.313,
+            28.075,
+            33.634,
+            35.774,
+            40.123,
+            42.599,
+            43.413,
+            43.186,
+            44.607,
+            45.697,
+            45.793,
+            46.499,
+            49.375,
+            54.539,
+            51.879,
+            58.118,
+            68.926,
+            64.784,
+            47.468,
+            46.903,
+            46.482,
+            46.526,
+            46.752,
+            46.97
+          ],
+          "right": [
+            19.447,
+            19.686,
+            19.475,
+            19.64,
+            19.651,
+            19.642,
+            19.631,
+            19.619,
+            19.607,
+            19.598,
+            19.587,
+            19.578,
+            19.568,
+            19.558,
+            19.549,
+            19.695,
+            19.744,
+            19.632,
+            19.58,
+            19.673,
+            19.677,
+            19.647,
+            19.707,
+            19.562,
+            19.523,
+            19.564,
+            19.611,
+            19.492,
+            19.522,
+            19.655,
+            19.553,
+            19.541,
+            19.553,
+            19.575,
+            19.477,
+            19.575,
+            19.451,
+            19.564,
+            19.581,
+            19.442,
+            19.666,
+            19.644,
+            19.597,
+            19.577,
+            19.621,
+            19.642,
+            19.662,
+            19.625,
+            19.639,
+            19.647,
+            19.667,
+            19.488,
+            19.61,
+            19.634,
+            19.747,
+            19.687,
+            20.086,
+            19.554,
+            19.481,
+            19.506,
+            19.515,
+            19.517,
+            19.518,
+            20.711,
+            19.547,
+            19.544,
+            19.541,
+            20.502,
+            19.591,
+            19.594,
+            19.566,
+            19.565,
+            19.531,
+            19.571,
+            19.577,
+            19.387,
+            19.726,
+            19.475,
+            19.452,
+            19.439,
+            19.345,
+            19.334,
+            17.595,
+            1.201,
+            -1.862,
+            -5.759,
+            -10.193,
+            -11.507,
+            -12.601,
+            -16.61,
+            -16.427,
+            -23.909,
+            -24.455,
+            -32.592,
+            -22.671,
+            -28.153,
+            -27.662,
+            -31.875,
+            -33.119,
+            -39.321,
+            -43.513,
+            -37.336,
+            -45.416,
+            -31.635,
+            -51.577,
+            -50.361,
+            -50.621,
+            -52.49,
+            -54.161,
+            -55.479
+          ]
+        }
+      }
+    },
+    "knee_flexion_deg": {
+      "enabled": true,
+      "mode": "capture",
+      "prior_deg": 15.0,
+      "band_deg": 5.0,
+      "weight": 1.0,
+      "notes": "capture address median where reliable; owner prior 15 deg (#12684) elsewhere",
+      "knees": {
+        "left": {
+          "role": "lead",
+          "target_deg": 26.327617034198145,
+          "target_source": "capture",
+          "model_deg": 26.404420837424414,
+          "coordinate_deg": -24.891617363781048,
+          "error_deg": 0.07680380322626945,
+          "within_band": true,
+          "hyperextended": false,
+          "capture": {
+            "side": "left",
+            "role": "lead",
+            "angle_deg": 26.327617034198145,
+            "window_frames": 93,
+            "spread_deg": 0.14790429461157473,
+            "reliable": true,
+            "reason": "measured over the address window"
+          }
+        },
+        "right": {
+          "role": "trail",
+          "target_deg": 24.62111399399941,
+          "target_source": "capture",
+          "model_deg": 24.063088260701903,
+          "coordinate_deg": -22.588731287864,
+          "error_deg": -0.5580257332975052,
+          "within_band": true,
+          "hyperextended": false,
+          "capture": {
+            "side": "right",
+            "role": "trail",
+            "angle_deg": 24.62111399399941,
+            "window_frames": 93,
+            "spread_deg": 0.7022882145187417,
+            "reliable": true,
+            "reason": "measured over the address window"
+          }
+        }
+      }
+    },
+    "girdle_prior": {
+      "applied": true,
+      "assumed_protraction_deg": 10.0
+    },
+    "calibrated": {
+      "marker_rms_m": 0.07789001111898029,
+      "segment_rms_m": {
+        "head": 0.03399810294956592,
+        "trunk": 0.060268138938568805,
+        "pelvis": 0.03950195971464753,
+        "left_arm": 0.07340415687778601,
+        "right_arm": 0.1517216493702894,
+        "left_leg": 0.01909986613930264,
+        "right_leg": 0.02345943449762983,
+        "club": 0.09681789457907698
+      },
+      "closure_error_m": 0.003526227531856045,
+      "lowest_sphere_height_m": -0.0006348267782888412,
+      "support_offset_m": 0.013332941626503789,
+      "centre_of_mass": {
+        "com_m": [
+          0.5058385207668279,
+          -0.03227373581791691,
+          0.860142943388988
+        ],
+        "height_above_ground_m": 0.8607144594706788,
+        "inside_support_polygon": true,
+        "polygon_centroid_offset_m": 0.013332941626503789
+      },
+      "leg_angles_deg": {
+        "hip_flexion_r": 62.098796362346796,
+        "hip_adduction_r": -2.3817233295694042,
+        "hip_rotation_r": -1.1802926155403004,
+        "knee_angle_r": -22.588731287864,
+        "ankle_angle_r": -2.4957233921583,
+        "subtalar_angle_r": 19.658124636485503,
+        "mtp_angle_r": 19.556656568864433,
+        "hip_flexion_l": 47.30996633962461,
+        "hip_adduction_l": -24.88339064978243,
+        "hip_rotation_l": -27.521811927187215,
+        "knee_angle_l": -24.891617363781048,
+        "ankle_angle_l": 7.218701290617228,
+        "subtalar_angle_l": 20.0,
+        "mtp_angle_l": -29.999999999999996
+      },
+      "posture": {
+        "spine_bend_deg": {
+          "total_deg": 15.363900989706103,
+          "forward_deg": 1.7515508497604628,
+          "lateral_deg": -19.589812590122
+        },
+        "clavicle_link_below_horizontal_deg": {
+          "L": -28.360834558676594,
+          "R": 33.72565028537988
+        },
+        "hips_to_shoulder_centre_m": 0.5297104724443527
+      },
+      "club_sole": {
+        "available": true,
+        "measurement_point": "club_body_origin",
+        "height_above_ground_m": 0.0006079667334710492,
+        "tolerance_m": 0.01,
+        "within_tolerance": true
+      }
+    }
+  },
+  "ik": {
+    "frames": 657,
+    "marker_rms_m": 0.16185549598572938,
+    "frame0_marker_rms_m": 0.1960824678999059,
+    "segment_rms_m": {
+      "head": 0.11281938591619504,
+      "trunk": 0.0984414773630421,
+      "pelvis": 0.05876094099407908,
+      "left_arm": 0.21068422776600929,
+      "right_arm": 0.23719439885352314,
+      "left_leg": 0.03262251389222994,
+      "right_leg": 0.03404298718293104,
+      "club": 0.2338792084188036
+    },
+    "closure_error_max_m": 0.22887526883926984,
+    "lowest_sphere_height_min_m": -0.004802260224169581,
+    "lowest_sphere_height_max_m": 0.0030474921074218897,
+    "attachments_m": {
+      "BackLeft": {
+        "body": "Spine",
+        "offset_m": [
+          -0.13317241705916152,
+          0.20394332598919104,
+          0.31290240249594053
+        ]
+      },
+      "BackRight": {
+        "body": "Spine",
+        "offset_m": [
+          -0.22023699716996584,
+          0.04317920165008785,
+          0.3156733264098271
+        ]
+      },
+      "BackTop": {
+        "body": "Spine",
+        "offset_m": [
+          -0.14788663461488702,
+          0.10155621661190935,
+          0.4940949551039713
+        ]
+      },
+      "HeadFront": {
+        "body": "Head",
+        "offset_m": [
+          0.13575890819129022,
+          0.0001372796304649339,
+          0.24009159311144437
+        ]
+      },
+      "HeadSide": {
+        "body": "Head",
+        "offset_m": [
+          0.0002963422342422307,
+          0.1149062380579917,
+          0.25315468961677823
+        ]
+      },
+      "HeadTop": {
+        "body": "Head",
+        "offset_m": [
+          0.01115877032851286,
+          0.007547516996538447,
+          0.3329258198010538
+        ]
+      },
+      "LElbowOut": {
+        "body": "LS",
+        "offset_m": [
+          -0.04787817281399164,
+          0.012367606505848809,
+          -0.3155679656791185
+        ]
+      },
+      "LShoulderBack": {
+        "body": "LScap",
+        "offset_m": [
+          -0.06,
+          0.18494,
+          0.02
+        ]
+      },
+      "LShoulderTop": {
+        "body": "LScap",
+        "offset_m": [
+          0.0,
+          0.19494,
+          0.05
+        ]
+      },
+      "LUArmHigh": {
+        "body": "LS",
+        "offset_m": [
+          -0.10687044235492028,
+          -0.03741391956133191,
+          -0.16878574103779723
+        ]
+      },
+      "LWristTop": {
+        "body": "LF",
+        "offset_m": [
+          0.10957312368482997,
+          0.12047790518128491,
+          -0.08671166740125268
+        ]
+      },
+      "Marker_2:2:1": {
+        "body": "Clubhead",
+        "offset_m": [
+          -0.007327540324495248,
+          -0.08631616596535785,
+          -0.01714432071883919
+        ]
+      },
+      "Marker_2:2:2": {
+        "body": "Clubhead",
+        "offset_m": [
+          0.037275077966665786,
+          -0.011449684473765744,
+          -0.0772524604048805
+        ]
+      },
+      "Marker_2:2:3": {
+        "body": "Clubhead",
+        "offset_m": [
+          -0.047068573801067694,
+          -0.08360904669160808,
+          -0.014431176458904947
+        ]
+      },
+      "Marker_3:3:1": {
+        "body": "Clubhead",
+        "offset_m": [
+          -0.520720025536925,
+          -0.06863097474093219,
+          -0.0018351083910104315
+        ]
+      },
+      "Marker_3:3:2": {
+        "body": "Clubhead",
+        "offset_m": [
+          -0.5898717949605801,
+          -0.04982548788730709,
+          0.034891412489872556
+        ]
+      },
+      "Marker_3:3:3": {
+        "body": "Clubhead",
+        "offset_m": [
+          -0.6414131568446119,
+          -0.06288050368017623,
+          0.008591084602100502
+        ]
+      },
+      "RElbowOut": {
+        "body": "RS",
+        "offset_m": [
+          0.24959462415499353,
+          0.006979499989151074,
+          -0.1669392309726048
+        ]
+      },
+      "RShoulderBack": {
+        "body": "RScap",
+        "offset_m": [
+          -0.06,
+          -0.18494,
+          0.02
+        ]
+      },
+      "RShoulderTop": {
+        "body": "RScap",
+        "offset_m": [
+          0.0,
+          -0.19494,
+          0.05
+        ]
+      },
+      "RUArmHigh": {
+        "body": "RS",
+        "offset_m": [
+          0.25987451988857474,
+          -0.05660721723338045,
+          -0.008254506165340054
+        ]
+      },
+      "RWristTop": {
+        "body": "RF",
+        "offset_m": [
+          0.19250864494714762,
+          -0.04957290331962346,
+          0.0036663956842487486
+        ]
+      },
+      "WaistLBack": {
+        "body": "Hip",
+        "offset_m": [
+          -0.19486942667873894,
+          0.03132728224691939,
+          0.11291746938217384
+        ]
+      },
+      "WaistLeft": {
+        "body": "Hip",
+        "offset_m": [
+          -0.0821544825427414,
+          0.1587546224963032,
+          0.12177752165799999
+        ]
+      },
+      "WaistRBack": {
+        "body": "Hip",
+        "offset_m": [
+          -0.15203193716114252,
+          -0.13160280102265645,
+          0.13388038668043348
+        ]
+      },
+      "WaistRight": {
+        "body": "Hip",
+        "offset_m": [
+          0.010557396237794897,
+          -0.16650750846230342,
+          0.18376164862295163
+        ]
+      },
+      "RKneeOut": {
+        "body": "femur_r",
+        "offset_m": [
+          0.015042366598492894,
+          -0.36989871998591156,
+          0.05606790127099585
+        ]
+      },
+      "LKneeOut": {
+        "body": "femur_l",
+        "offset_m": [
+          -0.0359374720694965,
+          -0.3664230730360051,
+          -0.06344438190508923
+        ]
+      },
+      "RAnkleOut": {
+        "body": "tibia_r",
+        "offset_m": [
+          -0.03027624036717236,
+          -0.3797817194285347,
+          0.07759414722256011
+        ]
+      },
+      "LAnkleOut": {
+        "body": "tibia_l",
+        "offset_m": [
+          -0.028683730948598628,
+          -0.4040011271484279,
+          -0.04298355261175952
+        ]
+      },
+      "RToeIn": {
+        "body": "calcn_r",
+        "offset_m": [
+          0.13063592476529237,
+          -0.009098806059593165,
+          -0.0717203413267539
+        ]
+      },
+      "RToeOut": {
+        "body": "calcn_r",
+        "offset_m": [
+          0.13063592476529237,
+          0.0037845919191726307,
+          0.03484070032906976
+        ]
+      },
+      "LToeIn": {
+        "body": "calcn_l",
+        "offset_m": [
+          0.17471003437827204,
+          0.024989362562862785,
+          0.05677396801034852
+        ]
+      },
+      "LToeOut": {
+        "body": "calcn_l",
+        "offset_m": [
+          0.17471003437827204,
+          -0.001878403240387913,
+          -0.04451134839421629
+        ]
+      }
+    },
+    "reference": {
+      "cutoff_hz": 12.0,
+      "consistency_prior": 0.1,
+      "marker_rms_m": 0.16225478064437765,
+      "segment_rms_m": {
+        "head": 0.11405022306133758,
+        "trunk": 0.09874426289452844,
+        "pelvis": 0.05800584398004163,
+        "left_arm": 0.21183352628981528,
+        "right_arm": 0.2369387594517902,
+        "left_leg": 0.031854327245467544,
+        "right_leg": 0.033714575556016264,
+        "club": 0.23461214604371447
+      },
+      "closure_error_max_m": 0.13489714003930905,
+      "lowest_sphere_height_min_m": -0.0037394951313138164,
+      "lowest_sphere_height_max_m": 0.006028435219959306,
+      "max_deviation_from_smoothed_rad": 0.0,
+      "max_joint_speed_rad_s": 312.6641668487538,
+      "stance_sphere_drift_max_m": 0.010433726813372034
+    },
+    "calibration": {
+      "stride": 6,
+      "frames": 110,
+      "prior_frames": 40.0,
+      "prior_offsets_m": {
+        "RKneeOut": [
+          0.0,
+          -0.4,
+          0.06
+        ],
+        "LKneeOut": [
+          0.0,
+          -0.39,
+          -0.06
+        ],
+        "RAnkleOut": [
+          -0.01,
+          -0.44,
+          0.055
+        ],
+        "LAnkleOut": [
+          -0.01,
+          -0.43,
+          -0.055
+        ],
+        "RToeIn": [
+          0.19,
+          0.03,
+          -0.03
+        ],
+        "RToeOut": [
+          0.17,
+          0.03,
+          0.06
+        ],
+        "LToeIn": [
+          0.19,
+          0.03,
+          0.03
+        ],
+        "LToeOut": [
+          0.17,
+          0.03,
+          -0.06
+        ]
+      },
+      "rms_per_iteration_m": [
+        0.03755046437400258,
+        0.030012844811080148,
+        0.028865237621726134
+      ],
+      "rms_per_iteration_after_scaling_m": [
+        0.043187961646663914,
+        0.030868810482830238,
+        0.030026634170774003
+      ],
+      "per_marker_rms_m": {
+        "RKneeOut": 0.029553800986726653,
+        "LKneeOut": 0.05065598286431666,
+        "RAnkleOut": 0.020661792420585277,
+        "LAnkleOut": 0.019755297754327453,
+        "RToeIn": 0.029342983433770713,
+        "RToeOut": 0.033014681074267006,
+        "LToeIn": 0.025521021787238963,
+        "LToeOut": 0.018810913656774664
+      },
+      "offsets_m": {
+        "RKneeOut": {
+          "body": "femur_r",
+          "offset_m": [
+            0.015042366598492894,
+            -0.36989871998591156,
+            0.05606790127099585
+          ]
+        },
+        "LKneeOut": {
+          "body": "femur_l",
+          "offset_m": [
+            -0.0359374720694965,
+            -0.3664230730360051,
+            -0.06344438190508923
+          ]
+        },
+        "RAnkleOut": {
+          "body": "tibia_r",
+          "offset_m": [
+            -0.03027624036717236,
+            -0.3797817194285347,
+            0.07759414722256011
+          ]
+        },
+        "LAnkleOut": {
+          "body": "tibia_l",
+          "offset_m": [
+            -0.028683730948598628,
+            -0.4040011271484279,
+            -0.04298355261175952
+          ]
+        },
+        "RToeIn": {
+          "body": "calcn_r",
+          "offset_m": [
+            0.13063592476529237,
+            -0.009098806059593165,
+            -0.0717203413267539
+          ]
+        },
+        "RToeOut": {
+          "body": "calcn_r",
+          "offset_m": [
+            0.13063592476529237,
+            0.0037845919191726307,
+            0.03484070032906976
+          ]
+        },
+        "LToeIn": {
+          "body": "calcn_l",
+          "offset_m": [
+            0.17471003437827204,
+            0.024989362562862785,
+            0.05677396801034852
+          ]
+        },
+        "LToeOut": {
+          "body": "calcn_l",
+          "offset_m": [
+            0.17471003437827204,
+            -0.001878403240387913,
+            -0.04451134839421629
+          ]
+        }
+      }
+    },
+    "segment_scaling": {
+      "grid": [
+        0.94,
+        0.97,
+        1.0
+      ],
+      "table": [],
+      "femur_scale": 1.0,
+      "tibia_scale": 1.0,
+      "spec_sha256": "4a7f26afc2d043a77745c72f228d26587035ba4a89e244c2e5852801c1430aa8"
+    },
+    "joint_ranges_deg": {
+      "hip_flexion": [
+        -30.0,
+        120.0
+      ],
+      "hip_adduction": [
+        -50.0,
+        30.0
+      ],
+      "hip_rotation": [
+        -40.0,
+        40.0
+      ],
+      "knee_angle": [
+        -120.0,
+        10.0
+      ],
+      "ankle_angle": [
+        -40.0,
+        30.0
+      ],
+      "subtalar_angle": [
+        -20.0,
+        20.0
+      ],
+      "mtp_angle": [
+        -30.0,
+        30.0
+      ]
+    },
+    "range_of_motion_flags": {
+      "RScapInputX": {
+        "max_excess_deg": 10.0,
+        "frames": 75,
+        "fraction": 0.1142
+      }
+    },
+    "bound_widening": 1.0,
+    "leg_angle_ranges_deg": {
+      "hip_flexion_r": [
+        -7.091853557699073,
+        88.96740339009159
+      ],
+      "hip_adduction_r": [
+        -38.931295788020876,
+        22.722577410664844
+      ],
+      "hip_rotation_r": [
+        -20.925666244339066,
+        29.248682879742823
+      ],
+      "knee_angle_r": [
+        -47.81009453956909,
+        -11.471892839305852
+      ],
+      "ankle_angle_r": [
+        -40.0,
+        3.93657107532753
+      ],
+      "subtalar_angle_r": [
+        -19.264147093763498,
+        20.0
+      ],
+      "mtp_angle_r": [
+        -29.999999999999996,
+        29.999999999999996
+      ],
+      "hip_flexion_l": [
+        6.404769452685071,
+        78.92405189294688
+      ],
+      "hip_adduction_l": [
+        -36.3531837152181,
+        15.59084536791117
+      ],
+      "hip_rotation_l": [
+        -40.0,
+        40.0
+      ],
+      "knee_angle_l": [
+        -46.9091870785049,
+        3.3708110601687076
+      ],
+      "ankle_angle_l": [
+        -14.01885651621395,
+        27.296870150948674
+      ],
+      "subtalar_angle_l": [
+        -20.0,
+        20.0
+      ],
+      "mtp_angle_l": [
+        -29.999999999999996,
+        29.999999999999996
+      ]
+    },
+    "impact_split": {
+      "source": "capture face-centre ball passage",
+      "frame": 478,
+      "time_s": 1.3314763231197773,
+      "impact_time_s": 1.3340328918971296,
+      "impulse_ramp": {
+        "applied": false,
+        "reason": "impulse ramp not opted in: split at the capture impact"
+      },
+      "pre_contact_cutoff_hz": 30.0,
+      "release_cutoff": {
+        "cutoff_hz": 30.0,
+        "base_cutoff_hz": 12.0,
+        "preserved": false,
+        "unfiltered": {
+          "peak_minus_split_s": -0.009749303621169991,
+          "last_pre_contact_speed_mps": 37.507585793779285
+        },
+        "timing_tol_s": 0.0027855153203342198,
+        "speed_tol": 0.01,
+        "candidates": [
+          {
+            "cutoff_hz": 12.0,
+            "peak_minus_split_s": -0.059888579387186835,
+            "last_pre_contact_speed_mps": 17.38144569427077,
+            "preserved": false
+          },
+          {
+            "cutoff_hz": 15.0,
+            "peak_minus_split_s": -0.059888579387186835,
+            "last_pre_contact_speed_mps": 14.886147179393722,
+            "preserved": false
+          },
+          {
+            "cutoff_hz": 18.0,
+            "peak_minus_split_s": -0.059888579387186835,
+            "last_pre_contact_speed_mps": 12.014153059856156,
+            "preserved": false
+          },
+          {
+            "cutoff_hz": 20.0,
+            "peak_minus_split_s": -0.059888579387186835,
+            "last_pre_contact_speed_mps": 8.046308786150403,
+            "preserved": false
+          },
+          {
+            "cutoff_hz": 25.0,
+            "peak_minus_split_s": -0.059888579387186835,
+            "last_pre_contact_speed_mps": 30.137035682083834,
+            "preserved": false
+          },
+          {
+            "cutoff_hz": 30.0,
+            "peak_minus_split_s": -0.059888579387186835,
+            "last_pre_contact_speed_mps": 39.30092890409473,
+            "preserved": false
+          }
+        ]
+      }
+    },
+    "face_observability": {
+      "observable": true,
+      "reason": "observable",
+      "observed_frames": 640,
+      "total_frames": 657,
+      "gaps": [
+        [
+          544,
+          561
+        ]
+      ],
+      "coverage": 0.974124809741248
+    },
+    "face_orientation": {
+      "weight": 3.0,
+      "frame": "Clubhead",
+      "triad": [
+        "Marker_2:2:1",
+        "Marker_2:2:2",
+        "Marker_2:2:3"
+      ],
+      "targeted_frames": 640,
+      "ik": {
+        "frames_observed": 640,
+        "frames_unobserved": 17,
+        "rms_deg": 9.896259296538776,
+        "p95_deg": 14.03428867362096,
+        "max_deg": 18.09955288400683
+      },
+      "reference": {
+        "frames_observed": 640,
+        "frames_unobserved": 17,
+        "rms_deg": 9.92747837856002,
+        "p95_deg": 13.745685974277682,
+        "max_deg": 27.8735955846028
+      }
+    },
+    "restart_policy": {
+      "policy": "free",
+      "restarts": 4,
+      "threshold_m": 0.03,
+      "margin_m": 0.003,
+      "max_joint_speed_rad_s": null,
+      "max_step_rad": null,
+      "anchor_prior": false,
+      "seed_per_frame": false,
+      "posture_prior_weight": 0.0
+    }
+  },
+  "dynamics": {
+    "duration_s": 1.8272980501392757,
+    "dt_s": 0.001,
+    "controller": {
+      "type": "computed torque tracking, unactuated root",
+      "backend": "kkt",
+      "omega_rad_s": 30.0,
+      "zeta": 1.0,
+      "balance": [
+        60.0,
+        15.0
+      ],
+      "tracking_cutoff_hz": 12.0
+    },
+    "contact_parameters": {
+      "stiffness_n_m": 50000.0,
+      "dissipation_s_m": 2.0,
+      "static_friction": 0.9,
+      "dynamic_friction": 0.8,
+      "viscous_friction": 0.0,
+      "transition_velocity_m_s": 0.05
+    },
+    "zmp_filter": {
+      "margin_m": 0.02,
+      "com_weight": 200.0,
+      "before": {
+        "outside_fraction": 0.7975646879756468,
+        "outside_fraction_1s_to_1_5s": 0.8611111111111112,
+        "outside_max_m": 28.080092235657947,
+        "outside_mean_m": 1.4626837248318436,
+        "unloaded_fraction": 0.1552511415525114
+      },
+      "passes": [
+        {
+          "pass": 1,
+          "com_shift_max_m": 0.2002980257509517,
+          "com_shift_unbounded_max_m": 0.22204564937932073,
+          "com_shift_bound_min_m": 0.051707552010720026,
+          "com_shift_clipped_frames": 46,
+          "marker_rms_m": 0.19309394765014823,
+          "closure_error_max_m": 0.08222801820722098,
+          "outside_fraction": 0.6712328767123288,
+          "outside_fraction_1s_to_1_5s": 0.7277777777777777,
+          "outside_max_m": 21.462122036005926,
+          "outside_mean_m": 0.8992328728483163,
+          "unloaded_fraction": 0.2648401826484018
+        },
+        {
+          "pass": 2,
+          "com_shift_max_m": 0.1994049605591736,
+          "com_shift_unbounded_max_m": 0.32451611001043895,
+          "com_shift_bound_min_m": 0.0683184326672393,
+          "com_shift_clipped_frames": 66,
+          "marker_rms_m": 0.18840829010655866,
+          "closure_error_max_m": 0.05186607801639234,
+          "outside_fraction": 0.6727549467275494,
+          "outside_fraction_1s_to_1_5s": 0.6777777777777778,
+          "outside_max_m": 22.634398237981575,
+          "outside_mean_m": 1.1704840462929007,
+          "unloaded_fraction": 0.2557077625570776
+        },
+        {
+          "pass": 3,
+          "com_shift_max_m": 0.2186832434747426,
+          "com_shift_unbounded_max_m": 0.8820048105725606,
+          "com_shift_bound_min_m": 0.00012241172362120745,
+          "com_shift_clipped_frames": 193,
+          "marker_rms_m": 0.22079879443692307,
+          "closure_error_max_m": 0.043425165520982766,
+          "outside_fraction": 0.7062404870624048,
+          "outside_fraction_1s_to_1_5s": 0.6555555555555556,
+          "outside_max_m": 28.593898544412372,
+          "outside_mean_m": 0.9839551349247027,
+          "unloaded_fraction": 0.258751902587519
+        }
+      ]
+    },
+    "centroidal_filter": null,
+    "shooting_fit": null,
+    "reference_zmp": {
+      "description": "zero-moment point the tracked reference demands of this model against the support polygon of the spheres on the plane at each frame; outside means no unilateral foot contact can realise the reference there",
+      "outside_fraction": 0.7062404870624048,
+      "outside_fraction_1s_to_1_5s": 0.6555555555555556,
+      "outside_max_m": 28.593898544412372,
+      "unloaded_fraction": 0.258751902587519,
+      "vertical_grf_over_weight": [
+        -44.83468897777155,
+        47.912845694053814
+      ],
+      "horizontal_grf_over_weight_max": 153.63485335758006
+    },
+    "finish_feasibility": {
+      "description": "finish-window feasibility of the tracked reference (the load its inverse dynamics demands) and of the simulation (the load the plant delivers); reference friction uses the net ground reaction, the simulation the larger of the two feet; an unloaded frame is never inside the support polygon",
+      "window_s": [
+        1.0,
+        1.8272980501392757
+      ],
+      "zmp_window_s": [
+        1.0,
+        1.5
+      ],
+      "friction_limit_mu": 0.8,
+      "friction_saturation_fraction": 0.95,
+      "min_load_bw": 0.1,
+      "reference": {
+        "zmp_inside_fraction_1_0_to_1_5s": 0.0,
+        "zmp_inside_fraction_finish": 0.0,
+        "friction_utilisation_max": 44.5932354909369,
+        "friction_saturated_fraction": 0.7037037037037037,
+        "foot_slide_mm_max": 214.82836928188652,
+        "foot_yaw_pivot_deg_max": 101.88391179116417,
+        "pelvis_yaw_error_deg_max": 21.42148151833695,
+        "pelvis_yaw_error_deg_final": 15.003156088779301,
+        "vertical_force_bw_min": -44.83468897777155,
+        "vertical_force_bw_max": 47.912845694053814
+      },
+      "simulation": {
+        "zmp_inside_fraction_1_0_to_1_5s": 0.1746987951807229,
+        "zmp_inside_fraction_finish": 0.16304347826086957,
+        "friction_utilisation_max": 1.0000000000000002,
+        "friction_saturated_fraction": 0.9814814814814815,
+        "foot_slide_mm_max": 2618.834471209283,
+        "foot_yaw_pivot_deg_max": 133.7450797092251,
+        "pelvis_yaw_error_deg_max": 651.5703510482383,
+        "pelvis_yaw_error_deg_final": 590.1067175943828,
+        "vertical_force_bw_min": 0.0,
+        "vertical_force_bw_max": 189.86637072747348
+      }
+    },
+    "marker_rms_m": 3.000576409248883,
+    "segment_rms_m": {
+      "head": 3.2413204932300412,
+      "trunk": 2.9829609888066386,
+      "pelvis": 2.776946135121416,
+      "left_arm": 3.136589032690892,
+      "right_arm": 3.0265077149654913,
+      "left_leg": 2.705335992656684,
+      "right_leg": 2.6318852347562434,
+      "club": 3.303862011091454
+    },
+    "joint_tracking_rms_rad": 0.49831021444879897,
+    "root_tracking_rms_m": 1.5512303899219984,
+    "weight_fraction": {
+      "min": 0.0,
+      "max": 189.86637072747348,
+      "mean": 1.3335522611863866,
+      "by_phase": {
+        "address": {
+          "min": 0.0,
+          "max": 1.132420037855321,
+          "mean": 0.031212278736607982
+        },
+        "backswing": {
+          "min": 0.0,
+          "max": 27.026690308581614,
+          "mean": 1.2602890680193415
+        },
+        "downswing": {
+          "min": 0.0,
+          "max": 6.031800262638213,
+          "mean": 0.5548334337947145
+        },
+        "impact": {
+          "min": 0.0,
+          "max": 2.0820137215163323,
+          "mean": 0.2084616794853651
+        },
+        "follow_through": {
+          "min": 0.0,
+          "max": 189.86637072747348,
+          "mean": 3.185534509478963
+        }
+      }
+    },
+    "inside_support_polygon_fraction": 0.17540983606557378,
+    "range_of_motion_flags": {
+      "TorsoInput": {
+        "max_excess_deg": 50.06,
+        "frames": 78,
+        "fraction": 0.1187
+      },
+      "LEInput": {
+        "max_excess_deg": 173.85,
+        "frames": 175,
+        "fraction": 0.2664
+      },
+      "LFInput": {
+        "max_excess_deg": 9.87,
+        "frames": 38,
+        "fraction": 0.0578
+      },
+      "LScapInputX": {
+        "max_excess_deg": 106.54,
+        "frames": 200,
+        "fraction": 0.3044
+      },
+      "LScapInputY": {
+        "max_excess_deg": 64.42,
+        "frames": 66,
+        "fraction": 0.1005
+      },
+      "LWInputX": {
+        "max_excess_deg": 83.77,
+        "frames": 153,
+        "fraction": 0.2329
+      },
+      "LWInputY": {
+        "max_excess_deg": 31.06,
+        "frames": 28,
+        "fraction": 0.0426
+      },
+      "REInput": {
+        "max_excess_deg": 65.32,
+        "frames": 299,
+        "fraction": 0.4551
+      },
+      "RFInput": {
+        "max_excess_deg": 66.32,
+        "frames": 241,
+        "fraction": 0.3668
+      },
+      "RScapInputX": {
+        "max_excess_deg": 125.54,
+        "frames": 134,
+        "fraction": 0.204
+      },
+      "RScapInputY": {
+        "max_excess_deg": 26.37,
+        "frames": 58,
+        "fraction": 0.0883
+      },
+      "RWInputX": {
+        "max_excess_deg": 117.66,
+        "frames": 406,
+        "fraction": 0.618
+      },
+      "RWInputY": {
+        "max_excess_deg": 110.75,
+        "frames": 29,
+        "fraction": 0.0441
+      },
+      "NeckInputX": {
+        "max_excess_deg": 1.73,
+        "frames": 3,
+        "fraction": 0.0046
+      },
+      "NeckInputZ": {
+        "max_excess_deg": 10.87,
+        "frames": 66,
+        "fraction": 0.1005
+      },
+      "subtalar_angle_r": {
+        "max_excess_deg": 4.6,
+        "frames": 90,
+        "fraction": 0.137
+      },
+      "hip_adduction_l": {
+        "max_excess_deg": 21.4,
+        "frames": 33,
+        "fraction": 0.0502
+      },
+      "hip_rotation_l": {
+        "max_excess_deg": 2.91,
+        "frames": 75,
+        "fraction": 0.1142
+      },
+      "knee_angle_l": {
+        "max_excess_deg": 10.79,
+        "frames": 60,
+        "fraction": 0.0913
+      },
+      "ankle_angle_l": {
+        "max_excess_deg": 3.73,
+        "frames": 53,
+        "fraction": 0.0807
+      },
+      "subtalar_angle_l": {
+        "max_excess_deg": 7.94,
+        "frames": 183,
+        "fraction": 0.2785
+      },
+      "mtp_angle_l": {
+        "max_excess_deg": 0.92,
+        "frames": 9,
+        "fraction": 0.0137
+      }
+    },
+    "root_error_timeline_m": {
+      "0.00": 0.006729422100725905,
+      "0.25": 0.8017460037141582,
+      "0.50": 1.5415372314773557,
+      "0.75": 2.401055054358046,
+      "1.00": 2.625732794261404,
+      "1.10": 2.7565697817533192,
+      "1.20": 2.950795488461254,
+      "1.30": 3.097926557354755,
+      "1.40": 3.4353739713103444,
+      "1.50": 3.5492028208061774,
+      "1.75": 4.3804816006522
+    },
+    "backswing_to_1s": {
+      "root_error_max_m": 2.625732794261404,
+      "marker_rms_m": 2.164411695074615,
+      "weight_fraction_min": 0.0,
+      "weight_fraction_max": 27.026690308581614
+    },
+    "fd_phase": {
+      "impact_detector": "model_appearance.club_face.ball_passage(reference face centre)",
+      "impact_time_s": null,
+      "fd_rms_address_to_impact_m": null,
+      "fd_rms_after_impact_m": null,
+      "address_to_impact_frames": null,
+      "after_impact_frames": null,
+      "status": "unavailable",
+      "reason": "no valid impact: the face centre never passes within 0.15 m of the ball after the top of the backswing (frame 395)",
+      "clubhead_speed": {
+        "measurement_point": "face_centre",
+        "speed_rule": "model_appearance.club_face.clubhead_speed_timing",
+        "impact_speed_tol_fraction": 0.03,
+        "peak_timing_tol_s": 0.005,
+        "simulated": {
+          "impact_time_s": null,
+          "impact_speed_mps": null,
+          "peak_speed_mps": null,
+          "peak_minus_impact_s": null,
+          "status": "unavailable",
+          "reason": "no valid impact: the face centre never passes within 0.15 m of the ball after the top of the backswing (frame 418) (closest approach 2.328 m)"
+        },
+        "reference": {
+          "impact_time_s": null,
+          "impact_speed_mps": null,
+          "peak_speed_mps": null,
+          "peak_minus_impact_s": null,
+          "status": "unavailable",
+          "reason": "no valid impact: the face centre never passes within 0.15 m of the ball after the top of the backswing (frame 395) (closest approach 0.253 m)"
+        },
+        "capture": {
+          "impact_time_s": 1.3340328918971296,
+          "impact_speed_mps": 41.26353114495258,
+          "peak_speed_mps": 41.551181838700195,
+          "peak_minus_impact_s": -0.0011638111171852206,
+          "status": "ok",
+          "reason": null
+        },
+        "impact_speed_error_pct": null,
+        "peak_timing_offset_s": null,
+        "status": "unavailable",
+        "reason": "no simulated face-centre speed"
+      }
+    },
+    "peak_joint_torque_n_m": 110032.28655049033,
+    "lowest_sphere_height_min_m": -0.0918490753177156,
+    "lowest_sphere_height_max_m": 2.5232083100677287,
+    "ball_impact": {
+      "frame": "Clubhead",
+      "point_in_frame": [
+        -0.0011876473892071223,
+        0.02483393881603849,
+        -0.02379502076398859
+      ],
+      "axis_in_frame": [
+        -0.4960101632149362,
+        -0.3209252593949265,
+        -0.806833871295567
+      ],
+      "t_start_s": 1.3140328918971296,
+      "duration_s": 0.00045,
+      "swing_span_s": [
+        0.0,
+        1.8272980501392757
+      ],
+      "ball_mass_kg": 0.04593,
+      "cor": 0.83,
+      "ball_centre_m": [
+        0.17026694801679965,
+        0.056671695144037616,
+        0.08243967238946551
+      ],
+      "force_world_n": null,
+      "trigger": "passage",
+      "passage_point_m": [
+        0.16521875599694374,
+        0.07567451712159037,
+        0.08243967238946551
+      ],
+      "scheduled": false,
+      "collision": null
+    },
+    "knee_flexion_deg": {
+      "enabled": true,
+      "mode": "capture",
+      "band_deg": 5.0,
+      "window": "first static window (foot_progression.address_window)",
+      "window_frames": 93,
+      "window_last_frame": 92,
+      "knees": {
+        "left": {
+          "role": "lead",
+          "target_deg": 26.327617034198145,
+          "target_source": "capture",
+          "ik_frame0_deg": 48.2527937558614,
+          "fd_frame0_deg": 47.957714581141566,
+          "fd_minus_ik_frame0_deg": -0.2950791747198309,
+          "ik": {
+            "min_deg": 18.16244481033921,
+            "max_deg": 48.2527937558614,
+            "max_abs_error_deg": 21.925176721663252,
+            "within_band": false,
+            "hyperextended": false
+          },
+          "fd": {
+            "min_deg": 17.969472960678566,
+            "max_deg": 47.957714581141566,
+            "max_abs_error_deg": 21.63009754694342,
+            "within_band": false,
+            "hyperextended": false
+          }
+        },
+        "right": {
+          "role": "trail",
+          "target_deg": 24.62111399399941,
+          "target_source": "capture",
+          "ik_frame0_deg": 24.204013002983363,
+          "fd_frame0_deg": 24.01794704351971,
+          "fd_minus_ik_frame0_deg": -0.1860659594636509,
+          "ik": {
+            "min_deg": 16.137258930311347,
+            "max_deg": 29.691215817099515,
+            "max_abs_error_deg": 8.483855063688061,
+            "within_band": false,
+            "hyperextended": false
+          },
+          "fd": {
+            "min_deg": 16.28865860733182,
+            "max_deg": 27.81911505224145,
+            "max_abs_error_deg": 8.33245538666759,
+            "within_band": false,
+            "hyperextended": false
+          }
+        }
+      },
+      "status": "ok"
+    },
+    "head_gaze": {
+      "available": true,
+      "neck_reference": "ik",
+      "neck_solve": null,
+      "plan": {
+        "ball_at_address_m": [
+          0.21484787729436805,
+          0.09787189199762099,
+          0.020763483918309213
+        ],
+        "ball_radius_m": 0.021335,
+        "impact_index": 472,
+        "impact_time_s": 1.3147632311977715,
+        "impact_rule": "lowest clubhead point within 0.05 s of peak speed",
+        "target_line_direction": [
+          0.9608596339052341,
+          -0.27703567266960294,
+          0.0
+        ],
+        "t_hold_s": 0.03,
+        "t_release_s": 0.35,
+        "eye_offset_head_m": [
+          0.09,
+          0.0,
+          0.128
+        ],
+        "gaze_axis_head": [
+          0.684954461752186,
+          0.06438617648977997,
+          -0.7257353550729082
+        ],
+        "gaze_axis_rule": "head-frame direction of the address line of sight to the ball"
+      },
+      "tracked_reference": {
+        "address_to_impact": {
+          "frames": 473,
+          "rms_deg": 11.393780363963103,
+          "max_deg": 21.91205612725043
+        },
+        "hold": {
+          "frames": 10,
+          "rms_deg": 20.673978849395965,
+          "max_deg": 22.954444646338636
+        },
+        "release": {
+          "frames": 126,
+          "rms_deg": 34.5006892876749,
+          "max_deg": 49.736602165586426
+        },
+        "after_release": {
+          "frames": 48,
+          "rms_deg": 22.966709447596113,
+          "max_deg": 31.26829367137552
+        },
+        "address_to_impact_metrics": {
+          "eye_translation_range_mm": [
+            209.52120939699998,
+            251.3606672088453,
+            236.2011878207473
+          ],
+          "head_yaw_range_deg": 62.0979836313262,
+          "head_pitch_range_deg": 34.19649811468713,
+          "head_roll_range_deg": 32.847416393239115,
+          "theta_gaze_max_deg": 21.9120561272504,
+          "theta_gaze_rms_deg": 11.393780363963113,
+          "frames": 473
+        }
+      },
+      "replay": {
+        "address_to_impact": {
+          "frames": 473,
+          "rms_deg": 88.6842165848384,
+          "max_deg": 157.3018733868887
+        },
+        "hold": {
+          "frames": 10,
+          "rms_deg": 85.6972202643927,
+          "max_deg": 97.80355068596454
+        },
+        "release": {
+          "frames": 126,
+          "rms_deg": 112.05131590834142,
+          "max_deg": 138.73066808230095
+        },
+        "after_release": {
+          "frames": 48,
+          "rms_deg": 123.04725727775407,
+          "max_deg": 148.22780024292146
+        },
+        "address_to_impact_metrics": {
+          "eye_translation_range_mm": [
+            2042.928422608626,
+            2663.0541045417913,
+            2645.90968128718
+          ],
+          "head_yaw_range_deg": 382.79657750312623,
+          "head_pitch_range_deg": 124.6438410721347,
+          "head_roll_range_deg": 220.93487205863835,
+          "theta_gaze_max_deg": 157.3018733868887,
+          "theta_gaze_rms_deg": 88.6842165848384,
+          "frames": 473
+        }
+      },
+      "note": "replay is computed-torque tracking of the tracked reference; the neck follows the marker-driven IK reference"
+    }
+  },
+  "elapsed_s": 797.2369420000032,
+  "qualification": "kinematic IK and computed-torque tracking milestone on the MuJoCo full-body model (anthropometric geometry (AN-1); unqualified until Simscape parity); not a fit, not acceptance",
+  "neural": {
+    "requested_mode": "classical",
+    "executed_mode": "classical",
+    "model_id": "driven_double_pendulum",
+    "allow_fallback": true,
+    "disposition_status": "classical_executed"
+  },
+  "acceptance": {
+    "horizon": "G3",
+    "is_physically_accepted": false,
+    "status": "REJECTED",
+    "gates": [
+      {
+        "name": "capture_provenance",
+        "status": "passed",
+        "threshold": 1.0,
+        "measured": 1.0,
+        "unit": "hash",
+        "reason": ""
+      },
+      {
+        "name": "whole_marker_rmse_m",
+        "status": "failed",
+        "threshold": 0.095,
+        "measured": 3.000576409248883,
+        "unit": "m",
+        "reason": "whole RMSE 3000.58 mm > 95.00 mm"
+      },
+      {
+        "name": "early_marker_rmse_m",
+        "status": "missing",
+        "threshold": 0.02,
+        "measured": null,
+        "unit": "m",
+        "reason": "missing early marker RMSE"
+      },
+      {
+        "name": "terminal_marker_rmse_m",
+        "status": "missing",
+        "threshold": 0.08,
+        "measured": null,
+        "unit": "m",
+        "reason": "missing terminal marker RMSE"
+      },
+      {
+        "name": "club_marker_rmse_m",
+        "status": "missing",
+        "threshold": 0.1,
+        "measured": null,
+        "unit": "m",
+        "reason": "missing club marker RMSE"
+      },
+      {
+        "name": "pelvis_yaw_rmse_rad",
+        "status": "missing",
+        "threshold": 0.10472,
+        "measured": null,
+        "unit": "rad",
+        "reason": "missing pelvis yaw metric"
+      },
+      {
+        "name": "max_normal_force_n",
+        "status": "failed",
+        "threshold": 2353.5959999999995,
+        "measured": null,
+        "unit": "N",
+        "reason": "missing contact forces in dynamics receipt"
+      },
+      {
+        "name": "max_closure_residual_m",
+        "status": "failed",
+        "threshold": 0.005,
+        "measured": 0.22887526883926984,
+        "unit": "m",
+        "reason": "closure residual 228.88 mm > 5.00 mm"
+      },
+      {
+        "name": "weight_fraction",
+        "status": "failed",
+        "threshold": 0.2,
+        "measured": 0.0,
+        "unit": "BW",
+        "reason": "weight fraction range [0.00, 189.87] outside [0.2, 3.0]"
+      },
+      {
+        "name": "open_loop_replay",
+        "status": "missing",
+        "threshold": 0.06,
+        "measured": null,
+        "unit": "m",
+        "reason": "missing open-loop replay artifact"
+      },
+      {
+        "name": "collocation_defect",
+        "status": "missing",
+        "threshold": 0.005,
+        "measured": null,
+        "unit": "m",
+        "reason": "missing per-node collocation defect artifact"
+      },
+      {
+        "name": "stabilized_replay",
+        "status": "missing",
+        "threshold": 0.04,
+        "measured": null,
+        "unit": "m",
+        "reason": "missing stabilized replay artifact"
+      },
+      {
+        "name": "horizon_truncation",
+        "status": "passed",
+        "threshold": 1.8,
+        "measured": 1.8272980501392757,
+        "unit": "s",
+        "reason": ""
+      }
+    ],
+    "qualification_note": "Physical or kinematic thresholds violated"
+  },
+  "render_skipped": "ImportError: diagnostic rendering disabled for headless regeneration",
+  "engine": "mujoco",
+  "head_gaze": {
+    "gaze_weight": 0.0,
+    "regularised": false,
+    "note": "marker-faithful head",
+    "plan": {
+      "ball_at_address_m": [
+        0.21484787729436805,
+        0.09787189199762099,
+        0.020763483918309213
+      ],
+      "ball_radius_m": 0.021335,
+      "impact_index": 472,
+      "impact_time_s": 1.3147632311977715,
+      "impact_rule": "lowest clubhead point within 0.05 s of peak speed",
+      "target_line_direction": [
+        0.9608596339052341,
+        -0.27703567266960294,
+        0.0
+      ],
+      "t_hold_s": 0.03,
+      "t_release_s": 0.35,
+      "eye_offset_head_m": [
+        0.09,
+        0.0,
+        0.128
+      ],
+      "gaze_axis_head": [
+        0.684954461752186,
+        0.06438617648977997,
+        -0.7257353550729082
+      ],
+      "gaze_axis_rule": "head-frame direction of the address line of sight to the ball"
+    },
+    "address_to_impact": {
+      "eye_translation_range_mm": [
+        243.2832676014925,
+        122.53357518159036,
+        221.20635804212552
+      ],
+      "head_yaw_range_deg": 70.19794090154514,
+      "head_pitch_range_deg": 47.6714069196811,
+      "head_roll_range_deg": 56.983040232511584,
+      "theta_gaze_max_deg": 44.640133816925676,
+      "theta_gaze_rms_deg": 17.376461283616955,
+      "frames": 473
+    },
+    "address_to_impact_nominal_axis": {
+      "theta_gaze_max_deg": 85.21230659557693,
+      "theta_gaze_rms_deg": 47.77783513428182,
+      "note": "head +x axis as the gaze axis (not calibrated at address)"
+    },
+    "neck_ik_schedule": {
+      "frames": 110,
+      "stride": 6,
+      "frames_with_clamping": 1,
+      "max_residual_deg": 0.0001833785751143582
+    },
+    "neck_range_deg": {
+      "NeckInputX": [
+        -45.0,
+        28.68735749537738
+      ],
+      "NeckInputY": [
+        -58.11988429998536,
+        18.50878426989894
+      ],
+      "NeckInputZ": [
+        -80.0,
+        69.27021518953455
+      ]
+    }
+  },
+  "tracking_weld_projection": {
+    "applied": true,
+    "coordinates": [
+      "RScapInputX",
+      "RScapInputY",
+      "RSInputX",
+      "RSInputY",
+      "RSInputZ",
+      "REInput",
+      "RFInput",
+      "RWInputX",
+      "RWInputY"
+    ],
+    "max_position_mm_before": 504.0596967118982,
+    "max_position_mm_after": 0.0009498111429303295,
+    "max_joint_change_rad": 5.531508203605184
+  },
+  "turn": {
+    "schema": "turn_block/v1",
+    "frame_convention": "Z up, golfer faces -X, target line -Y; yaw = atan2(y, x) of the right-to-left line in the XY plane; turn = -(yaw - yaw_at_address), unwrapped, positive in the backswing",
+    "event_times_s": {
+      "address": 0.1894150417827298,
+      "top": 1.0974930362116992,
+      "impact": 1.3314763231197773
+    },
+    "definitions": {
+      "shoulder_girdle": "ShoulderBack markers (scapular/acromial) or shoulder joint centres",
+      "upper_trunk": "BackLeft/BackRight markers or thorax-fixed model points",
+      "pelvis": "WaistLeft/WaistRight markers or hip joint centres",
+      "x_factor": "upper_trunk turn minus pelvis turn",
+      "x_factor_shoulder_girdle": "shoulder_girdle turn minus pelvis turn"
+    },
+    "markers": {
+      "source": "capture_markers",
+      "shoulder_girdle": {
+        "status": "ok",
+        "reason": null,
+        "points": [
+          "LShoulderBack",
+          "RShoulderBack"
+        ],
+        "valid_fraction": 1.0,
+        "filled_marker_frames": 0,
+        "address_deg": 0.0,
+        "top_deg": 97.47465087073037,
+        "impact_deg": -1.115688096822743,
+        "max_backswing_deg": 97.88690590922347
+      },
+      "upper_trunk": {
+        "status": "ok",
+        "reason": null,
+        "points": [
+          "BackLeft",
+          "BackRight"
+        ],
+        "valid_fraction": 1.0,
+        "filled_marker_frames": 0,
+        "address_deg": 0.0,
+        "top_deg": 86.89881959326564,
+        "impact_deg": -10.001455492371013,
+        "max_backswing_deg": 87.95271673907195
+      },
+      "pelvis": {
+        "status": "ok",
+        "reason": null,
+        "points": [
+          "WaistLeft",
+          "WaistRight"
+        ],
+        "valid_fraction": 1.0,
+        "filled_marker_frames": 8,
+        "address_deg": 0.0,
+        "top_deg": 41.09290976248407,
+        "impact_deg": -41.7432752055817,
+        "max_backswing_deg": 43.55013181212452
+      },
+      "x_factor": {
+        "status": "ok",
+        "reason": null,
+        "points": null,
+        "valid_fraction": 1.0,
+        "filled_marker_frames": 0,
+        "address_deg": 0.0,
+        "top_deg": 45.80590983078157,
+        "impact_deg": 31.74181971321069,
+        "max_backswing_deg": 49.55684359404563
+      },
+      "x_factor_shoulder_girdle": {
+        "status": "ok",
+        "reason": null,
+        "points": null,
+        "valid_fraction": 1.0,
+        "filled_marker_frames": 0,
+        "address_deg": 0.0,
+        "top_deg": 56.3817411082463,
+        "impact_deg": 40.62758710875896,
+        "max_backswing_deg": 62.01905574005657
+      }
+    },
+    "model": {
+      "source": "mujoco_ik_reference_spec_fk",
+      "shoulder_girdle": {
+        "status": "ok",
+        "reason": null,
+        "points": [
+          "shoulder_l",
+          "shoulder_r"
+        ],
+        "valid_fraction": 1.0,
+        "filled_marker_frames": 0,
+        "address_deg": 0.0,
+        "top_deg": 136.79197022719552,
+        "impact_deg": -30.345360465995984,
+        "max_backswing_deg": 136.8253864880061
+      },
+      "upper_trunk": {
+        "status": "ok",
+        "reason": null,
+        "points": [
+          "thorax_l",
+          "thorax_r"
+        ],
+        "valid_fraction": 1.0,
+        "filled_marker_frames": 0,
+        "address_deg": 0.0,
+        "top_deg": 101.79049579619179,
+        "impact_deg": -60.75183884195163,
+        "max_backswing_deg": 103.60206891996458
+      },
+      "pelvis": {
+        "status": "ok",
+        "reason": null,
+        "points": [
+          "hip_l",
+          "hip_r"
+        ],
+        "valid_fraction": 1.0,
+        "filled_marker_frames": 0,
+        "address_deg": 0.0,
+        "top_deg": 42.11544908483285,
+        "impact_deg": -38.99335858025641,
+        "max_backswing_deg": 42.40501188955088
+      },
+      "x_factor": {
+        "status": "ok",
+        "reason": null,
+        "points": null,
+        "valid_fraction": 1.0,
+        "filled_marker_frames": 0,
+        "address_deg": 0.0,
+        "top_deg": 59.67504671135894,
+        "impact_deg": -21.75848026169522,
+        "max_backswing_deg": 64.86349615483992
+      },
+      "x_factor_shoulder_girdle": {
+        "status": "ok",
+        "reason": null,
+        "points": null,
+        "valid_fraction": 1.0,
+        "filled_marker_frames": 0,
+        "address_deg": 0.0,
+        "top_deg": 94.67652114236267,
+        "impact_deg": 8.647998114260428,
+        "max_backswing_deg": 101.72344667791538
+      }
+    }
+  }
+}

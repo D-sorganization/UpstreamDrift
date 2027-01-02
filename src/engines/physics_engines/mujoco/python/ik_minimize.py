@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -64,9 +65,7 @@ class MinimizeMarkerKinematics(FullBodyMarkerKinematics):
             prep.free,
             prep.low,
             prep.high,
-            iterations=warm_iters,
-            damping=opts.damping,
-            tolerance_m=opts.tolerance_m,
+            replace(opts, iterations=warm_iters, redistribute_bounds=False),
         )
         seed_rms = self._marker_rms(q_seed, targets_arr, prep.mask)
 

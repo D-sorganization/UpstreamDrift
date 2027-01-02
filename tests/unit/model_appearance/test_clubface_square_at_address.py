@@ -14,6 +14,7 @@ the top of the backswing and impact.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import math
 from collections.abc import Callable, Mapping
@@ -35,16 +36,32 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC_DIR = ROOT / "docs/development/full_body_models"
-POSES = json.loads(
-    (ROOT / "tests/fixtures/club_face/address_poses.json").read_text(encoding="utf-8")
-)["poses"]
+FIXTURES = ROOT / "tests/fixtures/club_face"
+PROVENANCE = FIXTURES / "provenance.json"
+POSES = json.loads((FIXTURES / "address_poses.json").read_text(encoding="utf-8"))[
+    "poses"
+]
 CAPTURES = {"A": "driver", "B": "iron7"}
 SQUARE_TOL_DEG = 2.0
 SPEC_VECTOR_TOL_DEG = 1.0
 
 
+ENGINE_SPECS = {club: FIXTURES / f"spec_{club}.json" for club in CAPTURES.values()}
+
+
 def _spec_bytes(club: str) -> bytes:
-    return (SPEC_DIR / f"full_body_spec_anthro_{club}.json").read_bytes()
+    """Replay q with its own calibrated wrist frames, including the fitted grip."""
+    return ENGINE_SPECS[club].read_bytes()
+
+
+def _current_spec(club: str) -> Path:
+    return SPEC_DIR / f"full_body_spec_anthro_{club}.json"
+
+
+@pytest.mark.parametrize("club", sorted(CAPTURES.values()))
+def test_face_fk_uses_the_model_that_generated_the_coordinates(club: str) -> None:
+    record = json.loads(PROVENANCE.read_text(encoding="utf-8"))["clubs"][club]
+    assert hashlib.sha256(_spec_bytes(club)).hexdigest() == record["spec_sha256"]
 
 
 def _coords(club: str) -> dict[str, float]:
@@ -227,10 +244,12 @@ def _procrustes(mesh, dst: np.ndarray) -> np.ndarray:  # noqa: ANN001
     return rot
 
 
-def _world_vectors(engine: str, club: str) -> tuple[np.ndarray, np.ndarray]:
+def _world_vectors(
+    engine: str, club: str, coords: Mapping[str, float]
+) -> tuple[np.ndarray, np.ndarray]:
     """(world normal of the rendered head mesh, world spec Clubface Vector)."""
     pose, engine_vertices = ENGINES[engine](club)
-    geom_rot, _ = pose(_coords(club))
+    geom_rot, _ = pose(coords)
     assembly = ca.assembly_from_spec(json.loads(_spec_bytes(club)))
     head = load_club_head(assembly.head_alias)
     club_head = ca.assembly_meshes(assembly)["head"]
@@ -246,7 +265,20 @@ def _world_vectors(engine: str, club: str) -> tuple[np.ndarray, np.ndarray]:
 def test_rendered_face_normal_matches_the_spec_clubface_vector(
     engine: str, capture: str
 ) -> None:
-    rendered, spec = _world_vectors(engine, CAPTURES[capture])
+    club = CAPTURES[capture]
+    rendered, spec = _world_vectors(engine, club, _coords(club))
+    assert _unit_angle_deg(rendered, spec) <= SPEC_VECTOR_TOL_DEG
+
+
+@pytest.mark.parametrize("club", sorted(CAPTURES.values()))
+@pytest.mark.parametrize("engine", sorted(ENGINES))
+def test_current_grip_renders_the_spec_face_at_a_synthetic_pose(
+    engine: str, club: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(ENGINE_SPECS, club, _current_spec(club))
+    coords = dict.fromkeys(POSES[club]["coordinate_order"], 0.0)
+    coords.update(LWInputX=0.12, LWInputY=-0.18)
+    rendered, spec = _world_vectors(engine, club, coords)
     assert _unit_angle_deg(rendered, spec) <= SPEC_VECTOR_TOL_DEG
 
 
@@ -262,7 +294,7 @@ def test_face_is_square_to_the_capture_address_face(engine: str, capture: str) -
     tighter than the 5 degree OSV-10 tracking tolerance.
     """
     club = CAPTURES[capture]
-    rendered, spec = _world_vectors(engine, club)
+    rendered, spec = _world_vectors(engine, club, _coords(club))
     truth = _capture_events(club).address_deg
     for name, vector in (("rendered", rendered), ("spec", spec)):
         angle = cf.horizontal_face_angle_deg(vector)
@@ -292,7 +324,7 @@ def test_face_angle_rejects_a_vertical_normal() -> None:
 def test_roll_is_one_shared_constant_that_rolls_the_head_about_the_shaft(
     club: str,
 ) -> None:
-    assembly = ca.assembly_from_spec(json.loads(_spec_bytes(club)))
+    assembly = ca.assembly_from_spec(json.loads(_current_spec(club).read_bytes()))
     assert assembly.face_roll_deg == ca.ADDRESS_SQUARE_FACE_ROLL_DEG[club]
     flat = ca.assembly_meshes(
         ca.ClubAssembly(
@@ -336,7 +368,7 @@ def head_to_club(head) -> np.ndarray:  # noqa: ANN001
 
 
 def test_spec_club_block_overrides_the_default_roll() -> None:
-    spec = json.loads(_spec_bytes("driver"))
+    spec = json.loads(_current_spec("driver").read_bytes())
     spec["club"]["face_roll_deg"] = -10.0
     assert ca.assembly_from_spec(spec).face_roll_deg == -10.0
     spec["club"]["face_roll_deg"] = float("nan")
@@ -365,7 +397,7 @@ def _face_series(engine: str, club: str) -> tuple[np.ndarray, np.ndarray, np.nda
         vertices.mean(axis=0) - rot @ head.mesh.vertices.mean(axis=0)
     )
     normal_g = rot @ measured_face_normal(head.head_mesh)
-    q = np.load(ROOT / f"tests/fixtures/club_face/swing_q_{club}.npz")["q"]
+    q = np.load(FIXTURES / f"swing_q_{club}.npz")["q"]
     order = POSES[club]["coordinate_order"]
     normals, centres = [], []
     for row in q.astype(float):
@@ -387,7 +419,6 @@ def test_impact_frame_puts_the_clubhead_at_the_ball(capture: str) -> None:
 
 # ------------------------------------------- face tracks the capture (OSV-10)
 FACE_TRACK_TOL_DEG = 5.0
-PROVENANCE = ROOT / "tests/fixtures/club_face/provenance.json"
 CAPTURE_NAMES = {"driver": "driver", "iron7": "iron"}
 
 

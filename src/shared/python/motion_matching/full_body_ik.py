@@ -112,6 +112,7 @@ class SolvePoseOptions:
     #: ``ground_weight``) and the slide left free of it, metres.
     anchor_weight: float | None = None
     anchor_slide_m: float = 0.0
+    redistribute_bounds: bool = False
 
 
 @dataclass(frozen=True)
@@ -264,16 +265,32 @@ def continuous_branches(
     return out
 
 
+def _redistribute_step(
+    system: Array, rhs: Array, step: Array, lower: Array, upper: Array
+) -> None:
+    """Pin newly saturated coordinates and re-solve the remaining LM rows in place.
+
+    Each pass fixes at least one more coordinate. The active set resets at
+    the next linearization so joints can move back off their stops.
+    """
+    fixed = np.zeros(step.size, dtype=bool)
+    while np.any(hit := (~fixed & ((step < lower) | (step > upper)))):
+        step[hit] = np.clip(step[hit], lower[hit], upper[hit])
+        fixed |= hit
+        movable = ~fixed
+        step[movable] = np.linalg.solve(
+            system[np.ix_(movable, movable)],
+            rhs[movable] - system[np.ix_(movable, fixed)] @ step[fixed],
+        )
+
+
 def _run_lm_loop(
     residual_fn: Callable[[Array], tuple[Array, Array]],
     q_init: Array,
     free: NDArray[np.bool_],
     low: Array,
     high: Array,
-    *,
-    iterations: int = 60,
-    damping: float = 1e-4,
-    tolerance_m: float = 1e-7,
+    opts: SolvePoseOptions,
 ) -> tuple[Array, int, IKTermination]:
     """Levenberg-Marquardt optimizer loop for pose fitting."""
     q = q_init.copy()
@@ -281,14 +298,20 @@ def _run_lm_loop(
     if not all(np.isfinite(x).all() for x in (q, residual, jacobian)):
         return q, 0, IKTermination.NON_FINITE
     cost = float(residual @ residual)
-    lam = max(damping, 1e-12)
+    lam = max(opts.damping, 1e-12)
     done = 0
-    while done < iterations:
+    while done < opts.iterations:
         done += 1
         gram = jacobian.T @ jacobian
         diag = np.diag(np.diag(gram) + 1e-9)
         try:
-            step = np.linalg.solve(gram + lam * diag, -jacobian.T @ residual)
+            system = gram + lam * diag
+            rhs = -jacobian.T @ residual
+            step = np.asarray(np.linalg.solve(system, rhs), dtype=np.float64)
+            if opts.redistribute_bounds:
+                _redistribute_step(
+                    system, rhs, step, low[free] - q[free], high[free] - q[free]
+                )
         except np.linalg.LinAlgError:
             return q, done, IKTermination.NON_FINITE
         if not np.isfinite(step).all():
@@ -309,7 +332,7 @@ def _run_lm_loop(
                 trial_cost,
             )
             lam = max(lam / 3.0, 1e-12)
-            if improvement < tolerance_m**2 and np.linalg.norm(step) < 1e-9:
+            if improvement < opts.tolerance_m**2 and np.linalg.norm(step) < 1e-9:
                 return q, done, IKTermination.CONVERGED
         else:
             lam *= 10.0
@@ -986,9 +1009,7 @@ class BaseFullBodyIK:
                 prep.free,
                 prep.low,
                 prep.high,
-                iterations=opts.iterations,
-                damping=opts.damping,
-                tolerance_m=opts.tolerance_m,
+                opts,
             )
         return self._finalize_pose_fit(
             q,
