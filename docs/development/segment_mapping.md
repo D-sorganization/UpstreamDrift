@@ -6,6 +6,24 @@ The caller supplies de Leva Table 4 male priors (1996, p. 1228), independent
 volume records, heel-to-ankle landmarks and a measured head-axis tilt.
 Both variants are provisional. No per-person validation is implied.
 
+## Document Contract
+
+`map_golfer` rejects an incomplete document with `ValueError`.
+
+- `segments`: `pelvis`, `lumbar`, `thorax`, `head` and, per side `l_`/`r_`,
+  `upper_arm`, `forearm`, `hand`, `thigh`, `shank`, `foot`. Each has `volume`
+  and `prior` records with `mass_kg`, `com_m` and `inertia_com_kg_m2`.
+- Trunk and head `volume.dimensions_m` start with the length. Foot
+  `volume.dimensions_m[2]` is the proximal depth.
+- `forearm.<variant>.parts` holds `proximal` and `distal`; `foot.volume.parts`
+  holds `talus`, `calcn` and `toes`.
+- `head.head_body_frame.cerv_to_vert_tilt_forward_deg`: measured head tilt.
+- `foot_landmarks_m[side]`: ankle span, heel to ankle, heel to MTP.
+- `body_mass_kg` (prior) or `volume_total_kg` (volume).
+
+The population builder (issue 18523) supplies the segment records. The caller
+adds the head tilt, landmarks and totals.
+
 ## Section Integration
 
 Supply `profile` with SI length, density and ordered rows of axial fraction,

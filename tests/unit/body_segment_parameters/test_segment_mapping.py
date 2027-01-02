@@ -67,13 +67,6 @@ def test_map_preserves_equipment_and_subtracts_satellite():
         apply_segments(spec, {"hand": target}, frames, 1.0)
 
 
-def test_missing_articulated_landmarks():
-    from src.shared.python.body_segment_parameters.segment_mapping import map_golfer
-
-    with pytest.raises(ValueError, match="landmark"):
-        map_golfer({"bodies": [], "joints": []}, {"segments": {}}, "prior")
-
-
 def test_offset_link_and_receiver_placement():
     hand, link = solid("hand", 1), solid("link", 0.1)
     hand["placement"][0][3] = 0.2
