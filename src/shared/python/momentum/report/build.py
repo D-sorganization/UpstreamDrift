@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -22,6 +23,12 @@ STEP_TIMEOUT_S = 4 * 3600
 Runner = Callable[[list[str]], None]
 
 
+def _is_height(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value) and value > 0
+
+
 @dataclass(frozen=True)
 class Inputs:
     """Two local dynamics archives and the golfers' heights in metres."""
@@ -32,11 +39,15 @@ class Inputs:
     reference_height_m: float
 
     def __post_init__(self) -> None:
-        for path in (self.subject, self.reference):
+        """Validate, and make paths absolute because steps run elsewhere."""
+        for name in ("subject", "reference"):
+            path = getattr(self, name).resolve()
             if not path.is_file():
                 raise ValueError(f"input not found: {path}")
-        if not (self.subject_height_m > 0 and self.reference_height_m > 0):
-            raise ValueError("height must be positive")
+            object.__setattr__(self, name, path)
+        for height in (self.subject_height_m, self.reference_height_m):
+            if not _is_height(height):
+                raise ValueError(f"height must be a positive finite number: {height!r}")
 
 
 def run_module(args: list[str]) -> None:

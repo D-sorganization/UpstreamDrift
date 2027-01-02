@@ -128,3 +128,23 @@ def test_inputs_must_exist_and_have_positive_heights(tmp_path: Path) -> None:
 def test_missing_momentum_modules_are_reported(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="no_such_module"):
         build.run_module(["src.shared.python.momentum.no_such_module"])
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("nan"), -1.0, True, "1.8", None])
+@pytest.mark.parametrize("role", [0, 1])
+def test_inputs_reject_unusable_heights(tmp_path: Path, bad: object, role: int) -> None:
+    good = _inputs(tmp_path)
+    heights: list[object] = [1.8, 1.7]
+    heights[role] = bad
+    with pytest.raises(ValueError, match="height"):
+        build.Inputs(good.subject, good.reference, *heights)
+
+
+def test_relative_inputs_survive_the_change_of_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _inputs(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    inputs = build.Inputs(Path("a.npz"), Path("b.npz"), 1.8, 1.7)
+    assert inputs.subject == tmp_path.resolve() / "a.npz"
+    assert inputs.reference == tmp_path.resolve() / "b.npz"
