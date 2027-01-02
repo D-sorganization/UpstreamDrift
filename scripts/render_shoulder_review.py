@@ -64,12 +64,15 @@ def load_track(path: Path) -> ShoulderTrack:
     identifies the joint's distal body, ``joint_pos`` its world origin. No
     forces, inertias, wrist angles or clubface angles are interpreted here.
     """
-    with np.load(path, allow_pickle=False) as data:
-        time = np.asarray(data["t"], dtype=float)
-        names = [str(name) for name in data["joint_child"]]
-        positions = np.asarray(data["joint_pos"], dtype=float)
-        event_names = [str(name) for name in data["ev_names"]]
-        frames = np.asarray(data["ev_frames"], dtype=float)
+    try:
+        with np.load(path, allow_pickle=False) as data:
+            time = np.asarray(data["t"], dtype=float)
+            names = [str(name) for name in data["joint_child"]]
+            positions = np.asarray(data["joint_pos"], dtype=float)
+            event_names = [str(name) for name in data["ev_names"]]
+            frames = np.asarray(data["ev_frames"], dtype=float)
+    except KeyError as exc:
+        raise ValueError(f"missing archive key: {exc.args[0]!r}") from exc
     if (
         time.ndim != 1
         or len(time) < 2
@@ -331,6 +334,33 @@ def _load_plotting() -> _Plotting:
     return _Plotting(matplotlib, plt, plot_style, Poly3DCollection)
 
 
+def _sheet_specs(
+    layout: _SheetLayout,
+    out: Path,
+    connectors: Sequence[str],
+    provenance: str,
+    label: str,
+) -> tuple[_SheetSpec, _SheetSpec]:
+    """Camera specs: face-on at the facing azimuth; down-the-line behind.
+
+    Matplotlib ``azim`` is the camera-position azimuth, while
+    ``layout.azimuth`` is the direction the golfer faces. Down-the-line is
+    from behind on the trail side (``golf_view_presets.down_the_line``), so
+    its camera azimuth is ``layout.azimuth - 90``, not ``+ 90``.
+    """
+    return (
+        _SheetSpec(out, "face_on", layout.azimuth, connectors, provenance, label),
+        _SheetSpec(
+            out,
+            "down_the_line",
+            layout.azimuth - 90,
+            connectors,
+            provenance,
+            label,
+        ),
+    )
+
+
 def render_review(
     track: ShoulderTrack,
     out: Path,
@@ -351,11 +381,7 @@ def render_review(
     results = []
     with plotting.module.rc_context():
         plotting.style.use("dark_background")
-        for camera, azim in (
-            ("face_on", layout.azimuth),
-            ("down_the_line", layout.azimuth + 90),
-        ):
-            spec = _SheetSpec(out, camera, azim, connectors, provenance, label)
+        for spec in _sheet_specs(layout, out, connectors, provenance, label):
             results.append(_render_sheet(track, layout, spec, plotting))
     return results
 

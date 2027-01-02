@@ -1,11 +1,19 @@
 """Synthetic archive contracts for the shoulder review renderer (#18494)."""
 
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 import pytest
 
-from scripts.render_shoulder_review import load_track, render_review
+from scripts.render_shoulder_review import (
+    JOINT_BODIES,
+    ShoulderTrack,
+    _sheet_layout,
+    _sheet_specs,
+    load_track,
+    render_review,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -66,6 +74,39 @@ def test_invalid_archive_fails_before_render(tmp_path, overrides):
     archive(path, **overrides)
     with pytest.raises(ValueError):
         load_track(path)
+
+
+def test_missing_archive_key_raises_value_error(tmp_path):
+    path = tmp_path / "missing.npz"
+    np.savez(path, t=[0.0, 0.1])
+    with pytest.raises(ValueError, match="missing archive key"):
+        load_track(path)
+
+
+def test_down_the_line_camera_is_behind_on_trail_side():
+    # Anatomical left toward -Y, hands toward -X (spec frame: golfer faces
+    # -X, target -Y), so layout azimuth is 180 and down-the-line, seen from
+    # behind on the trail (+Y) side, must be azimuth - 90 = 90, not +90.
+    joints = {key: np.zeros((2, 3)) for key in JOINT_BODIES}
+    joints["left_hips"][:] = [0, -0.2, 0.9]
+    joints["right_hips"][:] = [0, 0.2, 0.9]
+    joints["left_wrists"][:] = [-0.5, -0.2, 0.9]
+    joints["right_wrists"][:] = [-0.5, 0.2, 0.9]
+    track = ShoulderTrack(
+        np.array([0.0, 0.1]),
+        joints,
+        {"address": 0, "impact": 1},
+        np.zeros(2),
+        np.zeros(2),
+    )
+    layout = _sheet_layout(track, {"address": 0, "impact": 1})
+    specs = {
+        spec.camera: spec.azim
+        for spec in _sheet_specs(layout, Path("out"), (), "Synthetic", "Synthetic")
+    }
+    assert layout.azimuth == pytest.approx(180.0)
+    assert specs["face_on"] == pytest.approx(180.0)
+    assert specs["down_the_line"] == pytest.approx(90.0)
 
 
 def test_fractional_exporter_events_select_nearest_sample(tmp_path):
