@@ -42,7 +42,9 @@ def _angles(context: Context, panel: str) -> tuple[NDArray[np.float64], ...]:
         return context.turn_deg, context.tilt_deg
     if panel == "wrists":
         return context.steer_deg, context.axis_tilt_deg
-    hips = shoulder_series(context.joints["left_hips"], context.joints["right_hips"])
+    hips = shoulder_series(
+        context.joints["left_hips"], context.joints["right_hips"], context.address
+    )
     return hips.turn_deg, hips.tilt_deg
 
 

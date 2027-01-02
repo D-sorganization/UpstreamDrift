@@ -52,10 +52,10 @@ def hex_colour(group: str) -> str:
     return "#" + "".join(f"{round(255 * c):02x}" for c in rgb)
 
 
-def _camera(pose: PoseTrack, joints: Mapping[str, NDArray[np.float64]]) -> Camera:
+def _camera(joints: Mapping[str, NDArray[np.float64]], address: int) -> Camera:
     """Frame the golfer face-on from the address posture (no hand framing)."""
-    hips = (joints["left_hips"][0] + joints["right_hips"][0]) / 2
-    hands = (joints["left_wrists"][0] + joints["right_wrists"][0]) / 2
+    hips = (joints["left_hips"][address] + joints["right_hips"][address]) / 2
+    hands = (joints["left_wrists"][address] + joints["right_wrists"][address]) / 2
     ahead = (hands - hips) * (1.0, 1.0, 0.0)
     norm = float(np.linalg.norm(ahead))
     ahead = ahead / norm if norm > 1e-6 else np.array([1.0, 0.0, 0.0])
@@ -80,34 +80,44 @@ class Context:
     steer_deg: NDArray[np.float64]
     axis_tilt_deg: NDArray[np.float64]
     camera: Camera
+    address: int = 0  # pose row where the angles and camera are zeroed
 
     @classmethod
-    def build(cls, pose: PoseTrack, payload: MomentumVisuals | None = None) -> Context:
+    def build(
+        cls,
+        pose: PoseTrack,
+        payload: MomentumVisuals | None = None,
+        address: int = 0,
+    ) -> Context:
         """Derive joint, shoulder and wrist series.
 
         ``payload`` defaults to the analytic fixture and must have one frame per
-        pose row.
+        pose row. Turn, steer, axis tilt and camera are zeroed at row ``address``.
         """
         rows = len(pose.time_s)
         momentum = payload or synthetic_fixture(rows)
         if len(momentum.frames) != rows:
             raise ValueError("payload must have one frame per pose row")
+        if not 0 <= address < rows:
+            raise ValueError(f"address row {address!r} is outside {rows} pose rows")
         joints = {
             f"{side}_{joint}": pose.segments[f"{side[0]}_{segment}"][:, end]
             for side in ("left", "right")
             for joint, (segment, end) in _JOINTS.items()
         }
-        shoulders = shoulder_series(joints["left_shoulders"], joints["right_shoulders"])
+        shoulders = shoulder_series(
+            joints["left_shoulders"], joints["right_shoulders"], address
+        )
         lead, trail = joints["left_wrists"], joints["right_wrists"]
         rotations = pose.grip_rotation
         if rotations is None:
             raise ValueError("pose archive has no grip rotation (grip_R)")
         mid = (lead + trail) / 2
         shaft = next(name for name in pose.segments if group_of(name) == "club")
-        grip, tip = pose.ends(shaft, 0)
+        grip, tip = pose.ends(shaft, address)
         wheel = SteeringWheel.at_address(
-            wrist_mid=mid[0],
-            wrist_rotation=rotations[0],
+            wrist_mid=mid[address],
+            wrist_rotation=rotations[address],
             grip_center=grip,
             shaft_axis=tip - grip,
         )
@@ -122,7 +132,8 @@ class Context:
             wheel,
             _defined_steer(poses),
             np.array([p.tilt_deg for p in poses]),
-            _camera(pose, joints),
+            _camera(joints, address),
+            address,
         )
 
     @property

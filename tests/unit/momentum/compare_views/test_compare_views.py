@@ -10,7 +10,8 @@ pytest.importorskip("pyvista")
 
 from src.shared.python.momentum.compare_views import capture, data, scenes, views
 from src.shared.python.momentum.core.compare import compare, synthetic_pair, to_wire
-from src.shared.python.momentum.render.pose import synthetic_pose
+from src.shared.python.momentum.render.context import Context
+from src.shared.python.momentum.render.pose import PoseTrack, synthetic_pose
 
 pytestmark = pytest.mark.unit
 
@@ -160,3 +161,63 @@ def test_angle_panels_plot_the_difference_used_by_the_cues(
         np.testing.assert_allclose(axis.lines[0].get_ydata(), delta)
     if panel == "wrists":
         np.testing.assert_allclose(differences[0].lines[0].get_ydata(), -20.0)
+
+
+def _turned_at_row_zero(angle_deg: float) -> PoseTrack:
+    """Synthetic pose whose pre-address row 0 holds a different posture."""
+    pose = synthetic_pose(121)
+    c, s = np.cos(np.radians(angle_deg)), np.sin(np.radians(angle_deg))
+    turn = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    segments = {name: track.copy() for name, track in pose.segments.items()}
+    for track in segments.values():
+        track[0] = track[0] @ turn.T
+    assert pose.grip_rotation is not None
+    rotations = pose.grip_rotation.copy()
+    rotations[0] = turn @ rotations[0]
+    return replace(pose, segments=segments, grip_rotation=rotations)
+
+
+@pytest.mark.parametrize("panel", ["shoulders", "hips", "wrists"])
+def test_angles_and_camera_are_zeroed_at_address_not_row_zero(panel: str) -> None:
+    comparison = compare(*synthetic_pair(gain=1.0), samples_per_phase=4)
+    wire = json.loads(json.dumps(to_wire(comparison)))
+    built = data.Pair.build(wire, synthetic_pose(121), _turned_at_row_zero(60.0))
+    assert built.reference_rows[0] > 0
+    for label, _, _, delta, _ in views._angle_lines(built, panel):
+        np.testing.assert_allclose(delta, 0.0, atol=1e-9, err_msg=label)
+    assert built.subject.camera == built.reference.camera
+
+
+def test_context_rejects_an_address_row_outside_the_pose() -> None:
+    with pytest.raises(ValueError, match="address"):
+        Context.build(synthetic_pose(121), address=121)
+
+
+def _reversed_groups(context: Context, rows: range) -> Context:
+    frames = list(context.payload.frames)
+    for row in rows:
+        groups = dict(reversed(list(frames[row].groups.items())))
+        frames[row] = replace(frames[row], groups=groups)
+    return replace(context, payload=replace(context.payload, frames=tuple(frames)))
+
+
+def _drawn(stage) -> list[tuple]:
+    return sorted(
+        (str(mesh.colour), np.round(mesh.data.points, 6).tobytes())
+        for mesh in stage.meshes
+    )
+
+
+@pytest.mark.parametrize("name", ["gears", "tornado"])
+@pytest.mark.parametrize("every_frame", [True, False])
+def test_stack_levels_follow_the_shared_group_order(
+    pair: data.Pair, name: str, every_frame: bool
+) -> None:
+    sample = pair.event_sample("top")
+    row = pair.row(pair.reference, sample)
+    rows = range(len(pair.reference.payload.frames)) if every_frame else [row]
+    swapped = replace(pair, reference=_reversed_groups(pair.reference, rows))
+    build = scenes.SCENES[name].build
+    expected = build(pair, pair.reference, row, sample)
+    actual = build(swapped, swapped.reference, row, sample)
+    assert _drawn(actual) == _drawn(expected)

@@ -53,13 +53,16 @@ class Pair:
         """Build from a wire comparison (version 1) and one pose per swing."""
         if wire.get("version") != 1:
             raise ValueError(f"unsupported comparison: {wire.get('version')!r}")
+        # the first phase sample is address: each swing is zeroed on its own row
+        subject_rows = tuple(wire["subject_frame"])
+        reference_rows = tuple(wire["reference_frame"])
         return cls(
-            Context.build(subject, _visuals(wire["subject"])),
-            Context.build(reference, _visuals(wire["reference"])),
+            Context.build(subject, _visuals(wire["subject"]), subject_rows[0]),
+            Context.build(reference, _visuals(wire["reference"]), reference_rows[0]),
             tuple(wire["events"]),
             np.asarray(wire["phase"], dtype=float),
-            tuple(wire["subject_frame"]),
-            tuple(wire["reference_frame"]),
+            subject_rows,
+            reference_rows,
             {t["key"]: t for t in wire["traces"]},
             tuple(wire["limits"]),
         )

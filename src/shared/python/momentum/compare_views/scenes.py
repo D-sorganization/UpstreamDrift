@@ -77,19 +77,19 @@ def _stack(kind: str) -> Build:
         frame = context.payload.frames[row]
         camera = pair.camera(context)
         base = np.array([*camera.focus[:2], 0.25]) + 1.0 * _side_axis(camera)
-        spacing = min(0.7, 1.8 / len(frame.groups))
+        spacing = min(0.7, 1.8 / len(pair.groups))
         items = glyphs.stack_glyphs(
             frame,
             pair.h_ref(mode),
             base,
             layout=glyphs.StackLayout(
-                kind=kind, mode=mode, order=context.groups, spacing=spacing
+                kind=kind, mode=mode, order=pair.groups, spacing=spacing
             ),
             phase=2.0 * np.pi * float(pair.phase[sample]),
         )
-        for level, (name, group) in enumerate(frame.groups.items()):
+        for level, name in enumerate(pair.groups):
             top = base + (0.0, 0.0, spacing * level)
-            items.append(glyphs.connector(group.com, top, name))
+            items.append(glyphs.connector(frame.groups[name].com, top, name))
         items += _tori(pair, context, row, sample, mode)
         items += _halos(pair, context, row, sample, _ANGULAR)
         return Stage(context.limbs(row, opacity=0.4), tuple(_meshes(items)))

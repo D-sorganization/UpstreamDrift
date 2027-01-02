@@ -57,3 +57,29 @@ def test_swing_from_dynamics(choice):
     assert set(frame.interfaces) == {"hands", "shoulders", "thoracic", "hips", "ground"}
     assert not swing.visuals.frames[-1].interfaces
     assert swing.floors["ground"] == (3.0, 4.0)
+
+
+@pytest.mark.parametrize(
+    ("index", "frame"), [(0, -10.0), (5, 100.0), (2, np.nan), (3, np.inf)]
+)
+def test_out_of_range_event_frames_are_rejected(index, frame):
+    data = archive()
+    data["ev_frames"][index] = frame
+    with pytest.raises(ValueError, match="ev_frames"):
+        swing_from_dynamics(data, height_m=1.8)
+
+
+def test_missing_required_event_is_rejected():
+    data = archive()
+    data["ev_names"], data["ev_frames"] = data["ev_names"][:-1], data["ev_frames"][:-1]
+    with pytest.raises(ValueError, match="ev_frames"):
+        swing_from_dynamics(data, height_m=1.8)
+
+
+def test_fractional_and_end_event_frames_are_kept():
+    data = archive()
+    data["ev_frames"] = np.array([0.0, 10.5, 15, 25, 30, 40])
+    swing = swing_from_dynamics(data, height_m=1.8)
+    assert swing.events["address"] == pytest.approx(data["t"][0])
+    assert swing.events["top"] == pytest.approx((data["t"][10] + data["t"][11]) / 2)
+    assert swing.events["finish"] == pytest.approx(data["t"][40])

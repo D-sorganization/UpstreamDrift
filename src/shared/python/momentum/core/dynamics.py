@@ -51,6 +51,23 @@ def _bodies(d: Mapping[str, np.ndarray]) -> tuple:
     return tuple(names), m, r, rot, inertia
 
 
+def _event_times(d: Mapping[str, np.ndarray]) -> dict[str, float]:
+    """Times of the required events; fractional ``ev_frames`` are interpolated.
+
+    Raises ``ValueError`` if one is missing, non-finite or outside the archive.
+    """
+    names = (str(v) for v in d["ev_names"])
+    frames = dict(zip(names, d["ev_frames"], strict=True))
+    last = len(d["t"]) - 1
+    for name in EVENTS:
+        if name not in frames or not 0 <= frames[name] <= last:
+            raise ValueError(
+                f"ev_frames needs {name!r} in [0, {last}], got {frames.get(name)}"
+            )
+    rows = np.arange(len(d["t"]))
+    return {k: float(np.interp(frames[k], rows, d["t"])) for k in EVENTS}
+
+
 def swing_from_dynamics(
     d: Mapping[str, np.ndarray],
     *,
@@ -97,12 +114,10 @@ def swing_from_dynamics(
                 force=vec(-np.array(load.force)),
                 moment=vec(-np.array(load.moment)),
             )
-    times = np.interp(d["ev_frames"], np.arange(len(d["t"])), d["t"])
-    events = dict(zip((str(v) for v in d["ev_names"]), times.tolist(), strict=True))
     residual = (float(d["fit_residual_rms_N"]), float(d["fit_residual_M_rms_Nm"]))
     return Swing(
         visuals,
-        {k: events[k] for k in EVENTS},
+        _event_times(d),
         BodyScale(float(mass.sum()), height_m, estimated_body),
         timing_sigma_s,
         {"hips": residual, "ground": residual},
