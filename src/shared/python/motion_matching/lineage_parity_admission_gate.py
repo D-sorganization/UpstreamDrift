@@ -255,7 +255,12 @@ class EngineFitSubmissionV1:
         max_skew_s: float = 1e-12,
         quat_slices: tuple[tuple[int, int], ...] = (),
     ) -> tuple[int, float, float, float, float, float]:
-        """Compute #10350 pairwise trajectory residuals against reference."""
+        """Compute #10350 residuals; position metrics are worst-marker 3D RMS.
+
+        For each marker, sum squared XYZ residuals and average over time,
+        then take the largest marker RMS. Repeat on the final 20% time window.
+        Neither additional markers nor XYZ components dilute a marker error.
+        """
         if not isinstance(ref, EngineFitSubmissionV1):
             raise TypeError(
                 f"ref must be EngineFitSubmissionV1, got {type(ref).__name__}"
@@ -301,12 +306,16 @@ class EngineFitSubmissionV1:
             term_mask[-1] = True
         dp_t = dp[term_mask]
         rms = lambda x: float(np.sqrt(np.mean(x * x)))  # noqa: E731
+
+        def marker_rms(x: np.ndarray) -> float:
+            return float(np.sqrt(np.max(np.mean(np.sum(x * x, axis=2), axis=0))))
+
         return (
             int(self.timestamps_s.shape[0]),
             rms(q_resid),
             float(np.max(np.abs(q_resid))),
-            rms(dp),
-            rms(dp_t),
+            marker_rms(dp),
+            marker_rms(dp_t),
             abs(self.target_q_rmse_rad - ref.target_q_rmse_rad),
         )
 

@@ -108,3 +108,38 @@ def test_tv05_pre_coercion_rejects_bool_nan_inf_and_preserves_caller_buffers(
         sub.q_rad[0, 0] = 99.0
     if not np.array_equal(q_raw, q_snap):
         raise AssertionError("Caller array mutated")
+
+
+@pytest.mark.parametrize("marker_count", [1, 4000])
+@pytest.mark.parametrize("terminal_only", [False, True])
+def test_each_marker_is_bounded_without_pooling(
+    marker_count: int, terminal_only: bool
+) -> None:
+    reference = np.zeros((10, marker_count, 3), dtype=np.float64)
+    candidate = reference.copy()
+    candidate[8 if terminal_only else 0 :, -1, 0] = 0.0109
+    rec = _eval(_sub("mujoco", _Z2, reference), _sub("drake", _Z2, candidate))
+    if rec.admitted or rec.reason_codes != ("TRAJECTORY_DIVERGENCE_EQUAL_RMSE_10350",):
+        raise AssertionError(f"A 10.9 mm marker must fail independently: {rec}")
+    if rec.pos_pairwise_rms_m != pytest.approx(
+        0.0109 * np.sqrt(0.2 if terminal_only else 1.0)
+    ) or rec.terminal_pos_rms_m != pytest.approx(0.0109):
+        raise AssertionError(f"Receipt must report the worst marker RMS: {rec}")
+    if not g.verify_admission_receipt_sha256(rec):
+        raise AssertionError("Rejected receipt must retain a valid seal")
+
+
+@pytest.mark.parametrize("terminal_only", [False, True])
+@pytest.mark.parametrize("scale, admitted", [(0.99, True), (1.01, False)])
+def test_marker_euclidean_rms_at_unchanged_ceilings(
+    terminal_only: bool, scale: float, admitted: bool
+) -> None:
+    reference = np.zeros((10, 3, 3), dtype=np.float64)
+    candidate = reference.copy()
+    ceiling = 1.5e-4 if terminal_only else 1.0e-4
+    candidate[8 if terminal_only else 0 :, -1, :] = scale * ceiling / np.sqrt(3)
+    rec = _eval(_sub("mujoco", _Z2, reference), _sub("drake", _Z2, candidate))
+    if rec.admitted != admitted:
+        raise AssertionError(f"Each marker's 3D RMS must obey its ceiling: {rec}")
+    if rec.terminal_pos_rms_m != pytest.approx(scale * ceiling):
+        raise AssertionError(f"XYZ components must not dilute marker distance: {rec}")
