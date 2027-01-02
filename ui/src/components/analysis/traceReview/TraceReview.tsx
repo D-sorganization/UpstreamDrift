@@ -9,8 +9,9 @@ import { ClipPicker } from './ClipPicker';
 import { fmt, suffix } from './traceDisplay';
 import { SustainedPanel } from './SustainedPanel';
 import { graph, selectTime } from './tracePlot';
-import { align, compatible, sample, stepTime, type Clip, type Point } from './traceSamples';
+import { align, compatible, sample, stepTime, title, type Clip, type Point } from './traceSamples';
 import { ReferenceGroup } from './referenceGroup/ReferenceGroup';
+import { SessionReview } from './pairedChanges/SessionReview';
 import { EventSheet } from './eventSheet/EventSheet';
 import { ReviewTools, ToolSlot } from './ReviewTools';
 import { AreaPanel } from './AreaPanel';
@@ -23,8 +24,6 @@ const time = (n: number) => `${Number(n.toFixed(2))} ms`;
 const field = 'flex min-w-0 flex-1 flex-col gap-1';
 import { Coordination, type Comparison } from './coordination/Coordination';
 import { PAIRING } from './coordination/model';
-const title = (key: string) =>
-  key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 
 function reading(point: Point | null, unit: string) {
   if (!point) return 'Outside Clip';
@@ -337,6 +336,7 @@ export function TraceReview() {
         {b && <PersonalRange clip={b} />}
         <ReviewTools paired={Boolean(a && b)}>
           {a && b && <Compare key={revision} a={a} b={b} />}
+          {a && <SessionReview example={a} />}
           {b && <ToolSlot tool="group"><ReferenceGroup player={b} /></ToolSlot>}
         </ReviewTools>
         <Button
