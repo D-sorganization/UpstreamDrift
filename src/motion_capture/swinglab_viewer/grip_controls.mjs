@@ -5,7 +5,7 @@ function refreshGrip(){
   const frames=swing.sync?.frames;
   const events=[0,6].map(i=>swing.studio.faceAt(frames?.[i]));
   const describe=(face,i)=>face?.angle==null?'unavailable':face.angle.toFixed(1)+'° (frame '+frames[i]+')';
-  const origin=gripSettings.lead||gripSettings.trail||gripSettings.club?'Adjusted by user':'Inferred from fit';
+  const origin=gripSettings.lead||gripSettings.trail||gripSettings.club?'Computed · adjusted by user':'Computed · inferred from fit';
   $('gripEvents').value=origin+' · '+(swing.axes?'Confirmed target':'Display +X target')+
     ' · Source pins / guides · Address '+describe(events[0],0)+' · Impact '+describe(events[1],6);
   $('squareFace').disabled=events[0]?.roll==null;

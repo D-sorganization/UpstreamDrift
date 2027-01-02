@@ -28,7 +28,7 @@ export function analyzeLayers({ parsed, tracks, rotation, rate, last }) {
   if (!distal.size) return fail('No identified arm, hand or club markers.');
   const sensor = tracks.find(t => t.item === 'UprBody' && ['Xx','Xy','Xz','Yx','Yy','Yz'].some(k => k in parsed.itemMap[t.item]));
   const cluster = tracks.filter(t => chestMarker.test(layerToken(t.item)));
-  if (!sensor && cluster.length < 3) return fail('Need three thorax markers, e.g. C7, CLAV, STRN or T10.');
+  if (!sensor && cluster.length < 3) return {...fail('Need three thorax markers, e.g. C7, CLAV, STRN or T10.'),missingThorax:true};
   const unknown = tracks.filter(({item},i)=>!distal.has(item) && !chestMarker.test(tokens[i]) && !bodyMarker.test(tokens[i]));
   if (unknown.length) return fail('Unassigned markers: ' + unknown.map(t=>t.item).join(', '));
   const subjects = new Set(tracks.filter(t => cluster.includes(t) || distal.has(t.item))
@@ -207,7 +207,8 @@ export function recomposeLayers(source, gate, frames) {
         else bridges.push({start:i-1,end:i});
       }
     }
-    return {item:track.item, frames:n, positions, valid, status, segments, bridges, gaps:gapsOf(status),
+    const attachments=track.attachments && transforms.map(move=>track.attachments[Math.round(distal?move.d:move.p)]);
+    return {item:track.item, ...(attachments?{attachments}:{}), frames:n, positions, valid, status, segments, bridges, gaps:gapsOf(status),
       ...(track.club ? {club:track.club.map(t=>compose(t))} : {}),
       ...(track.targets ? {targets:track.targets.map(t=>compose(t,true))} : {})};
   }

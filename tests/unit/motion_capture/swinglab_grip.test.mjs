@@ -58,3 +58,9 @@ test('grip transforms keep shaft points fixed and rotate each hand independently
   assert.ok(world.frames.LW.every((v,i)=>Math.abs(v-identity[i])<1e-12));
   assert.throws(()=>rig.evaluate({},{...settings,lead:Infinity}),/grip/i);
 });
+test('the digitized face keeps its address polarity through a half turn',async()=>{
+  const {planeDirection}=await import('../../../src/motion_capture/swinglab_viewer/grip.mjs');
+  assert.deepEqual(planeDirection([0,0,0],[0,1,0],[0,0,1],1),[1,0,0]);
+  assert.equal(planeDirection([0,0,0],[0,-1,0],[0,0,1],1)[0],-1);
+  assert.equal(planeDirection([0,0,0],[0,0,0],[0,0,1],1),null);
+});

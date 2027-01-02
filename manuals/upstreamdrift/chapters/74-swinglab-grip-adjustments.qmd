@@ -70,6 +70,46 @@ capture data. These controls change the visualization only. Recorded metrics
 remain unchanged. Visual review, physical calibration and finger contact
 remain unqualified.
 
+## Capture Fit and Signed Roll
+
+The integrated viewer adapts #18552. Divide reference hip–knee–ankle
+length by observed length and take the median across legs and samples.
+Scale about the ankle midpoint at 85 mm height in the stance frame.
+Invert that transform for display. Match available surface centroids to
+the same subset of body-local offsets, prefer paired styloids and calibrate
+an unnamed head sensor from the first shoulder midpoint and neck offset.
+On cold starts split shoulder yaw between pelvis and thorax, with thoracic
+seed capped at ±0.85 rad. A forward-facing seed can misplace both shoulders.
+
+Align the wrist bases to the cuffs before applying grip offsets. Penalize
+each native X displacement by 0.75 m/rad and Y by the seed wrist-to-grip
+distance. Raise weld translation and rotation weights from 8 and 0.35 to
+40 and 4 for two final iterations. Above 2 mm separation allow six further
+iterations and four weld-only steps. Report unresolved gaps. Following
+#18551, native coordinates never serve as anatomical angle readouts.
+The original symmetric lever overused radial deviation. The stronger X prior
+reduced coupled excursions in a six-phase seated-hand audit at the expense
+of elbow agreement. It is an engineering penalty, not a range guarantee.
+Independent paired observations and anatomical validation remain outstanding.
+
+For ordered face points A, B, C use the unit cross product of B−A and C−A.
+Choose its sign once toward display +X at the first usable sample, assuming
+an address start. Keep that winding through the swing. A late start or
+reversed digitization can invalidate the assumption. For shaft direction u,
+normalize each projection v−u(u·v) of the model and target normals.
+Weight their vector difference by 0.85 m. This isolates axial error from
+loft. Unsigned cross products admitted reversed faces. Without a plane,
+roll is inferred. Address adjustment imposes no impact constraint.
+
+Target RMS pools squared 3D distances over available targets in model metres.
+Retarget wrist-to-tip direction to reference driver reach, preserving azimuth
+at the ground limit. Original landmark RMS compares unshifted model sites
+to the initial landmark set in capture metres, including the original tip.
+Both are computed and displayed in mm. The two scores are not interchangeable.
+A direct tip fit can reduce tip error at the expense of elbow alignment.
+Run the grip tests above and `node --test tests/unit/motion_capture/swinglab_fit.test.mjs`.
+Check stance round-trip, signed half-turn, weld separation and the original
+landmark score. Inspect random seeks and sequential fits separately.
 
 ## View Reset and Recorded Data
 
@@ -79,3 +119,72 @@ labels the computed canonical pose as inferred while recorded skeleton and club
 samples remain independently visible. Reset, fitting and replay never alter the
 recorded landmark values. Browser admission covers these display and persistence
 contracts, not independent wrist calibration or physical validation.
+
+## Sparse Capture and Fitted Clocks
+
+When a thorax basis is absent, the live display can use the native pose
+if the recording has a stance, both elbow targets, a wrist and a valid clock.
+At body frame $p$ and arm frame $d$, copy both scapulae, shoulders,
+elbows, forearms, wrists and all shaft bends from $q_d$ into $q_p$.
+Evaluate the same forward kinematics in model metres and radians.
+This keeps the two hands together under a common thorax transform.
+Equal clocks recover the original pose. Independent clocks and isolation
+hide recorded glyphs. Marker replay export still requires its own valid
+thorax registration. A failed registration does not qualify as absent.
+
+With a club, both elbows, no shoulders and exactly one wrist above the hip
+in normalized model Z, the address seed alone can fold a forearm through
+the trunk. Compare a second 36-iteration solve with shoulder X angles
+of +1.5 and −1.5 rad (left and right), shoulder Y of 1.5 rad and elbow
+angles of −1.5 rad. Accept that alternative only within the 2 mm weld
+limit and with lower target distance norm or a failed first weld.
+
+For these frames let $r$ be half the seed shoulder span. Approximate
+the trunk by the segment from Hip to Hub. Sample each forearm and the
+grip-to-tip segment at quarters including endpoints. Append residuals
+$4\max(0,r-d)$ for distance $d$ to the trunk segment. Project elbow and
+wrist positions relative to Hub onto the normalized cross product of the
+right-to-left shoulder vector and the hip-to-hub vector. Penalize depth
+below zero for elbows or below $r$ for wrists by three times the shortfall.
+These heuristic weights discourage penetration without certifying contact
+or reconstructing missing observations. A downward recorded tip can still
+yield a downward shaft. The Home finish view turns toward the fitted chest.
+
+Run `node --test tests/unit/motion_capture/swinglab_grip_native.test.mjs tests/unit/motion_capture/swinglab_sparse_browser.test.mjs`
+with native assets and Playwright available. Check weld closure, equal-clock
+identity, distal selection, independent sliders and reference skin pixels.
+
+### Upper-Arm Sensors and Driver Seating
+
+The uncalibrated upper-arm segment-midpoint proxy is withdrawn.
+When digitized or explicit elbow observations are absent, keep the original
+UprArm-to-elbow target comparison. This fallback does not establish an
+anatomical elbow location. With both upper-arm samples, no shoulders
+and both wrists above the hip, try the
+same bent start with yaw $\theta=\mathrm{atan2}(-d_x,d_y)$ from the
+left minus right sample vector $d$. Initialize hip yaw at $0.6\theta$
+and thoracic yaw at $0.4\theta$ clipped to $\pm0.85$ rad. Apply the
+same weld and target acceptance checks. An address-only initialization
+can converge to a poor raised-club solution.
+
+For the single raised wrist case above, the projected target alone
+can displace the driver from the recorded tip. With a valid adjusted
+target, retain its weight of two and add $1.5(c-c_{obs})$ in normalized
+metres for model and measured tip positions. Weight the surviving wrist
+residual by 1.5 as well. These are heuristic solver weights. Report
+unweighted target RMS and the original tip discrepancy in capture mm
+as before. The fixed driver reach can exceed the normalized sensor span.
+Neither a missing hand nor a shaft orientation is independently recovered.
+The colored shoulder-to-wrist lines show inferred joint paths through
+occlusion. Body isolation intentionally excludes both arms and club.
+Use the synthetic checks above to verify short-reach seating and labels.
+
+### Fit Quality Disclosure
+
+The existing grip-closure warning condition, $g > 0.002$ m, also shows the
+plain stage label "Fit failed quality check". No tolerance is changed.
+The label remains visible when either fitted clock fails that check and
+when a visible reference fails it. Isolation does not suppress it.
+Passing this closure check does not qualify the landmark fit or validate
+an inferred swing physically. The fit remains unaccepted; no further fit
+optimization is part of this correction.

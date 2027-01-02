@@ -128,31 +128,34 @@ function landmarks(data,row){
     local[key]=digitizedPoints(p,at,s,digit[i].trim().split(/\s+/).map(Number));
   });
   const find=re=>mean(...Object.keys(points).filter(k=>re.test(k)).map(k=>points[k]));
-  const result={Hip:mean(local.pelvis?.[0],local.pelvis?.[1])||find(/^(pelvis|waist.*|[lr][fb]wt|[lr][ap]si|left_hip|right_hip)$/),
-    Head:find(/^(head.*|top_head|[lr][fb]hd)$/)};
+  const surfaceMarkers={};
+  function surface(key,names){
+    const present=names.filter(name=>points[name.toLowerCase()]);
+    if(!present.length)return;
+    surfaceMarkers[key]=present;
+    return mean(...present.map(name=>points[name.toLowerCase()]));
+  }
+  const result={Hip:mean(local.pelvis?.[0],local.pelvis?.[1])||surface('Hip',['WaistLeft','WaistRight','WaistLBack','WaistRBack'])||find(/^(pelvis|waist.*|[lr][fb]wt|[lr][ap]si|left_hip|right_hip)$/),
+    Head:surface('Head',['HeadTop','HeadFront','HeadSide'])||find(/^(head.*|top_head|[lr][fb]hd)$/)};
   for(const side of ['l','r']){
     const word=side==='l'?'left':'right', shin=local[side+'shin'],hand=local[side+'hand'],arm=local[side+'uprarm'];
+    const prefix=side.toUpperCase();
     const get=(short,long)=>find(new RegExp('^('+side+'('+short+')|'+word+'_'+long+')$'));
-    result[side.toUpperCase()+'S']=local.uprbody?.[side==='l'?0:1]||get('sho|shouldertop','shoulder');
-    result[side.toUpperCase()+'E']=mean(arm?.[0],arm?.[1])||get('elb|elbowout|uprarm','elbow');
-    result[side.toUpperCase()+'W']=mean(hand?.[0],hand?.[1])||get('wra|wrb|wristtop|hand','wrist')||get('fin','palm');
+    result[prefix+'S']=local.uprbody?.[side==='l'?0:1]||surface(prefix+'S',[prefix+'ShoulderTop',prefix+'ShoulderBack'])||get('sho','shoulder');
+    result[prefix+'E']=mean(arm?.[0],arm?.[1])||surface(prefix+'E',[prefix+'ElbowOut'])||get('elb','elbow')||surface(prefix+'E',[prefix+'UprArm']);
+    result[prefix+'W']=mean(hand?.[0],hand?.[1])||mean(points[side+'wra'],points[side+'wrb'])||surface(prefix+'W',[prefix+'WristTop'])||get('wra|wrb','wrist')||points[side+'hand']||get('fin','palm');
     result['tibia_'+side]=mean(shin?.[0],shin?.[1])||get('kne|kneeout|shin','knee');
     result['talus_'+side]=mean(shin?.[2],shin?.[3])||get('ank|ankleout|foot','ankle');
     result['toes_'+side]=get('toe|toein|toeout','toe');
   }
   const c=local.club;
   result.Clubhead=mean(c?.[2],c?.[3],c?.[4],c?.[5])||find(clubTipPattern);
-  const wrist=mean(result.LW,result.RW)||result.LW||result.RW;
-  const shaft=find(clubShaftPattern);
-  if(shaft&&wrist&&(!result.Clubhead||points['marker_3:3:1'])){
-    const distance=p=>Math.hypot(...p.map((x,i)=>x-wrist[i]));
-    const tip=[shaft,result.Clubhead].filter(Boolean).sort((a,b)=>distance(b)-distance(a))[0];
-    result.Clubhead=tip.map((x,i)=>wrist[i]+(x-wrist[i])*1.08/Math.max(.001,distance(tip)));
-  }
   const face=c?.slice(2,5)||[points.golf_club_heel,points.golf_club_toe_top,points.golf_club_toe_bottom];
   if(face.length===3&&face.every(Boolean)) [result.cornerA,result.cornerB,result.cornerC]=face;
   result.Grip=c?.[0]||find(clubGripPattern);
-  return Object.fromEntries(Object.entries(result).filter(([,v])=>v?.every(Number.isFinite)));
+  const frame=Object.fromEntries(Object.entries(result).filter(([,v])=>v?.every(Number.isFinite)));
+  // Keep the enumerable point table compatible with consumers iterating XYZ triples.
+  return Object.defineProperty(frame,'surfaceMarkers',{value:surfaceMarkers});
 }
 
 export function readCapture(buffer){

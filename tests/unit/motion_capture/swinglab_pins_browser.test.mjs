@@ -1,4 +1,4 @@
-import { readyViewer } from './swinglab_browser_controls.mjs';
+import { openAnalysisControls, readyViewer, resolveSwingLabHtml } from './swinglab_browser_controls.mjs';
 /** Event pins and the ghost overlay in Chromium, apart so each suite fits its runner timeout (#17916). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ import { generateDemoRW3 } from '../../../src/motion_capture/rw3_viewer/core.mjs
 import { contrasts } from './swinglab_contrast.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-pins-'));
-const html = buildSwingLabHtml({ outputPath: 'viewer.html', baseDir: directory });
+const html = resolveSwingLabHtml(buildSwingLabHtml, { outputPath: 'viewer.html', baseDir: directory });
 test.after(() => fs.rmSync(directory, { recursive: true }));
 
 function playwright() {
@@ -45,7 +45,7 @@ test('edit Top on both native clocks, reset and clear the ghost on reload', { sk
     page.setDefaultTimeout(4000);
     await page.goto(pathToFileURL(html).href);
     await readyViewer(page);
-    await page.locator('#toggle').click();
+    await openAnalysisControls(page);
     await page.locator('#events summary').click();
     const rows = Array.from({ length: 101 }, (_, i) => i + '\t0\t1').join('\n');
     const text = '[Units]\ncm\n[Sample Rate]\n100\n[Data]\nClub|X\tClub|Y\tClub|Z\n' + rows;
@@ -125,6 +125,7 @@ test('the ghost skeleton stays visible through the solid golfer figure', { skip:
     page.setDefaultTimeout(4000);
     await page.goto(pathToFileURL(html).href);
     await readyViewer(page);
+    await openAnalysisControls(page);
     await page.getByRole('button', { name: 'Clear' }).click();
     await page.locator('#events summary').click();
     const pink = async () => (await ghostPixels(page)).normalizedCount;
@@ -153,6 +154,7 @@ test('the ghost follows the display axes, and new axes keep the pins and the gho
     page.setDefaultTimeout(4000);
     await page.goto(pathToFileURL(html).href);
     await readyViewer(page);
+    await openAnalysisControls(page);
     await page.locator('#events summary').click();
     const seen = [];
     for (const [name, text, up] of [['z.rw3', demo, '+Z'], ['y.rw3', turned, '+Y']]) {
@@ -194,6 +196,7 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(pathToFileURL(html).href);
     await readyViewer(page);
+    await openAnalysisControls(page);
     await page.click('#events summary');
     await page.click('#coach summary');
     assert.equal(await page.locator('#events').evaluate(el => el.open), false, 'coaching must close event pins');
@@ -299,6 +302,7 @@ test('Confirm enables center overlays only for unambiguous RW3 channels', { skip
     const page = await browser.newPage({ offline: true });
     await page.goto(pathToFileURL(html).href);
     await readyViewer(page);
+    await openAnalysisControls(page);
     const controls = page.locator('#centerPlanes, #centerGround');
     const disabled = () => controls.evaluateAll(buttons => buttons.map(button => button.disabled));
     assert.deepEqual(await disabled(), [true, true]);

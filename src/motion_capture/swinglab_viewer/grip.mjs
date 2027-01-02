@@ -92,3 +92,12 @@ export function createGripRig(T, manifest, nativeFK) {
     },
   };
 }
+
+/** Keep the address winding for the entire capture, even beyond 90 degrees. */
+export function planeDirection(a,b,c,sign){
+  if(!a||!b||!c)return null;
+  const u=b.map((v,i)=>v-a[i]),v=c.map((x,i)=>x-a[i]);
+  const n=u.map((_,i)=>u[(i+1)%3]*v[(i+2)%3]-u[(i+2)%3]*v[(i+1)%3]);
+  const length=Math.hypot(...n);
+  return length>1e-9?n.map(x=>sign*x/length):null;
+}

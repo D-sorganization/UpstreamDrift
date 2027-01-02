@@ -1,4 +1,4 @@
-import { readyViewer, settleViewer } from './swinglab_browser_controls.mjs';
+import { openAnalysisControls, readyViewer, resolveSwingLabHtml } from './swinglab_browser_controls.mjs';
 /** Side-by-side compare page: deltas, two views and no leaked GPU buffers (#17937). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { buildSwingLabHtml } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-compare-'));
-const html = buildSwingLabHtml({ outputPath: 'viewer.html', baseDir: directory });
+const html = resolveSwingLabHtml(buildSwingLabHtml, { outputPath: 'viewer.html', baseDir: directory });
 test.after(() => fs.rmSync(directory, { recursive: true }));
 
 function playwright() {
@@ -32,10 +32,11 @@ test('load the reference, compare side by side and remove it without leaks', { s
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } });
-    page.setDefaultTimeout(4000);
     await page.addInitScript(countGpu);
     await page.goto(pathToFileURL(html).href);
     await readyViewer(page);
+    page.setDefaultTimeout(4000);
+    await openAnalysisControls(page);
     await page.locator('#events summary').click();
     const cycle = async () => {
       await page.locator('#reference17937').click();
@@ -60,21 +61,21 @@ test('load the reference, compare side by side and remove it without leaks', { s
     await page.click('#events summary');
     await page.click('#coach summary');
     await page.selectOption('#coachKind', 'plane');
-    // Keep the guide inside the visible body frame, independent of club framing.
+    // V3 frames the fitted golfer; put the guide on a visible body landmark.
     await page.selectOption('#coachStart', 'Pelvis');
-    const halves = async () => {
-      await settleViewer(page);
-      return page.locator('#scene').evaluate(source => {
+    const halves = () => page.locator('#scene').evaluate(async source => {
+      // Panel content can change the split viewport through ResizeObserver.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       document.getElementById('frame').dispatchEvent(new Event('input'));
       const copy = Object.assign(document.createElement('canvas'), { width: source.width / 2, height: source.height });
       const read = x => { copy.getContext('2d').drawImage(source, x, 0); return copy.toDataURL(); };
       return [read(0), read(-copy.width)];
-      });
-    };
+    });
     const [player, reference] = await halves();
     await page.click('#addCoach');
     const [marked, other] = await halves();
-    assert.ok(marked !== player && other === reference, 'the guide belongs to Player A alone');
+    assert.ok(marked !== player && other === reference,
+      `the guide belongs to Player A alone (player changed: ${marked !== player}, reference unchanged: ${other === reference})`);
     await page.click('#coach summary');
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));

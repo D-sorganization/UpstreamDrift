@@ -1,4 +1,4 @@
-import { readyViewer } from './swinglab_browser_controls.mjs';
+import { openAnalysisControls, readyViewer, resolveSwingLabHtml } from './swinglab_browser_controls.mjs';
 /** Drive the built export panel in Chromium; skipped where Playwright is absent (#17943). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,11 +12,19 @@ import { buildSwingLabHtml } from '../../../src/motion_capture/swinglab_viewer/b
 import { generateDemoRW3 } from '../../../src/motion_capture/rw3_viewer/core.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-export-'));
-const html = buildSwingLabHtml({ outputPath: 'viewer.html', baseDir: directory });
-test.after(() => fs.rmSync(directory, { recursive: true }));
+const html = resolveSwingLabHtml(buildSwingLabHtml, { outputPath: 'viewer.html', baseDir: directory });
+let sharedBrowser;
+test.after(async () => {
+  await sharedBrowser?.close();
+  fs.rmSync(directory, { recursive: true });
+});
 
 function playwright() {
   try { return createRequire(import.meta.url)('playwright'); } catch { return null; }
+}
+async function getBrowser() {
+  sharedBrowser ??= await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  return sharedBrowser;
 }
 const SKIP = { skip: playwright() ? false : 'Playwright is not installed' };
 
@@ -77,9 +85,10 @@ function heldEncoder() {
 const webm = (take) => [0x1a, 0x45, 0xdf, 0xa3, 0x1f, 0x43, 0xb6, 0x75, ...Array(24).fill(take)];
 
 async function withViewer(body, { init = [] } = {}) {
-  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await getBrowser();
+  const context = await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } });
   try {
-    const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
     page.setDefaultTimeout(15000);
     const problems = [], downloads = [];
     page.on('pageerror', (error) => problems.push(String(error)));
@@ -87,10 +96,11 @@ async function withViewer(body, { init = [] } = {}) {
     for (const script of init) await page.addInitScript(script);
     await page.goto(pathToFileURL(html).href);
     await readyViewer(page);
+    await openAnalysisControls(page);
     await page.locator('#export summary').click();
-    await body(page, { browser, downloads });
+    await body(page, { browser: context, downloads });
     assert.deepEqual(problems, []);
-  } finally { await browser.close(); }
+  } finally { await context.close(); }
 }
 
 async function downloaded(page, selector) {
