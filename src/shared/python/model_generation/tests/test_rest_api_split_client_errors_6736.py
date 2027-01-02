@@ -11,8 +11,12 @@ from __future__ import annotations
 import sys
 import types
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from model_generation.api import APIResponse, ModelGenerationAPI
 
 pytestmark = pytest.mark.unit
 
@@ -35,13 +39,13 @@ _BASE_LINK = {
 }
 
 
-def _api() -> object:
+def _api() -> ModelGenerationAPI:
     from model_generation.api import ModelGenerationAPI
 
     return ModelGenerationAPI()
 
 
-def _post(path: str, body: dict) -> object:
+def _post(path: str, body: dict) -> APIResponse:
     from model_generation.api import APIRequest, HTTPMethod
 
     request = APIRequest(method=HTTPMethod.POST, path=path, body=body)
