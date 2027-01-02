@@ -98,14 +98,17 @@ async function downloaded(page, selector) {
   return fs.readFileSync(await download.path(), 'utf8');
 }
 
+// heldFrames() freezes window.requestAnimationFrame; poll by timer so waits cannot deadlock.
+const POLL = { polling: 50 };
+
 async function openCapture(page, name, text) {
   await page.locator('#file').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
-  await page.waitForFunction(() => document.getElementById('summary').textContent.startsWith('Local file'));
+  await page.waitForFunction(() => document.getElementById('summary').textContent.startsWith('Local file'), undefined, POLL);
 }
 
 const status = (page, pattern) => page.waitForFunction(
-  (source) => new RegExp(source).test(document.getElementById('exportStatus').textContent), pattern.source);
-const stopped = (page, take) => page.waitForFunction((index) => window.takes[index]?.stops === 1, take);
+  (source) => new RegExp(source).test(document.getElementById('exportStatus').textContent), pattern.source, POLL);
+const stopped = (page, take) => page.waitForFunction((index) => window.takes[index]?.stops === 1, take, POLL);
 
 test('notes, draft and player stay with their capture and never reach the next report', SKIP, async () => {
   await withViewer(async (page) => {
