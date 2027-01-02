@@ -1,10 +1,13 @@
-"""Success and document-contract checks for ``map_golfer`` on a synthetic golfer."""
+"""Success and document-contract checks for ``map_golfer`` on synthetic and reference golfers."""
 
 import numpy as np
 import pytest
 from src.shared.python.body_segment_parameters.segment_mapping import (
     _moments,
     map_golfer,
+)
+from src.shared.python.motion_matching.execution.golfer_reference_specs import (
+    reference_spec,
 )
 
 pytestmark = pytest.mark.unit
@@ -93,21 +96,32 @@ def document():
 def golfer():
     bodies, joints = [], []
 
-    def body(name, at=(0.0, 0.0, 0.0), follower=(0.0, 0.0, 0.0), mass=1.0, place=()):
+    def body(
+        name,
+        at=(0.0, 0.0, 0.0),
+        follower=(0.0, 0.0, 0.0),
+        mass=1.0,
+        place=(),
+        parent="world",
+    ):
         solid = {"name": name, "placement": pose(*place), **record(mass, 0.0, 1e-6)}
         bodies.append({"name": "b:" + name, "solids": [solid]})
         joints.append(
             {
                 "child": "b:" + name,
+                "parent": "b:" + parent,
                 "parent_to_base": pose(at),
                 "child_to_follower": pose(follower),
             }
         )
 
     body("x/pelvis")
-    body("x/middle_trunk", (0, 0, 0.1))
-    body("x/upper_trunk", (0, 0, 0.15))
-    body("x/head", (0, 0, 0.3))
+    body("UpperTorsoBase/joint", (0, 0, 0.14), mass=0.3, parent="x/pelvis")
+    body("x/middle_trunk", parent="UpperTorsoBase/joint")
+    bodies[-1]["solids"].append(
+        {"name": "x/upper_trunk", "placement": pose(), **record(1)}
+    )
+    body("x/head", (0, 0, 0.46), parent="x/middle_trunk")
     for s, y in (("l", 0.1), ("r", -0.1)):
         cap = s.upper()
         body(f"Hubto{cap}S/clavicle", (0, y, 0.25), mass=0.2)
@@ -157,8 +171,16 @@ def test_maps_synthetic_golfer(variant, total):
     body = sum(s["mass_kg"] for n, s in out.items() if n != "club/grip")
     assert body == pytest.approx(doc[total])
     # Direction of each centre of mass in its receiving solid.
-    assert out["x/pelvis"]["com_m"][2] > 0
-    assert out["x/head"]["com_m"][0] > 0 and out["x/head"]["com_m"][2] > 0
+    assert out["x/pelvis"]["com_m"] == pytest.approx([0, 0, 0.15])
+    lumbar = doc["segments"]["lumbar"][variant]["mass_kg"]
+    assert out["x/middle_trunk"]["com_m"] == pytest.approx(
+        [0, 0, 0.20 * lumbar / (lumbar - 0.3)]
+    )
+    thorax = doc["segments"]["thorax"][variant]["mass_kg"]
+    assert out["x/upper_trunk"]["com_m"] == pytest.approx(
+        [0, 0, (0.36 * thorax - 0.4 * 0.25) / (thorax - 0.4)]
+    )
+    assert out["x/head"]["com_m"] == pytest.approx([0.0173648178, 0, 0.0984807753])
     # Leg bodies are y-up, as in the articulated model; arms are z-up.
     for name in ("x/femur_l", "x/tibia_l"):
         assert out[name]["com_m"][1] < 0, name
@@ -185,6 +207,10 @@ def test_maps_synthetic_golfer(variant, total):
         "segments.l_foot.volume.dimensions_m",
         "segments.r_forearm.prior.parts",
         "segments.thorax.prior",
+        "segments.pelvis.prior.com_m",
+        "segments.l_forearm.prior.parts.distal",
+        "segments.l_foot.volume.parts.toes",
+        "segments.l_foot.volume.mass_kg",
     ],
 )
 def test_incomplete_document_is_rejected(path):
@@ -207,3 +233,43 @@ def test_incomplete_document_is_rejected(path):
 def test_missing_articulated_landmarks():
     with pytest.raises(ValueError, match="landmark"):
         map_golfer({"bodies": [], "joints": []}, document(), "prior")
+
+
+@pytest.mark.parametrize(
+    "variant,total", [("volume", "volume_total_kg"), ("prior", "body_mass_kg")]
+)
+@pytest.mark.parametrize("club", ["driver", "iron7"])
+def test_reference_golfer(club: str, variant: str, total: str) -> None:
+    spec, doc = reference_spec(club), document()
+    out = by_name(map_golfer(spec, doc, variant))
+    assert sum(s["mass_kg"] for s in out.values()) == pytest.approx(
+        doc[total] + spec["club"]["total_mass_kg"]
+    )
+    joint = next(k for k in out if k.endswith("UpperTorsoBase/joint"))
+    assert out[joint] == by_name(spec)[joint]
+    pelvis = next(s for k, s in out.items() if k.endswith("/pelvis"))
+    assert pelvis["com_m"][2] == pytest.approx(0.600793423319931 / 3 - 0.05)
+
+
+@pytest.mark.parametrize(
+    "path,value",
+    [
+        ("segments.l_hand.prior", {}),
+        ("segments.l_hand.prior.inertia_com_kg_m2", [1]),
+        ("segments.pelvis.volume.dimensions_m", []),
+        ("segments.pelvis.volume.dimensions_m", [-0.2]),
+        ("foot_landmarks_m.l", [0.07]),
+        ("foot_landmarks_m.l", [0.07, -0.5, 0.17]),
+        ("segments.head.head_body_frame.cerv_to_vert_tilt_forward_deg", None),
+        ("segments.head.head_body_frame.cerv_to_vert_tilt_forward_deg", 180),
+    ],
+)
+def test_invalid_record(path: str, value: object) -> None:
+    doc = document()
+    *parents, leaf = path.split(".")
+    node = doc
+    for key in parents:
+        node = node[key]
+    node[leaf] = value
+    with pytest.raises(ValueError, match="document"):
+        map_golfer(golfer(), doc, "prior")

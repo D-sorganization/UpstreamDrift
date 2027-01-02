@@ -8,17 +8,19 @@ Both variants are provisional. No per-person validation is implied.
 
 ## Document Contract
 
-`map_golfer` rejects an incomplete document with `ValueError`.
+`map_golfer` rejects incomplete or malformed records with `ValueError`.
 
 - `segments`: `pelvis`, `lumbar`, `thorax`, `head` and, per side `l_`/`r_`,
   `upper_arm`, `forearm`, `hand`, `thigh`, `shank`, `foot`. Each has `volume`
   and `prior` records with `mass_kg`, `com_m` and `inertia_com_kg_m2`.
 - Trunk and head `volume.dimensions_m` start with the length. Foot
-  `volume.dimensions_m[2]` is the proximal depth.
+  `volume.dimensions_m[2]` is the proximal depth. Dimensions must be finite and positive.
 - `forearm.<variant>.parts` holds `proximal` and `distal`; `foot.volume.parts`
   holds `talus`, `calcn` and `toes`.
-- `head.head_body_frame.cerv_to_vert_tilt_forward_deg`: measured head tilt.
-- `foot_landmarks_m[side]`: ankle span, heel to ankle, heel to MTP.
+- `head.head_body_frame.cerv_to_vert_tilt_forward_deg`: measured head tilt
+  strictly between -90 and 90 degrees so the vertex lies above the neck.
+- `foot_landmarks_m[side]`: three positive distances (ankle span, heel to
+  ankle, heel to MTP). The ankle precedes the MTP.
 - `body_mass_kg` (prior) or `volume_total_kg` (volume).
 
 The population builder (issue 18523) supplies the segment records. The caller
@@ -43,7 +45,11 @@ under misc/samplemeasurements and the Dempster set in yeadon/human.py.
 ## Neutral Mapping
 
 Use SI central tensors and rigid segment-to-body transforms. Trunk origins
-divide the neutral hip-to-neck line by reference length ratios. Head runs
+divide the neutral hip-to-neck line by reference length ratios. Compose
+each joint from the pelvis to the receiving body once. Both middle and
+upper trunk solids use the COMRod frame. Retain the UpperTorsoBase joint
+solid and deduct its mass and moments from the lumbar target in the same
+way as the links below. Head runs
 from vertex to cervicale. Extended hands point from wrist toward grip.
 The closure places the trail wrist link. Retain link and clavicle solids
 and subtract their mass, first moment and translated inertia from the
@@ -62,6 +68,8 @@ not establish grip anatomy. No trajectory or loading inference follows.
 
 ## Reproduction
 
-Run `python -m pytest tests/unit/body_segment_parameters/test_segment_mapping.py`.
+Run `python -m pytest tests/unit/body_segment_parameters`.
 Synthetic tests cover gross shape failures, frames, link offsets, equipment
-and common-frame foot reconstruction. A missing landmark fails closed.
+and common-frame foot reconstruction. The driver and iron7 reference specs check
+both mass totals and pelvis centres against the neutral neck height.
+A missing landmark fails closed.

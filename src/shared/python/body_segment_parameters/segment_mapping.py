@@ -189,25 +189,58 @@ _LATERAL = np.array([0.0, 1.0, 0.0])
 _TRUNK = ("pelvis", "lumbar", "thorax")
 
 
+def _lengths(values: Any, minimum: int) -> None:
+    a = np.asarray(values)
+    if (
+        a.ndim != 1
+        or a.size < minimum
+        or a.dtype.kind not in "iuf"
+        or not np.isfinite(a).all()
+        or np.any(a <= 0)
+    ):
+        raise ValueError("invalid lengths")
+
+
+def _validate_record(record: Record, parts: set[str] | None = None) -> None:
+    if not isinstance(record["mass_kg"], (float, int)) or isinstance(
+        record["mass_kg"], bool
+    ):
+        raise ValueError("invalid mass")
+    _moments(record, np.eye(4))
+    if parts:
+        if record["parts"].keys() != parts:
+            raise ValueError("invalid partition names")
+        for part in record["parts"].values():
+            _validate_record(part)
+
+
 def _validate_document(document: Record, variant: str) -> None:
-    """Raise ``ValueError`` naming the first entry ``map_golfer`` cannot find."""
+    """Check all records needed by the selected mapping before articulation."""
     total = "body_mass_kg" if variant == "prior" else "volume_total_kg"
-    paths = [total, "foot_landmarks_m.l", "foot_landmarks_m.r"]
-    paths.append("segments.head.head_body_frame.cerv_to_vert_tilt_forward_deg")
-    paths += [f"segments.{k}.volume.dimensions_m" for k in (*_TRUNK, "head")]
-    paths += [f"segments.{k}.{variant}" for k in (*_TRUNK, "head")]
-    for side in "lr":
-        names = ("upper_arm", "hand", "thigh", "shank")
-        paths += [f"segments.{side}_{k}.{variant}" for k in names]
-        paths.append(f"segments.{side}_forearm.{variant}.parts")
-        foot = f"segments.{side}_foot."
-        paths += [foot + "volume.dimensions_m", foot + "volume.parts", foot + "prior"]
-    for path in paths:
-        node: Any = document
-        for key in path.split("."):
-            if not isinstance(node, dict) or key not in node:
-                raise ValueError(f"document is missing {path}")
-            node = node[key]
+    try:
+        _lengths([document[total]], 1)
+        segments = document["segments"]
+        for key in (*_TRUNK, "head"):
+            _lengths(segments[key]["volume"]["dimensions_m"], 1)
+            _validate_record(segments[key][variant])
+        tilt = segments["head"]["head_body_frame"]["cerv_to_vert_tilt_forward_deg"]
+        if isinstance(tilt, bool) or not -90 < tilt < 90:
+            raise ValueError("head axis must point upward")
+        for side in "lr":
+            landmarks = document["foot_landmarks_m"][side]
+            _lengths(landmarks, 3)
+            if len(landmarks) != 3 or landmarks[1] >= landmarks[2]:
+                raise ValueError("invalid foot landmarks")
+            for name in ("upper_arm", "hand", "thigh", "shank"):
+                _validate_record(segments[f"{side}_{name}"][variant])
+            forearm = segments[f"{side}_forearm"][variant]
+            _validate_record(forearm, {"proximal", "distal"})
+            foot = segments[f"{side}_foot"]
+            _lengths(foot["volume"]["dimensions_m"], 3)
+            _validate_record(foot["volume"], {"talus", "calcn", "toes"})
+            _validate_record(foot["prior"])
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"invalid document: {exc}") from exc
 
 
 class _Articulation:
@@ -247,7 +280,28 @@ class _Articulation:
 
     def child(self, suffix: str) -> Any:
         """Return the zero-pose parent-to-child transform."""
-        return self.follower(suffix) @ np.linalg.inv(self.base(suffix))
+        return self._child_frame(self._joint(suffix))
+
+    @staticmethod
+    def _child_frame(joint: Record) -> Any:
+        return _rigid(joint["child_to_follower"]) @ np.linalg.inv(
+            _rigid(joint["parent_to_base"])
+        )
+
+    def from_pelvis(self, suffix: str) -> Any:
+        """Compose each intervening joint once, independent of solid count."""
+        root = self._owners[self.find("/pelvis")]
+        body = self._owners[self.find(suffix)]
+        transform = np.eye(4)
+        seen: set[str] = set()
+        while body != root:
+            if body in seen or body not in self._joints:
+                raise ValueError("invalid trunk parent chain")
+            seen.add(body)
+            joint = self._joints[body]
+            transform = transform @ self._child_frame(joint)
+            body = joint["parent"]
+        return transform
 
     def add(self, key: str, suffix: str, frame: Any, target: Record) -> None:
         """Record the target segment and its frame under ``key``."""
@@ -260,20 +314,20 @@ class _Articulation:
 
 
 def _map_trunk_and_head(art: _Articulation, segments: Record, variant: str) -> None:
-    neck = art.base("/head")[:3, 3]
+    head_frame = art.from_pelvis("/head")
+    height = np.linalg.solve(head_frame, art.follower("/head"))[:3, 3]
     lengths = np.array([segments[k]["volume"]["dimensions_m"][0] for k in _TRUNK])
-    transforms = [np.eye(4), art.child("/middle_trunk")]
-    transforms.append(art.child("/upper_trunk") @ transforms[-1])
-    height = (np.linalg.inv(transforms[-1]) @ np.r_[neck, 1])[:3]
-    for key, suffix, transform, fraction in zip(
+    for key, suffix, fraction in zip(
         _TRUNK,
         ["/pelvis", "/middle_trunk", "/upper_trunk"],
-        transforms,
         lengths.cumsum() / lengths.sum(),
         strict=True,
     ):
-        frame = transform @ _frame(height * fraction, -height, _LATERAL)
-        art.add(key, suffix, frame, segments[key][variant])
+        frame = _frame(height * fraction, -height, _LATERAL)
+        art.add(key, suffix, art.from_pelvis(suffix) @ frame, segments[key][variant])
+        if key == "lumbar":
+            link = "UpperTorsoBase/joint"
+            art.link(key, link, art.from_pelvis(link) @ frame)
     head = segments["head"]
     tilt = np.radians(head["head_body_frame"]["cerv_to_vert_tilt_forward_deg"])
     axis = np.array([np.sin(tilt), 0.0, np.cos(tilt)])
