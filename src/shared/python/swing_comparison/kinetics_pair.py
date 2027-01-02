@@ -122,7 +122,15 @@ def align(a: Swing, b: Swing, samples: int) -> tuple[np.ndarray, ...]:
 
 
 def sample(series: np.ndarray, frames: np.ndarray) -> np.ndarray:
-    """Linearly interpolate a (T, ...) series at fractional frames."""
+    """Linearly interpolate a (T, ...) series at fractional frames.
+
+    A frame that lands exactly on a stored sample reads only that sample, so a
+    non-finite neighbour is never multiplied by a zero weight and never
+    contaminates an exact-frame value.
+    """
     low = np.clip(np.floor(frames).astype(int), 0, len(series) - 2)
     weight = (frames - low).reshape((-1,) + (1,) * (series.ndim - 1))
-    return series[low] * (1 - weight) + series[low + 1] * weight
+    left, right = series[low], series[low + 1]
+    values = left * (1 - weight) + right * weight
+    values = np.where(weight == 0, left, values)
+    return np.asarray(np.where(weight == 1, right, values))

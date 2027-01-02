@@ -28,16 +28,36 @@ def _bones(swing: Swing, frames: np.ndarray) -> np.ndarray:
     return np.stack([*links, club], 1)
 
 
-def _arrows(package: Package, swings, frames) -> tuple[list, list, float]:
-    """Arrow tails and tips drawn with one scale for both swings."""
+def _arrows(package: Package, swings, frames) -> tuple[list, list, float | None]:
+    """Arrow tails and tips drawn with one scale over finite samples only.
+
+    A sample is drawable when both its tail and its vector length are finite.
+    The shared peak is the largest length among drawable samples, or ``None``
+    when none remain in either swing; non-drawable tips are NaN so nothing is
+    drawn for them.
+    """
     def pick(swing: Swing, spec: str) -> np.ndarray:
         name, _, joint = spec.partition(":")
         return swing.joint(name, joint) if joint else np.asarray(swing.data[name])
 
     tail, vector = ([sample(pick(s, spec), f) for s, f in zip(swings, frames, strict=True)]
                     for spec in package.arrow or ())
-    peak = max(float(np.linalg.norm(v, axis=1).max()) for v in vector)
-    return tail, [t + 0.9 * v / max(peak, 1e-9) for t, v in zip(tail, vector, strict=True)], peak
+    lengths = [np.linalg.norm(v, axis=1) for v in vector]
+    drawable = [np.isfinite(t).all(1) & np.isfinite(n)
+                for t, n in zip(tail, lengths, strict=True)]
+    peaks = [float(n[ok].max()) for n, ok in zip(lengths, drawable, strict=True) if ok.any()]
+    peak = max(peaks) if peaks else None
+    scale = max(peak, 1e-9) if peak is not None else 1.0
+    tips = [np.where(ok[:, None], t + 0.9 * v / scale, np.nan)
+            for t, v, ok in zip(tail, vector, drawable, strict=True)]
+    return tail, tips, peak
+
+
+def _arrow_caption(peak: float | None) -> str:
+    """Caption for the shared arrow scale, or that none is available."""
+    if peak is None:
+        return "Arrow: unavailable (no finite load sample)"
+    return f"Arrow: 0.9 m = {peak:.0f} N (same for both)"
 
 
 def _shade(axis, time: np.ndarray, rejected: np.ndarray, colour: str) -> None:
@@ -64,16 +84,24 @@ def _traces(fig, grid, package: Package, swings, frames, time) -> list:
     return cursors
 
 
+def _limit(values: np.ndarray, low: float, high: float) -> tuple[float, float]:
+    """Axis limits from finite values only; a unit box when none remain."""
+    finite = values[np.isfinite(values)]
+    if not finite.size:
+        return (-1.0, 1.0)
+    return (float(finite.min()) - low, float(finite.max()) + high)
+
+
 def _figures(fig, grid, bones: list) -> list:
-    """Both swings in each view on shared limits; returns the moving artists."""
+    """Both swings in each view on shared finite limits; returns the artists."""
     everything = np.concatenate([b.reshape(-1, 3) for b in bones])
     moving = []
     for column, (title, world, sign) in enumerate(VIEWS):
         axis = fig.add_subplot(grid[:, column])
         across = sign * everything[:, world]
         axis.set(title=title, aspect="equal", xticks=[], yticks=[],
-                 xlim=(across.min() - 0.2, across.max() + 0.2),
-                 ylim=(everything[:, 2].min() - 0.1, everything[:, 2].max() + 0.3))
+                 xlim=_limit(across, 0.2, 0.2),
+                 ylim=_limit(everything[:, 2], 0.1, 0.3))
         for i, colour in enumerate(COLOURS):
             lines = [axis.plot([], [], color=colour, lw=3, alpha=0.75)[0] for _ in bones[i][0]]
             force = axis.plot([], [], color=colour, lw=5, marker="o", markevery=[-1])[0]
@@ -102,7 +130,7 @@ def render_package(
     bones = [_bones(s, f) for s, f in zip(swings, frames, strict=True)]
     arrows = _arrows(package, swings, frames) if package.arrow else None
     if arrows:
-        fig.text(0.02, 0.07, f"Arrow: 0.9 m = {arrows[2]:.0f} N (same for both)")
+        fig.text(0.02, 0.07, _arrow_caption(arrows[2]))
     moving = _figures(fig, grid, bones)
     fig.text(0.98, 0.93, "Shaded: excluded, nonfinite, residual over 50 N or untrusted",
              ha="right", fontsize=11)

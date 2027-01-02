@@ -51,6 +51,14 @@ def test_sample_interpolates_between_frames() -> None:
     np.testing.assert_allclose(sample(series, np.array([0.5, 2.0])), [[1, 2], [4, 8]])
 
 
+def test_sample_exact_frames_ignore_nonfinite_neighbours() -> None:
+    """A zero interpolation weight must not read the neighbouring sample."""
+    series = np.array([[1.0], [np.nan], [3.0], [np.inf], [5.0]])
+    got = sample(series, np.array([0.0, 2.0, 4.0, 0.5, 2.5]))
+    np.testing.assert_allclose(got[:3, 0], [1.0, 3.0, 5.0])
+    assert not np.isfinite(got[3:]).any()
+
+
 @pytest.mark.parametrize(
     "height, error",
     [

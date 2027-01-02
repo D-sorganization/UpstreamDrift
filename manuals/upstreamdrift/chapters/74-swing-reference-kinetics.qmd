@@ -18,8 +18,10 @@ channels below.
 - `fsp_normal` is a unit vector. The code does not normalize it.
 - Each file is uniformly sampled, because alignment interpolates linearly in
   frame index within an event interval.
-- Golfer mass $m$ is `total_mass`. Height $h$ is declared by the caller and
-  must be in the range 0.5 to 2.5 m.
+- Golfer mass $m$ is `total_mass` and must be one finite, positive, scalar
+  real number in kilograms; any other value is refused before an output file
+  is written. Height $h$ is declared by the caller and must be in the range
+  0.5 to 2.5 m.
 
 ## Frames and Units
 
@@ -38,8 +40,10 @@ The second swing is the reference. Its times at the four events are the knots
 of a common clock, and each swing's fractional frame is linear in that clock
 between knots. The clock starts at address and ends at the earlier of the two
 `last_trusted` times mapped onto it. It never passes impact. Series are
-sampled by linear interpolation at the fractional frames. Videos show time
-from the reference impact. The summary tables give absolute reference time.
+sampled by linear interpolation at the fractional frames; a frame that lands
+exactly on a stored sample reads only that sample, so a non-finite neighbour
+does not change it. Videos show time from the reference impact. The summary
+tables give absolute reference time.
 
 A channel that reports the size of a vector interpolates the signed vector
 first and then takes the norm. This applies to plots and tables, so an
@@ -140,10 +144,19 @@ be positive at top. Target movement is $y_\text{address} - y(t)$.
 
 A peak is the signed value of largest magnitude. The largest difference is
 the signed swing-minus-reference value where its magnitude is greatest. Each
-is reported over all samples and over valid samples. With no valid sample the
-valid columns read `unavailable`. Both figures share axis limits, colors and
-camera. One force arrow scale is used for both swings, with the larger peak
-drawn 0.9 m long.
+is reported over all usable samples and over valid samples. A sample is usable
+for a channel when its value in both swings is finite; valid samples also pass
+the validity screen. With no usable or no valid sample the corresponding
+columns read `unavailable`, so a non-finite sample is never written as a
+number in the summary.
+
+Both figures share axis limits, colors and camera. The shared limits cover the
+finite coordinates of both skeletons; a non-finite body position is skipped
+for the limits and drawn as a gap, and a unit box is used if no coordinate is
+finite. One force arrow scale is used for both swings, taken as the largest
+vector length over samples whose tail and vector are both finite, with that
+peak drawn 0.9 m long. Arrows at non-finite samples are not drawn, and when no
+finite sample remains the arrow caption reads `unavailable`.
 
 ## Data Provenance
 
@@ -165,8 +178,15 @@ The caller must keep those with the private run record.
 - Ground reaction is a model total. No force plate measured it.
 - The 50 N residual limit is a display screen. It is not a validated accuracy
   bound, and it tests only the pelvis force residual, not moment residuals.
-- Shading marks the samples rejected by the validity screen, each over its own
-  sample interval. Plotted curves and the all-sample columns still include them.
+- Shading marks the samples rejected by the validity screen and samples whose
+  plotted channel value is non-finite, each over its own sample interval.
+  Plotted curves include flagged and untrusted samples but show gaps at
+  non-finite samples, which are excluded from the all-sample columns as well.
+- A non-finite sample propagates through derived quantities that depend on it:
+  an integral channel is non-finite from that sample onward, and entirely when
+  the offset at `top` is non-finite; movement and separation channels are
+  non-finite when the value read at `address` or `top` is, so those channels
+  report `unavailable`.
 - `K11` and the turn offset of `K12` read the frame at the integer part of a
   fractional event, not an interpolated value.
 - Hand-path force is plotted at any hand speed. Near rest its direction is
@@ -183,7 +203,14 @@ Software acceptance only, on synthetic inputs:
 - an integral of a constant integrand is exact and zero at a fractional top;
 - untrusted cutoffs, unordered events and absent residual evidence are
   refused;
+- invalid mass values are refused before any output is written;
 - valid extrema exclude flagged and untrusted samples;
+- non-finite channel samples are excluded from both the all-sample and valid
+  extrema and never appear as numbers in the summary;
+- a non-finite load sample is excluded from the shared arrow scale and its
+  arrow is not drawn, and the arrow caption reads `unavailable` when no finite
+  sample remains;
+- non-finite body samples do not break the figure limits;
 - the command writes a video and both summaries.
 
 These tests do not qualify any capture, model, dynamics producer or

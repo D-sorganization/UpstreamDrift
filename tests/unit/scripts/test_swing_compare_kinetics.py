@@ -317,6 +317,146 @@ def test_impulse_plots_and_tables_are_zero_at_a_fractional_top() -> None:
         assert axis.lines[0].get_ydata()[0] == pytest.approx(0.0, abs=1e-12)
 
 
+@pytest.mark.parametrize("bad", _NONFINITE)
+def test_arrows_scale_uses_finite_samples_only(bad: float) -> None:
+    frames = np.linspace(5.9, 51.0, 12)
+    package = next(p for p in PACKAGES if p.key == "K04")
+    clean = synthetic() | {"last_trusted": np.array(50)}
+    broken = clean | {"grip_F": np.array(clean["grip_F"], dtype=float)}
+    broken["grip_F"][5, 0] = bad
+    swings = (Swing(broken, "A", 1.8), Swing(clean, "B", 1.8))
+    clocks = (frames, frames)
+    tails, tips, peak = render._arrows(package, swings, clocks)
+    vectors = [sample(s.data["grip_F"], f) for s, f in zip(swings, clocks, strict=True)]
+    norms = np.array([np.linalg.norm(v, axis=1) for v in vectors])
+    finite = np.isfinite(norms)
+    assert finite.any() and not finite.all()
+    assert isinstance(peak, float) and np.isfinite(peak)
+    assert peak == pytest.approx(norms[finite].max())
+    for tail, tip, vector, ok in zip(tails, tips, vectors, finite, strict=True):
+        drawn = ok & np.isfinite(tail).all(1)
+        assert int(drawn.sum()) >= len(frames) - 1
+        for k in range(len(frames)):
+            if drawn[k]:
+                expected = tail[k] + 0.9 * vector[k] / max(peak, 1e-9)
+                np.testing.assert_allclose(tip[k], expected)
+            else:
+                assert not np.isfinite(tip[k]).any()
+
+
+@pytest.mark.parametrize("bad", _NONFINITE)
+def test_arrows_report_unavailable_when_no_vector_is_finite(bad: float) -> None:
+    frames = np.linspace(5.9, 51.0, 12)
+    package = next(p for p in PACKAGES if p.key == "K04")
+    grip = np.full((60, 3), bad)
+    swings = (
+        Swing(synthetic() | {"grip_F": grip}, "A", 1.8),
+        Swing(synthetic() | {"grip_F": grip.copy()}, "B", 1.8),
+    )
+    _tails, tips, peak = render._arrows(package, swings, (frames, frames))
+    assert peak is None
+    assert not any(np.isfinite(tip).any() for tip in tips)
+    caption = render._arrow_caption(peak)
+    assert caption == "Arrow: unavailable (no finite load sample)"
+    assert "nan" not in caption.lower() and "inf" not in caption.lower()
+
+
+def test_arrow_caption_states_finite_peak() -> None:
+    assert render._arrow_caption(987.6) == "Arrow: 0.9 m = 988 N (same for both)"
+
+
+@pytest.mark.parametrize("bad", _NONFINITE)
+def test_cli_renders_arrow_package_with_one_nonfinite_load_sample(
+    tmp_path: Path, bad: float
+) -> None:
+    pytest.importorskip("imageio_ffmpeg")
+    arrays = synthetic()
+    arrays["grip_F"] = np.array(arrays["grip_F"], dtype=float)
+    arrays["grip_F"][5, 0] = bad
+    np.savez(tmp_path / "a.npz", **arrays)
+    np.savez(tmp_path / "b.npz", **synthetic(80, 120.0))
+    out = tmp_path / "out"
+    argv = [str(tmp_path / "a.npz"), str(tmp_path / "b.npz"), "--out", str(out)]
+    argv += ["--heights", "1.8", "1.9", "--samples", "12", "--only", "K04"]
+    assert cli.main(argv) == 0
+    assert next(out.glob("K04_*.mp4")).stat().st_size > 0
+    with (out / "summary.csv").open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert rows
+    for row in rows:
+        for value in row.values():
+            assert value.lower() not in {"nan", "inf", "-inf", "infinity", "-infinity"}
+
+
+def test_cli_renders_arrow_package_when_no_load_sample_is_finite(tmp_path: Path) -> None:
+    pytest.importorskip("imageio_ffmpeg")
+    arrays = synthetic() | {"grip_F": np.full((60, 3), np.nan)}
+    np.savez(tmp_path / "a.npz", **arrays)
+    np.savez(tmp_path / "b.npz", **synthetic(80, 120.0))
+    out = tmp_path / "out"
+    argv = [str(tmp_path / "a.npz"), str(tmp_path / "b.npz"), "--out", str(out)]
+    argv += ["--heights", "1.8", "1.9", "--samples", "12", "--only", "K04"]
+    assert cli.main(argv) == 0
+    assert next(out.glob("K04_*.mp4")).stat().st_size > 0
+
+
+def _bounded_skeleton() -> dict[str, np.ndarray]:
+    """Synthetic arrays whose bone x and y are the frame index, z = 0."""
+    arrays = synthetic() | {"last_trusted": np.array(50)}
+    body_pos = np.zeros_like(arrays["body_pos"], dtype=float)
+    body_pos[:, :, 0] = np.arange(60)[:, None]
+    body_pos[:, :, 1] = np.arange(60)[:, None]
+    return arrays | {
+        "body_pos": body_pos,
+        "hands_pos": np.zeros((60, 3)),
+        "face_pos": np.zeros((60, 3)),
+    }
+
+
+def _figure_limits(swings: tuple[Swing, Swing], frames: np.ndarray) -> list[tuple]:
+    figure = plt.figure()
+    grid = figure.add_gridspec(1, 2)
+    bones = [render._bones(s, frames) for s in swings]
+    render._figures(figure, grid, bones)
+    limits = [(axis.get_xlim(), axis.get_ylim()) for axis in figure.axes]
+    plt.close(figure)
+    return limits
+
+
+@pytest.mark.parametrize("bad", _NONFINITE)
+def test_figure_limits_ignore_nonfinite_bone_samples(bad: float) -> None:
+    frames = np.array([5.9, 10.0, 20.0, 30.0])
+    clean = _bounded_skeleton()
+    # Sampled x and y: club 0; skeleton 5.9, 10, 20, 30. z is zero everywhere.
+    full = [((-30.2, 0.2), (-0.1, 0.3)), ((-0.2, 30.2), (-0.1, 0.3))]
+    without_30 = [((-20.2, 0.2), (-0.1, 0.3)), ((-0.2, 20.2), (-0.1, 0.3))]
+
+    def limits_with(frame: int | None) -> list:
+        broken = clean | {"body_pos": clean["body_pos"].copy()}
+        if frame is not None:
+            broken["body_pos"][frame, :, :2] = bad
+        swing = Swing(broken, "A", 1.8)
+        return _figure_limits((swing, swing), frames)
+
+    for case, expected in ((None, full), (20, full), (30, without_30)):
+        for got, (xlim, ylim) in zip(limits_with(case), expected, strict=True):
+            assert got[0] == pytest.approx(xlim)
+            assert got[1] == pytest.approx(ylim)
+
+
+def test_figure_limits_fall_back_when_no_bone_sample_is_finite() -> None:
+    frames = np.array([5.9, 10.0, 20.0, 30.0])
+    clean = _bounded_skeleton()
+    broken = clean | {
+        "body_pos": np.full_like(clean["body_pos"], np.nan),
+        "hands_pos": np.full((60, 3), np.nan),
+        "face_pos": np.full((60, 3), np.nan),
+    }
+    swing = Swing(broken, "A", 1.8)
+    for xlim, ylim in _figure_limits((swing, swing), frames):
+        assert xlim == (-1.0, 1.0) and ylim == (-1.0, 1.0)
+
+
 @pytest.mark.parametrize(
     "frames, rejected",
     [
