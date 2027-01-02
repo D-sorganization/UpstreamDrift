@@ -179,3 +179,97 @@ def test_member_order_does_not_change_the_partition():
     first = with_members(subject, {"legs": ("thigh", "shank")})
     second = with_members(reference, {"legs": ("shank", "thigh")})
     assert compare(first, second, samples_per_phase=5).traces
+
+
+NAN, INF = float("nan"), float("inf")
+
+
+def scale_with(**changes):
+    return BodyScale(**{"mass_kg": 80.0, "height_m": 1.8, "estimated": False} | changes)
+
+
+@pytest.mark.parametrize("name", ["mass_kg", "height_m"])
+@pytest.mark.parametrize(
+    "value, error",
+    [
+        (True, TypeError),
+        ("1", TypeError),
+        (NAN, ValueError),
+        (INF, ValueError),
+        (-1.0, ValueError),
+    ],
+)
+def test_body_scale_rejects_bad_numbers(name, value, error):
+    with pytest.raises(error, match=name):
+        scale_with(**{name: value})
+
+
+@pytest.mark.parametrize(
+    "value, error",
+    [
+        (True, TypeError),
+        (None, TypeError),
+        (NAN, ValueError),
+        (INF, ValueError),
+        (-0.01, ValueError),
+    ],
+)
+def test_swing_rejects_bad_uncertainty_and_floors(value, error):
+    subject, _ = synthetic_pair()
+    with pytest.raises(error, match="timing_sigma_s"):
+        replace(subject, timing_sigma_s=value)
+    for floor in ((value, 1.0), (1.0, value)):
+        with pytest.raises(error, match="floors"):
+            replace(subject, floors={"hands": floor})
+
+
+@pytest.mark.parametrize("event", ["address", "top", "finish"])
+@pytest.mark.parametrize(
+    "value, error",
+    [
+        (True, TypeError),
+        ("0.4", TypeError),
+        (NAN, ValueError),
+        (INF, ValueError),
+        (-INF, ValueError),
+    ],
+)
+def test_swing_rejects_bad_event_times(event, value, error):
+    subject, _ = synthetic_pair()
+    with pytest.raises(error, match="events"):
+        replace(subject, events={**subject.events, event: value})
+
+
+@pytest.mark.parametrize(
+    "value, error",
+    [
+        (True, TypeError),
+        (2.5, TypeError),
+        (NAN, TypeError),
+        (0, ValueError),
+        (-1, ValueError),
+    ],
+)
+def test_compare_needs_a_positive_integer_sample_count(value, error):
+    subject, reference = synthetic_pair()
+    with pytest.raises(error, match="samples_per_phase"):
+        compare(subject, reference, samples_per_phase=value)
+
+
+@pytest.mark.parametrize("name", ["gain", "stretch"])
+@pytest.mark.parametrize("value, error", [(True, TypeError), (INF, ValueError)])
+def test_synthetic_pair_rejects_bad_factors(name, value, error):
+    with pytest.raises(error, match=name):
+        synthetic_pair(**{name: value})
+
+
+def test_numpy_scalars_are_valid_numbers():
+    subject, reference = synthetic_pair()
+    swing = replace(
+        subject,
+        scale=scale_with(mass_kg=np.float32(80), height_m=np.int64(2)),
+        timing_sigma_s=np.float64(0),
+        floors={"hands": (np.int64(0), np.float32(1))},  # type: ignore[dict-item]
+    )
+    two = np.int64(2)
+    assert compare(swing, reference, samples_per_phase=two).traces  # type: ignore[arg-type]
