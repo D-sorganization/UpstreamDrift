@@ -142,13 +142,12 @@ def _scene_image(pair: Pair, scene: Scene, layout: str, sample: int) -> Image.Im
 
 
 def _notes(pair: Pair, layout: str, panel: str) -> Sequence[str]:
-    synthetic = pair.subject.payload.synthetic or pair.subject.pose.synthetic
     key = (
         "Colour: subject. Grey: reference."
         if layout == "overlay"
         else "Same scales and camera. Plots: solid subject, dashed reference."
     )
-    source = "Synthetic data" if synthetic else "Model-derived, estimated"
+    source = "Synthetic data" if pair.subject.synthetic else "Model-derived, estimated"
     cues = (
         ()
         if panel in _ANGLES

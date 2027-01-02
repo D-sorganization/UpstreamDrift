@@ -147,7 +147,7 @@ def _tori(context: Context, row: int, mode: str) -> list[Mesh]:
             group.com,
             name,
             _phase(context, row),
-            estimated=group.estimated,
+            look=glyphs.RingLook(estimated=group.estimated),
         )
     return _meshes(items)
 
@@ -194,10 +194,9 @@ def _stack(kind: str, title: str) -> Builder:
             frame,
             context.payload.h_ref[mode],
             base,
-            kind=kind,
-            mode=mode,
-            order=context.groups,
-            spacing=spacing,
+            layout=glyphs.StackLayout(
+                kind=kind, mode=mode, order=context.groups, spacing=spacing
+            ),
             phase=_phase(context, row),
         )
         for level, (name, group) in enumerate(frame.groups.items()):

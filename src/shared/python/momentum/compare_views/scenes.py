@@ -55,7 +55,7 @@ def _tori(pair: Pair, context: Context, row: int, sample: int, mode: str) -> lis
             group.com,
             name,
             2.0 * np.pi * float(pair.phase[sample]),
-            estimated=group.estimated,
+            look=glyphs.RingLook(estimated=group.estimated),
         )
     return items
 
@@ -82,10 +82,9 @@ def _stack(kind: str) -> Build:
             frame,
             pair.h_ref(mode),
             base,
-            kind=kind,
-            mode=mode,
-            order=context.groups,
-            spacing=spacing,
+            layout=glyphs.StackLayout(
+                kind=kind, mode=mode, order=context.groups, spacing=spacing
+            ),
             phase=2.0 * np.pi * float(pair.phase[sample]),
         )
         for level, (name, group) in enumerate(frame.groups.items()):

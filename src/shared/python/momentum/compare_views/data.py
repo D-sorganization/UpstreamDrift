@@ -87,7 +87,7 @@ class Pair:
     def camera(self, context: Context) -> Camera:
         """Reference view direction and scale, centred on ``context``'s golfer."""
         x, y, _ = context.camera.focus
-        return Camera((x, y, 0.6), self.reference.camera.direction, 1.7)
+        return Camera((x, y, 0.6), self.reference.view_direction, 1.7)
 
     def series(self, key: str, field: str) -> NDArray[np.float64]:
         """One trace column over phase; ``nan`` where not determinable."""

@@ -126,6 +126,16 @@ class Context:
         )
 
     @property
+    def synthetic(self) -> bool:
+        """True when the payload or the pose is synthetic."""
+        return self.payload.synthetic or self.pose.synthetic
+
+    @property
+    def view_direction(self) -> tuple[float, ...]:
+        """View direction of this swing's camera."""
+        return self.camera.direction
+
+    @property
     def groups(self) -> tuple[str, ...]:
         """Group names of the loaded preset, bottom to top."""
         return tuple(self.payload.frames[0].groups)

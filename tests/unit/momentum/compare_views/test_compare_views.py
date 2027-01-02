@@ -72,3 +72,8 @@ def test_capture_writes_stills_sheet_and_rejects_unknown(pair, tmp_path) -> None
     assert (tmp_path / "contact_sheet.png").exists()
     with pytest.raises(ValueError, match="unknown"):
         capture.capture(pair, tmp_path, ["nope"])
+
+
+def test_context_answers_for_its_source_and_view_direction(pair: data.Pair) -> None:
+    assert pair.subject.synthetic is True
+    assert pair.reference.view_direction == pair.camera(pair.subject).direction

@@ -110,6 +110,7 @@ def swing_from_dynamics(
 
 
 def main(argv: list[str] | None = None) -> None:
+    """Write both presets' comparison payloads from two dynamics archives."""
     parser = argparse.ArgumentParser(description="Build two-swing payloads.")
     parser.add_argument("subject", type=Path)
     parser.add_argument("reference", type=Path)
