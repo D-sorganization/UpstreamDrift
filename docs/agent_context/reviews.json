@@ -19,24 +19,24 @@
       "rationale": "Reviewed for #16851: one Camera Setup instruction in capability_connections.json now names the Check Camera Assignments button; capture_goals, node ids, edges and workflow step declarations are unchanged. Atlas regenerated; atlas, workflow, goal catalog and goal planner tests pass."
     },
     "launcher-atlas": {
-      "fingerprint": "27a56c009a778af3f3161f9937bf28b650dbdb127cd6ac0ad4a6d13db3dd46c6",
+      "fingerprint": "37ab10a73718b41a79e992b36b820d5330e52111544b6cd445fcb14d07e19ca9",
       "inputs": {
         "docs/agent_context/contracts/launcher-atlas.md": "f5976baa4ef78bcf71ede27afb4e7a85f3f72cfedbb3cdbe9b40e48d4016ae94",
         "scripts/capability_atlas/goals.py": "a4c449dbd07dc398530d7c85eefc697d36b6acaee48b7953b7e060fb413cc131",
         "scripts/capability_atlas/model.py": "122475bfa6e445ee8a2d4e1f94eae41c3b0e6bce954d1eb8ea44a1e40662e052",
         "scripts/capability_atlas/render.py": "7981df3ea262536a2c847b693c104e9600ce2aad85d17d4e0f3048e80ee066a5",
         "src/config/capability_connections.json": "bba247064cb61eecaf3d4a45e929375d8c87b405dafb4e53e8941c29fb571337",
-        "src/config/feature_parity.json": "d1ccc4edc04ac267b8ba10f14176ec00f9821a69bf4997bd648921e16183e0a0",
+        "src/config/feature_parity.json": "73d660c227f9d218f97df2c802d4683b4acb0d9c7f24c3a95d3f5ac7024c4fb1",
         "src/config/launcher_manifest.json": "5239723058a1257cd5ba1da9bb1c346b0e6655764c58ccd2d0c904d17d8d19cf",
         "src/config/launcher_manifest_loader.py": "551e868f572b9eb79fcd2b0e0fbe67bff5c9867f84f1d03f9cd6113547c72fd8",
-        "src/config/models.yaml": "c5c3fa8bf58ceed736ae7b11e9096bc8860c2a07c7d79ca5710a20a21e00789c",
+        "src/config/models.yaml": "114c20ffc1b8f9423071fbdd16b69d577f68c93e998daa19dc82805bb48b9fcd",
         "src/tools/capture_rig/goal_catalog.py": "0461380a7c083812bed54c56e28a763a70679e083767303167b0ce07ef43d4e5",
         "src/tools/capture_rig/goal_planner.py": "3bb60b46953b477d13fc358baf6fad5fecdcf4860ce840998d325bff0bec3121",
         "tests/scripts/test_capability_atlas.py": "1d06a18c83571769b61d9b02cc86bbff3e22a089a9a8f11f7944fca44d72cc5b",
         "tests/tools/capture_rig/test_goal_catalog.py": "0463f0cd9f58509d9afe4caf2bb58e7bf34aab863e5ec8e2d91828c90962da18",
         "tests/tools/capture_rig/test_goal_planner.py": "ae70c49067ddb672a92a86f7db60bf31f95252f2d6f1cb09a57ea1372f115414"
       },
-      "rationale": "feature_parity.json changes only the mocap.format_converter gap tracker from panel issue #17901 (closed by the delivering PR) to epic #17893; launcher atlas inputs, contracts and generated views revalidated by generate_capability_atlas --check and tests/config/feature_parity."
+      "rationale": "Reviewed for #18496: models.yaml adds the momentum_visuals tile and feature_parity.json adds its exempt tools.momentum_visuals entry; atlas builder, renderer, connections and capture goals are unchanged and identifiers and parity/gap/exempt distinctions are preserved. Atlas regenerated; atlas, goal catalog, goal planner, feature parity and momentum control tests pass."
     },
     "model-backends": {
       "fingerprint": "834925f5000ca59021892ac5b4d2859734c71aa4b239300cdc537beb8086c170",

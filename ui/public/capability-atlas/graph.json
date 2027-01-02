@@ -1208,6 +1208,22 @@
       "id": "tools.model_explorer.run_simulation_dock"
     },
     {
+      "feature_id": "tools.momentum_visuals",
+      "title": "Momentum Visuals Controls",
+      "status": "exempt",
+      "pyqt": null,
+      "api": "src/api/routes/tool_contracts.py",
+      "web": "ui/src/pages/ToolPage.tsx",
+      "issue": null,
+      "reason": "Headless tool contract served to the web page, API, MCP and command line (#18496, #18508); the PyQt6 widget freeze (ADR-0066) means there is no desktop widget.",
+      "pending_decision": false,
+      "tiles": [
+        "momentum_visuals"
+      ],
+      "notes": "",
+      "id": "tools.momentum_visuals"
+    },
+    {
       "feature_id": "tools.motion_matching",
       "title": "Motion Matching tour-average and club-only Excel matching",
       "status": "parity",
@@ -2026,6 +2042,16 @@
       "launch_target": "src/tools/swing_report_package/gui.py",
       "category": "tool",
       "status": "beta",
+      "capabilities": []
+    },
+    {
+      "id": "momentum_visuals",
+      "title": "Momentum Visuals",
+      "description": "Choose momentum representations for one swing or a two-swing comparison and render them",
+      "path": "src/tools/momentum_visuals/__main__.py",
+      "launch_target": "src/tools/momentum_visuals/__main__.py",
+      "category": "tool",
+      "status": "experimental",
       "capabilities": []
     },
     {
@@ -3745,9 +3771,9 @@
     ]
   },
   "inputs": {
-    "src/config/models.yaml": "c5c3fa8bf58ceed736ae7b11e9096bc8860c2a07c7d79ca5710a20a21e00789c",
+    "src/config/models.yaml": "114c20ffc1b8f9423071fbdd16b69d577f68c93e998daa19dc82805bb48b9fcd",
     "src/config/launcher_manifest.json": "5239723058a1257cd5ba1da9bb1c346b0e6655764c58ccd2d0c904d17d8d19cf",
-    "src/config/feature_parity.json": "d1ccc4edc04ac267b8ba10f14176ec00f9821a69bf4997bd648921e16183e0a0",
+    "src/config/feature_parity.json": "73d660c227f9d218f97df2c802d4683b4acb0d9c7f24c3a95d3f5ac7024c4fb1",
     "src/config/capability_connections.json": "bba247064cb61eecaf3d4a45e929375d8c87b405dafb4e53e8941c29fb571337",
     "src/tools/capture_rig/workflow.py": "3349112bcc3c5b13930dc0feb9ea67f8b796cb13bfcac1071dd418014352dfdd"
   }

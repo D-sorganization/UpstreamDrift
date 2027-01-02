@@ -4,7 +4,7 @@
 
 [Open the Interactive Reference](../../ui/public/capability-atlas/index.html)
 
-**73 launcher tiles · 94 feature contracts.**
+**74 launcher tiles · 95 feature contracts.**
 This catalog follows the existing launcher and parity registries. A registry
 status is not a runtime health check or scientific validation.
 
@@ -270,6 +270,7 @@ flowchart LR
 | Model Explorer results playback on the shared-appearance golfer | gap | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/model_explorer/results_playback_panel.py) |
 | Ball, ball flight, shot shape and aim line in live results playback | gap | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/model_explorer/playback_ball_overlay.py) |
 | Model Explorer Run Simulation dock | gap | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/model_explorer/run_dock.py) |
+| Momentum Visuals Controls | exempt | [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/tool_contracts.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/pages/ToolPage.tsx) |
 | Motion Matching tour-average and club-only Excel matching | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/motion_matching/gui.py) |
 | Native per-engine viewer video export (CLI) | gap | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/native_viewer_export/cli.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/agent_sim_run.py) |
 | Historical Player Library And Source Review | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/necromatcher/gui.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/necromatcher.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/pages/Necromatcher.tsx) |
