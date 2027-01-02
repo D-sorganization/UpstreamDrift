@@ -27,9 +27,10 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, TypedDict, Unpack
+from typing import Any, TypedDict
 
 import numpy as np
+from typing_extensions import Unpack  # noqa: UP035 - py3.10 (#18565)
 
 from src.shared.python.data_io.native_dll_guard import import_ezc3d
 from src.shared.python.motion_pipeline.coordinate_frame import (
