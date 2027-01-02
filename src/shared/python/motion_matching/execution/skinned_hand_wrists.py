@@ -319,13 +319,19 @@ def apply_skinned_hand_wrists(document: Mapping[str, Any]) -> dict[str, Any]:
 def refit_cuff_trajectory(
     document: Mapping[str, Any], coordinates: Array
 ) -> tuple[dict[str, Any], Array]:
-    """Align skinned cuff zeros and solve both rolled wrists in spec order.
+    """Zero both wrists on hand anatomy and re-solve them in spec order.
 
     Pass the original scalar position trajectory (radians, metres). Returns
     the revised document and positions together. Rebuild the model and
-    regenerate derivatives and dynamics before any physical use. Cuffs are
-    visual proxies, with no measured landmark or finger-contact guarantee.
+    regenerate derivatives and dynamics before any physical use. The zero is
+    :func:`hand_anatomy_zero.zero_wrists_on_hand_anatomy`, read from the
+    drawn hands, with no measured landmark or finger-contact guarantee. No
+    range limit is applied. Inputs are not mutated; singular poses raise
+    ``ValueError``.
     """
+    # Imported here: hand_anatomy_zero imports from this module.
+    from src.shared.python.motion_matching.execution import hand_anatomy_zero
+
     from src.shared.python.motion_matching.grip_fit import refit_wrist_zero
 
     names = list(document["coordinate_order"])
@@ -340,7 +346,7 @@ def refit_cuff_trajectory(
     ):
         raise ValueError("expected finite frames in unique spec coordinate order")
     fit = q.astype(float, copy=True)
-    aligned = align_wrist_zero_to_forearm_cuffs(document)
+    aligned = hand_anatomy_zero.zero_wrists_on_hand_anatomy(document)
     old, new = _wrist_joints(document), _wrist_joints(aligned)
     hand = subject_handedness(document)
     for role, side in (("lead", lead_side(hand)), ("trail", trail_side(hand))):

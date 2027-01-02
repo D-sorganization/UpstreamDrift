@@ -24,7 +24,7 @@ def swing():
     t = np.arange(9) / 100
     members = {}
     for name, axis in (("w", "x"), ("b", "z")):
-        matrix = Rotation.from_euler(axis, t * 180, degrees=True).as_matrix()
+        matrix = Rotation.from_euler(axis, (t * 180)[:, None], degrees=True).as_matrix()
         matrix[2] = np.nan
         members[name] = SegmentTrajectory(name, np.zeros((9, 3)), matrix)
     return GolfTrajectory(t, members, "Driver", "world")

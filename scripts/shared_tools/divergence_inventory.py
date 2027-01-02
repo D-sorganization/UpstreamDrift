@@ -38,14 +38,16 @@ fragments on the base -- a record replaces the base entry of the same path, a
 shared path changes exactly one new file and cannot conflict, even when two PRs
 insert at the same position in the base. ``--check`` reads that merged view;
 ``--write`` regenerates the base and prunes the fragments it now covers.
-Feature PRs do not have to commit either update (#16118). ``--publish`` writes
-the current inventory outside the repository for the post-merge artifact.
+A new ``ud-only`` path needs neither update: it has no Tools counterpart to
+drift from, so ``--check`` accepts it unlisted and ``--shard`` skips it. Any path
+Tools also holds, and any entry already listed, is still checked. ``--publish``
+writes the current inventory outside the repository for the post-merge artifact.
 
 ``--report`` prints the volatile view (package totals, byte deltas, last-touch
 authorship) as markdown on stdout; it is computed on demand and never
-committed. ``--check`` regenerates the inventory and fails when a path's
+committed. ``--check`` regenerates the inventory and fails when a listed path's
 classification, package or spelling-only flag no longer matches the committed
-file.
+file, or when a path Tools holds is not listed.
 
 Program: D-sorganization/Repository_Management#1505 (Phase 1, pillar P1).
 """
@@ -615,14 +617,31 @@ def load_merged(
     return header, [merged[path] for path in sorted(merged)]
 
 
+def _needs_no_entry(
+    committed: dict[str, object] | None, current: dict[str, object] | None
+) -> bool:
+    """True for an unlisted path that only UpstreamDrift holds.
+
+    It has no Tools counterpart, so there is nothing for it to drift from. Once
+    Tools ships the same path the classification changes and this is False.
+    """
+    return (
+        committed is None
+        and current is not None
+        and current["classification"] == "ud-only"
+    )
+
+
 def shard_inventory(
     repo_root: Path, json_path: Path, fragments_dir: Path
 ) -> list[Path]:
     """Write one fragment per path whose facts differ from the committed view.
 
     The base JSONL is never rewritten -- that is what keeps unrelated PRs off the
-    same line. A path that left the trees becomes a tombstone, a fragment the
-    base already covers is deleted, and a second run writes nothing.
+    same line. An unlisted ``ud-only`` path is skipped, so a PR does not pick up
+    fragments for files that other PRs added. A path that left the trees becomes
+    a tombstone, a fragment the base already covers is deleted, and a second run
+    writes nothing.
     """
     base_records = load_committed(json_path)[1]
     fragments = load_fragments(fragments_dir)
@@ -639,6 +658,8 @@ def shard_inventory(
         if record == committed.get(path):
             if _covered_by_base(base, path, record) and fragment.is_file():
                 fragment.unlink()
+            continue
+        if path not in fragments and _needs_no_entry(committed.get(path), record):
             continue
         body = (
             {"schema_version": SCHEMA_VERSION, "path": path, "removed": True}
@@ -802,6 +823,7 @@ def check_inventory(
 ) -> list[str]:
     """Return a list of staleness errors (empty when the JSON is current).
 
+    A ``ud-only`` path that is not listed is not an error (``_needs_no_entry``).
     ``fragments_dir`` is relative to ``repo_root``; the base file plus its
     fragments form the committed view that the trees are checked against.
     """
@@ -823,6 +845,8 @@ def check_inventory(
     for path in sorted(set(committed_core) | set(current_core)):
         old = committed_core.get(path)
         new = current_core.get(path)
+        if _needs_no_entry(old, new):
+            continue
         if old is None:
             # path comes from the union, so it must live in current_core here.
             errors.append(

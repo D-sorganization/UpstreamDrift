@@ -107,6 +107,14 @@ export function isArmOrClub(item) {
   if ([clubTipPattern,clubShaftPattern,clubGripPattern].some(re=>re.test(key))) return true;
   return /^(?:[lr](?:sho|shoulder(?:top|back)?|acr|upa|upb|uprarm|upperarm|uarmhigh|elb|elbow(?:in|out)?|frm|forearm|wra|wrb|wrist(?:top)?|hand|fin|thb)|(?:left|right)(?:shoulder|elbow|wrist|palm|hand)|clubface|shaft(?:grip|mid|tip)?|grip|hosel)$/.test(key.replace(/[^a-z0-9]/g,''));
 }
+export function digitizedPoints(p,at,s,a){
+    const x=at('X'),y=at('Y'),z=x.map((_,j)=>x[(j+1)%3]*y[(j+2)%3]-x[(j+2)%3]*y[(j+1)%3]);
+    if(!(Math.hypot(...z)>.5))return;
+    return Array.from({length:Math.floor(a.length/6)},(_,j)=>{
+      const [u,v,w]=a.slice(j*6+3,j*6+6);
+      return p.map((t,k)=>t+s*(u*x[k]+v*y[k]+w*z[k]));
+    });
+}
 function landmarks(data,row){
   const {items,itemMap,extraSections,unitScaleMeters:s}=data;
   const points=Object.create(null), local={}, digit=extraSections?.['Digitize Points'];
@@ -117,13 +125,7 @@ function landmarks(data,row){
     const key=markerKey(item);
     points[key]=p;
     if(!digit?.[i])return;
-    const x=at('X'),y=at('Y'),z=x.map((_,j)=>x[(j+1)%3]*y[(j+2)%3]-x[(j+2)%3]*y[(j+1)%3]);
-    if(!(Math.hypot(...z)>.5))return;
-    const a=digit[i].trim().split(/\s+/).map(Number);
-    local[key]=Array.from({length:Math.floor(a.length/6)},(_,j)=>{
-      const [u,v,w]=a.slice(j*6+3,j*6+6);
-      return p.map((t,k)=>t+s*(u*x[k]+v*y[k]+w*z[k]));
-    });
+    local[key]=digitizedPoints(p,at,s,digit[i].trim().split(/\s+/).map(Number));
   });
   const find=re=>mean(...Object.keys(points).filter(k=>re.test(k)).map(k=>points[k]));
   const result={Hip:mean(local.pelvis?.[0],local.pelvis?.[1])||find(/^(pelvis|waist.*|[lr][fb]wt|[lr][ap]si|left_hip|right_hip)$/),

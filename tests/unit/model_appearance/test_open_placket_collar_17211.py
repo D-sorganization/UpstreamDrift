@@ -7,6 +7,10 @@ import pytest
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+from src.shared.python.model_appearance.body_skin_pose import (
+    NECK_GROUPS,
+    load_pose_settings,
+)
 from tests.unit.model_appearance.test_body_skin_trim import (
     SETTINGS,
     SHIRT,
@@ -73,6 +77,22 @@ def test_the_collar_follows_only_the_neck_and_upper_thorax() -> None:
     assert used <= {"neck_lower", "neck_middle", "neck_upper", "thorax"}
     assert COLLAR.weights.min() >= 0.0
     assert COLLAR.weights.sum(axis=1) == pytest.approx(1.0)
+
+
+def test_the_collar_turns_with_the_head_as_far_as_the_cloth_beneath() -> None:
+    """The head's share is kept, up to the whole of the upper neck's.
+
+    A collar that turns less than the neck is drawn into it: the blend of two
+    rotations shrinks towards their axis, most where the shares are even.
+    """
+    follow = dict(zip(NECK_GROUPS, load_pose_settings().neck_follow, strict=True))
+    turn = np.array([{"head": 1.0, **follow}.get(name, 0.0) for name in SKIN.groups])
+    rng = np.random.default_rng(17211)
+    weights = rng.dirichlet(np.full(len(turn), 0.3), size=200)
+    moved = trim.collar_weights(weights, SKIN.groups)
+    kept = np.minimum(weights @ turn, follow["neck_upper"])
+    assert moved @ turn == pytest.approx(kept)
+    assert moved.min() >= 0.0 and moved.sum(axis=1) == pytest.approx(1.0)
 
 
 def test_the_collar_needs_a_neck_or_thorax_to_follow() -> None:

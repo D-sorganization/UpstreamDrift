@@ -904,7 +904,7 @@ _UNAVAILABLE_REASONS = {
     "c3d": (
         ("upstream_mocap_io", "ezc3d"),
         "no C3D backend is installed on the server "
-        "(pip install ezc3d or upstream-mocap-io)",
+        "(pip install ezc3d, or build upstream_mocap_io locally: see CONTRIBUTING.md)",
     ),
 }
 

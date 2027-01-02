@@ -18,9 +18,10 @@ from __future__ import annotations
 import math
 import warnings
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Sequence, Unpack
+from typing import TYPE_CHECKING, Any, Sequence
 
 import numpy as np
+from typing_extensions import Unpack  # noqa: UP035 - py3.10 (#18565)
 
 from src.shared.python.contracts import ensure, require
 from src.shared.python.swing_comparison.events import (

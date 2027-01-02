@@ -239,17 +239,20 @@ def _committed_inventory_gates(
     return _committed_inventory_checks(steps)
 
 
-def test_check_fails_when_a_new_ud_path_has_no_fragment(tmp_path: Path) -> None:
-    """Negative case: a merged tree adding a ud-only path without its fragment.
+def test_check_fails_when_a_new_shared_path_has_no_fragment(tmp_path: Path) -> None:
+    """A merged tree needs a fragment for a new path only once Tools holds it too.
 
-    This is exactly the red-main shape of run 48760804003 (UD #16476): the
-    queue landed ``motion_datasets/retarget.py`` with no shard fragment, so
-    the post-merge committed ``--check`` failed. ``--shard`` is the repair.
+    Run 48760804003 (UD #16476) turned ``main`` red because the queue landed
+    ``motion_datasets/retarget.py``, a file only UpstreamDrift holds, with no
+    fragment. That shape now passes. The same path with a Tools counterpart
+    still fails, and ``--shard`` is the repair.
     """
     repo = _repo_with_committed_inventory(tmp_path)
     _write(repo / inv.DEFAULT_UD_ROOT / "motion_datasets/retarget.py", "r = 1\n")
     check = ["--repo-root", str(repo), "--check", "--no-authorship"]
+    assert inv.main(check) == 0
 
+    _write(repo / inv.DEFAULT_TOOLS_ROOT / "motion_datasets/retarget.py", "r = 2\n")
     errors = inv.check_inventory(repo, repo / inv.DEFAULT_JSON)
     assert any("motion_datasets/retarget.py" in error for error in errors)
     assert inv.main(check) == 1
