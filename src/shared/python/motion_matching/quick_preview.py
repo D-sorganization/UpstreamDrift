@@ -37,7 +37,7 @@ class PreviewData:
         finite = np.isfinite(self.frames.target_markers_m).all(axis=2)
         finite &= np.isfinite(self.frames.model_markers_m).all(axis=2)
         mask = self.frames.marker_validity
-        return finite if mask is None else finite & mask
+        return np.asarray(finite if mask is None else finite & mask, dtype=bool)
 
 
 @dataclass(frozen=True)
@@ -93,11 +93,10 @@ def _detect_top_impact(data: PreviewData) -> tuple[int, int]:
     """
     t = data.frames.time_s
     valid = data.valid()
+    target = data.frames.target_markers_m
     tracks = [
-        np.stack([np.interp(t, t[seen], xyz[seen]) for xyz in marker.T], axis=1)
-        for marker, seen in zip(
-            data.frames.target_markers_m.transpose(1, 0, 2), valid.T, strict=True
-        )
+        np.stack([np.interp(t, t[seen], target[seen, k, a]) for a in range(3)], 1)
+        for k, seen in enumerate(valid.T)
         if seen.sum() >= 2
     ]
     if not tracks:
@@ -148,7 +147,7 @@ def view_axes(
     lefty = data.left_handed if left_handed is None else left_handed
     index = {label: k for k, label in enumerate(data.labels)}
     address = data.frames.target_markers_m[0]
-    lateral = np.zeros(3)
+    lateral: NDArray[np.float64] = np.zeros(3)
     for label, k in index.items():
         if label.startswith("L"):
             other = index.get("R" + label[1:])
