@@ -32,6 +32,8 @@ class Scene:
     build: Build
     panel: str  # trace quantity, or a pose-angle panel name
     dim: bool = False  # draw dimmed limbs at exactly their opacity
+    golfer: Build | None = None  # side layout: the golfer alone ...
+    stack: Build | None = None  # ... with the ring stack drawn below
 
 
 def _halos(pair: Pair, context: Context, row: int, sample: int, q: str) -> list[Glyph]:
@@ -72,13 +74,21 @@ def _side_axis(camera: Camera) -> np.ndarray:
     return right / np.linalg.norm(right)
 
 
-def _stack(kind: str) -> Build:
+def _stack_golfer(pair: Pair, context: Context, row: int, sample: int) -> Stage:
+    mode = "system_com"
+    phase = 2.0 * np.pi * float(pair.phase[sample])
+    groups = context.payload.frames[row].groups
+    items = body_rings(groups, pair.ring_ref(mode), mode, phase)
+    items += _halos(pair, context, row, sample, _ANGULAR)
+    return Stage(context.limbs(row, opacity=0.4), tuple(_meshes(items)))
+
+
+def _column(kind: str) -> Build:
     def build(pair: Pair, context: Context, row: int, sample: int) -> Stage:
         mode = "system_com"
         frame = context.payload.frames[row]
         camera = pair.camera(context)
         base = np.array([*camera.focus[:2], 0.25]) + 1.0 * _side_axis(camera)
-        spacing = min(0.7, 1.8 / len(frame.groups))
         items = glyphs.stack_glyphs(
             frame,
             pair.ring_ref(mode),
@@ -86,17 +96,25 @@ def _stack(kind: str) -> Build:
             kind=kind,
             mode=mode,
             order=context.groups,
-            spacing=spacing,
+            spacing=min(0.7, 1.8 / len(frame.groups)),
             phase=2.0 * np.pi * float(pair.phase[sample]),
             min_radius=style.MIN_VISIBLE_RADIUS_M,
             whole_h_ref=pair.whole_ref(mode),
         )
-        phase = 2.0 * np.pi * float(pair.phase[sample])
-        items += body_rings(frame.groups, pair.ring_ref(mode), mode, phase)
-        items += _halos(pair, context, row, sample, _ANGULAR)
-        return Stage(context.limbs(row, opacity=0.4), tuple(_meshes(items)))
+        return Stage(meshes=tuple(_meshes(items)), floor=False)
 
     return build
+
+
+def _stacked(title: str, kind: str) -> Scene:
+    column = _column(kind)
+
+    def build(pair: Pair, context: Context, row: int, sample: int) -> Stage:
+        golfer = _stack_golfer(pair, context, row, sample)
+        rings = column(pair, context, row, sample)
+        return Stage(golfer.limbs, rings.meshes + golfer.meshes)
+
+    return Scene(title, build, _ANGULAR, golfer=_stack_golfer, stack=column)
 
 
 def _linear(pair: Pair, context: Context, row: int, sample: int) -> Stage:
@@ -155,8 +173,8 @@ def _highlight(pair: Pair, context: Context, row: int, sample: int) -> Stage:
 
 SCENES: dict[str, Scene] = {
     "torus": Scene("Angular Momentum Torus", _torus, _ANGULAR),
-    "tornado": Scene("Momentum Ring Stack", _stack("tornado"), _ANGULAR),
-    "gears": Scene("Stack of Gears", _stack("gears"), _ANGULAR),
+    "tornado": _stacked("Momentum Ring Stack", "tornado"),
+    "gears": _stacked("Stack of Gears", "gears"),
     "linear": Scene("Linear Momentum", _linear, "linear_momentum"),
     "shoulder_plane": Scene("Shoulder Plane", _shoulders, "shoulders"),
     "wrist_wheel": Scene("Wrist Steering Wheel", _wheel, "wrists"),
@@ -204,22 +222,22 @@ def framed(
     size: tuple[int, int],
     *,
     merged: bool = False,
+    build: Build | None = None,
 ) -> Camera:
     """One steady camera for ``scene``, the same scale for both swings.
 
     It holds everything drawn at address, top, delivery and impact; ``merged``
-    frames the overlay of both swings.
+    frames the overlay of both swings. ``build`` frames one part of the scene.
     """
     named = [e for e in ("address", "top", "delivery", "impact") if e in pair.events]
     samples = [pair.event_sample(e) for e in named] or [0]
-    key = (scene.title, size, merged)
+    draw = build or scene.build
+    key = (scene.title, size, merged, draw)
     fits = pair.cameras.get(key, {})
     swings = (("subject", pair.subject), ("reference", pair.reference))
     for label, one in () if fits else swings:
         stages = [
-            overlay(pair, scene, s)
-            if merged
-            else scene.build(pair, one, pair.row(one, s), s)
+            overlay(pair, scene, s) if merged else draw(pair, one, pair.row(one, s), s)
             for s in samples
         ]
         fits[label] = fit_camera(

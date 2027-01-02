@@ -41,6 +41,14 @@ def _font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(font_manager.findfont("DejaVu Sans"), size)  # type: ignore[operator]
 
 
+def _title_font(title: str, width: int) -> ImageFont.FreeTypeFont:
+    """Largest title font, down to the label size, no wider than ``width``."""
+    size = _TITLE_PX
+    while size > MIN_LABEL_PX and _font(size).getlength(title) > width:
+        size -= 1
+    return _font(size)
+
+
 def _wrap(notes: Sequence[str], font: ImageFont.FreeTypeFont, width: int) -> list[str]:
     """Notes run together, broken at spaces into lines no wider than ``width``."""
     lines: list[str] = []
@@ -95,7 +103,9 @@ def compose_view(
         canvas.paste(side, (width, body - side.height))
     draw = ImageDraw.Draw(canvas)
     label = _font(MIN_LABEL_PX)
-    draw.text((32, 24), text.title, font=_font(_TITLE_PX), fill=FOREGROUND)
+    draw.text(
+        (32, 24), text.title, font=_title_font(text.title, width - 48), fill=FOREGROUND
+    )
     draw.text((32, 82), text.mode, font=label, fill=FOREGROUND)
     left = width + 24
     for row, (name, colour) in enumerate(text.legend):

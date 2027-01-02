@@ -30,6 +30,7 @@ SIDE_PX = 864
 MAIN_PX = VIEW_SIZE[0] - SIDE_PX
 FOOTER_PX = 132
 _BODY_PX = VIEW_SIZE[1] - FOOTER_PX
+STACK_PX = 280  # ring stack under the golfer in side-by-side stack views
 # label, subject values, reference values, colour, all over phase
 Line = tuple[str, NDArray[np.float64], NDArray[np.float64], str]
 _ANGLES = {
@@ -145,12 +146,17 @@ def _scene_image(pair: Pair, scene: Scene, layout: str, sample: int) -> Image.Im
     half = MAIN_PX // 2
     main = Image.new("RGB", (MAIN_PX, _BODY_PX), BACKGROUND)
     draw_on = (("Subject", pair.subject), ("Reference", pair.reference))
+    parts = [(scene.golfer or scene.build, 0, _BODY_PX)]
+    if scene.stack is not None:
+        golfer_px = _BODY_PX - STACK_PX
+        parts = [(parts[0][0], 0, golfer_px), (scene.stack, golfer_px, STACK_PX)]
+    draw = render_dimmed if scene.dim else render_stage
     for column, (label, context) in enumerate(draw_on):
-        stage = scene.build(pair, context, pair.row(context, sample), sample)
-        camera = framed(pair, context, scene, (half, _BODY_PX))
-        draw = render_dimmed if scene.dim else render_stage
-        image = draw(stage, camera=camera, size=(half, _BODY_PX))
-        main.paste(image, (column * half, 0))
+        for build, top, height in parts:
+            stage = build(pair, context, pair.row(context, sample), sample)
+            camera = framed(pair, context, scene, (half, height), build=build)
+            image = draw(stage, camera=camera, size=(half, height))
+            main.paste(image, (column * half, top))
         ImageDraw.Draw(main).text(
             (column * half + 32, 130), label, font=_font(32), fill=FOREGROUND
         )

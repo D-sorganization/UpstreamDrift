@@ -37,7 +37,11 @@ def capture(
     events: Sequence[str] = STILLS,
     scale: float = 1.0,
 ) -> list[Path]:
-    """Write stills and ``contact_sheet.png``; ``scale`` shrinks the saved PNGs."""
+    """Write stills and ``contact_sheet.png``; ``scale`` shrinks the saved PNGs.
+
+    The sheet holds every comparison still in ``out``, so runs on different
+    payloads into one folder give one sheet.
+    """
     names = list(views or SCENES)
     if unknown := [n for n in names if n not in SCENES]:
         raise ValueError(f"unknown view(s): {unknown}")
@@ -55,8 +59,21 @@ def capture(
                 image.save(path)
                 written.append(path)
                 logger.info("wrote %s", path.name)
-    contact_sheet(written, columns=len(events)).save(out / "contact_sheet.png")
+    sheet = contact_sheet(stills(out), columns=len(events))
+    sheet.save(out / "contact_sheet.png")
     return written
+
+
+def stills(out: Path) -> list[Path]:
+    """Comparison stills in ``out``, ordered by view, layout and event."""
+    order = ("address", "top", "transition", "delivery", "impact", "finish")
+    paths = (
+        out / f"{name}_{layout}_{event}.png"
+        for name in SCENES
+        for layout in LAYOUTS
+        for event in order
+    )
+    return [path for path in paths if path.exists()]
 
 
 def clip(pair: Pair, path: Path, name: str, layout: str = "side") -> Path:
