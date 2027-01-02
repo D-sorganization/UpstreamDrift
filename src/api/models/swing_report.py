@@ -250,3 +250,50 @@ class SwingPortfolioPage(BaseModel):
     reports: list[dict[str, Any]]
     comparisons: list[dict[str, Any]]
     wrist_labels: dict[str, dict[str, str]]
+
+
+Vector3 = tuple[float, float, float]
+
+
+class RateOfClosureRequest(BaseModel):
+    """One swing's handle orientations and clubhead path in a z-up world (#18584)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    times_s: list[float] = Field(..., min_length=3, max_length=MAX_CURVE_FRAMES)
+    club_rotations: list[tuple[Vector3, Vector3, Vector3]] = Field(
+        ...,
+        max_length=MAX_CURVE_FRAMES,
+        description="Handle frame local-to-world matrices",
+    )
+    grip_to_head_local: Vector3 = Field(..., description="Unit shaft axis, local")
+    clubhead_positions_m: list[Vector3] = Field(..., max_length=MAX_CURVE_FRAMES)
+    plane_window_s: tuple[float, float] = Field(
+        ..., description="Downswing window for the swing plane fit"
+    )
+    impact_time_s: float
+    handedness: Literal["right", "left"]
+
+
+class RateOfClosureImpact(BaseModel):
+    """Values at impact; null where the data cannot say."""
+
+    handle_twist_deg_s: float | None
+    swing_plane_deg_s: float | None
+    closing_deg_s: float | None
+    figure_8_closing_deg_s: float | None
+    shaft_elevation_deg: float | None
+    twist_to_closing_ratio: float | None
+
+
+class RateOfClosureResponse(BaseModel):
+    """Rates in deg/s, positive closing the face; null marks a missing sample."""
+
+    definitions: str
+    handle_twist_deg_s: list[float | None]
+    swing_plane_deg_s: list[float | None]
+    closing_deg_s: list[float | None]
+    figure_8_closing_deg_s: list[float | None]
+    twist_release_time_s: float | None
+    plane_rms_m: float
+    at_impact: RateOfClosureImpact

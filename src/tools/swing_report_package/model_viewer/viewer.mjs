@@ -178,6 +178,10 @@ function drawLoads() {
     row.firstChild.prepend(mark);
     return row;
   }));
+  (scene.closure_names ?? []).forEach((name, i) => {
+    const rate = scene.closure_deg_s[frame * scene.closure_names.length + i], row = at('loads').insertRow();
+    for (const text of [name, Number.isFinite(rate) ? `${rate.toFixed(0)} deg/s` : 'no value']) row.insertCell().textContent = text;
+  });
   if (rows.length) Object.assign(at('loads').insertRow().insertCell(), { colSpan: 2 }).textContent = ['force', 'moment'].filter((k) => visible(k).length && scales[k]).map((k) => `10 cm of ${k} arrow = ${(scales[k] / 10).toPrecision(2)} ${UNITS[k]}`).join('; ');
   return ends;
 }

@@ -25,7 +25,9 @@ cop_xy_m,ground,Centre of Pressure,m,world,xy,Along the world axes,Point on the 
 com_xy_m,ground,Centre of Mass over the Ground,m,world,xy,Along the world axes,Horizontal position of the whole-body centre of mass,grf-impulse
 clubhead_speed_m_s,kinematics,Clubhead Speed,m/s,world,,Never negative,Length of the clubhead velocity,
 segment_speed_deg_s,kinematics,Segment Rotation Speed,deg/s,world,labels,Positive in the downswing direction,Segment angular velocity projected as named in the settings,
-closure_deg_s,kinematics,Closure Rate,deg/s,club,,Positive closes the face,Club angular velocity about the shaft axis,closure-rate
+closure_deg_s,kinematics,Closure Rate,deg/s,club,,Positive closes the face,"Handle twist velocity (Cheetham 2014, p. 11): club angular velocity about the shaft axis",closure-rate
+swing_plane_velocity_deg_s,kinematics,Swing Plane Velocity,deg/s,swing plane,,Positive in the downswing direction,"Club angular velocity about the swing plane normal (Cheetham 2014, p. 2)",
+clubhead_closing_deg_s,kinematics,Clubhead Closing Velocity,deg/s,world,,Positive closes the face,"Club angular velocity about the world vertical (Cheetham 2014, p. 66)",
 icr_m,kinematics,Instantaneous Centre of Rotation,m,world,xyz,Along the world axes,Point of the club with the lowest speed; empty when the club barely rotates,instantaneous-centre
 axis_direction,kinematics,Screw Axis Direction,1,world,xyz,Along the club angular velocity,Unit vector of the club angular velocity,screw-axes
 axis_point_m,kinematics,Point on the Screw Axis,m,world,xyz,Along the world axes,Axis point nearest the club reference point,screw-axes

@@ -14,6 +14,7 @@ These routes serve the capture reports of #17825 through the same service as the
 
 * ``POST /swing-report/capture`` validates one swing and returns its report.
 * ``POST /swing-report/compare`` returns the Impact-aligned comparison of two.
+* ``POST /swing-report/rate-of-closure`` returns the closure measures (#18584).
 * ``POST /swing-report/portfolio`` returns the page data of a portfolio (#17826).
 
 The swing report package needs ``jsonschema`` and ``matplotlib``; it is
@@ -26,6 +27,7 @@ from __future__ import annotations
 from collections.abc import Callable, Coroutine
 import io
 import logging
+import math
 from pathlib import Path
 import re
 import tempfile
@@ -40,6 +42,8 @@ from fastapi.routing import APIRoute
 from src.api.models.swing_report import (
     MAX_HTTP_BODY_BYTES,
     MAX_JSON_DEPTH,
+    RateOfClosureRequest,
+    RateOfClosureResponse,
     SwingCaptureReport,
     SwingCaptureReportRequest,
     SwingComparisonReport,
@@ -272,6 +276,67 @@ def read_portfolio(request: SwingPortfolioRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return page
+
+
+def _finite_or_none(value: float | None, scale: float) -> float | None:
+    return None if value is None or not math.isfinite(value) else value * scale
+
+
+@_capture_router.post(
+    "/swing-report/rate-of-closure", response_model=RateOfClosureResponse
+)
+def read_rate_of_closure(request: RateOfClosureRequest) -> dict[str, Any]:
+    """Handle twist, swing plane and clubhead closing velocity of one swing."""
+    _require_model(request, RateOfClosureRequest, "rate-of-closure request")
+    try:
+        from src.shared.python.biomechanics import conventions
+        from src.shared.python.biomechanics.rate_of_closure import rate_of_closure
+    except ImportError as exc:
+        raise _unavailable(exc) from exc
+    try:
+        plane = conventions.fit_functional_swing_plane(
+            request.times_s, request.clubhead_positions_m, request.plane_window_s
+        )
+        club = conventions.SegmentRotation(
+            request.club_rotations, request.grip_to_head_local
+        )
+        result = rate_of_closure(
+            request.times_s,
+            club,
+            plane,
+            handedness=request.handedness,
+            impact_time_s=request.impact_time_s,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    degrees = math.degrees(1.0)
+    at = result.at_impact
+    impact = {
+        "handle_twist_deg_s": at.handle_twist_rad_s,
+        "swing_plane_deg_s": at.swing_plane_rad_s,
+        "closing_deg_s": at.closing_rad_s,
+        "figure_8_closing_deg_s": at.figure_8_closing_rad_s,
+        "shaft_elevation_deg": at.shaft_elevation_rad,
+    }
+    series = {
+        "handle_twist_deg_s": result.handle_twist_rad_s,
+        "swing_plane_deg_s": result.swing_plane_rad_s,
+        "closing_deg_s": result.closing_rad_s,
+        "figure_8_closing_deg_s": result.figure_8_closing_rad_s,
+    }
+    return {
+        "definitions": "Cheetham (2014); see docs/biomechanics/rate_of_closure.md",
+        **{
+            name: [_finite_or_none(float(v), degrees) for v in values]
+            for name, values in series.items()
+        },
+        "twist_release_time_s": result.twist_release_time_s,
+        "plane_rms_m": plane.rms_m,
+        "at_impact": {
+            **{name: _finite_or_none(v, degrees) for name, v in impact.items()},
+            "twist_to_closing_ratio": at.twist_to_closing_ratio,
+        },
+    }
 
 
 router.include_router(_capture_router)
