@@ -90,7 +90,9 @@ function normalizer(frames){
   const trail=vec(xyz('RW')).applyMatrix4(hand.invert()).applyMatrix4(grip);
   const head=vec(xyz('Clubhead'));
   const root=shaftRoot(reference.bodies),axis=head.clone().sub(root);
-  for(const [key,origin] of [['LW',vec(xyz('LW'))],['RW',trail]]){
+  const restarts=new WeakSet(frames.filter((_,i)=>i%10===0));
+  let gripFit;
+  for(const [key,origin] of [['Grip',vec(xyz('Grip'))],['LW',vec(xyz('LW'))],['RW',trail]]){
     const lengths=frames.filter(p=>p[key]&&p.Clubhead).map(p=>
       scale*vec(p[key]).distanceTo(vec(p.Clubhead))).filter(x=>x>0).sort((a,b)=>a-b);
     if(!lengths.length)continue;
@@ -98,10 +100,13 @@ function normalizer(frames){
     const d=root.clone().sub(origin),projection=d.dot(axis)/axis.length();
     const ratio=(Math.sqrt(length**2-d.lengthSq()+projection**2)-projection)/axis.length();
     if(ratio>0&&Number.isFinite(ratio)){
-      const restarts=new WeakSet(frames.filter((_,i)=>i%10===0));
-      return Object.assign(normalize,{scale,offsets,restarts,implement:{length,ratio,key}});
+      if(key==='Grip'){
+        gripFit={ratio,length};continue;
+      }
+      return Object.assign(normalize,{scale,offsets,restarts,implement:gripFit?{key:'Grip',length:gripFit.length,ratio:(gripFit.ratio+ratio)/2}:{length,ratio,key}});
     }
   }
+  if(gripFit)return Object.assign(normalize,{scale,offsets,restarts,implement:{...gripFit,key:'Grip'}});
   return Object.assign(normalize,{scale,offsets});
 }
 
@@ -125,7 +130,7 @@ function step(jac,r,prior){
   }
   return delta;
 }
-const targetWeights={Clubhead:20,Grip:5,LE:10,RE:7,Head:9,Hip:5,LW:8,RW:7,LS:4,RS:4};
+const targetWeights={Clubhead:20,Grip:8,LE:10,RE:7,Head:9,Hip:5,LW:8,RW:7,LS:4,RS:4};
 function fitFrame(frame,normalize,previous,iterations,club){
   const fit=trackFrame(frame,normalize,previous,iterations,club);
   // A contact with a stop can be a transient solver stall. Resume from
@@ -150,6 +155,65 @@ function trackFrame(frame,normalize,previous,iterations,club){
   }
   return alternatives.sort((a,b)=>score(a)-score(b))[0];
 }
+function worldHeight(p,m){
+  return p.x*m[2]+p.y*m[6]+p.z*m[10]+m[14];
+}
+function lowestPoint(points,m){
+  if(!points.length)throw Error('Empty support surface');
+  let low=Infinity,point;
+  for(const p of points){
+    const z=worldHeight(p,m);
+    if(z<low){low=z;point=p;}
+  }
+  return point;
+}
+function rigidSurface([,,vertices,,[[body,pos,quat]]]){
+  const local=placement({pos,quat:quat.map(x=>x/Math.hypot(...quat))});
+  return {body,points:vertices.map(p=>vec(p).applyMatrix4(local))};
+}
+const soles=layers.filter(([name])=>name.endsWith('_sole0')).map(rigidSurface);
+const headLayer=layers.find(([name])=>name.endsWith('_10_head'));
+const headSurface=headLayer&&rigidSurface(headLayer);
+const headRadius=headSurface&&Math.max(...headSurface.points.map(p=>p.distanceTo(vec(fitSites.Clubhead.pos))));
+// Correct only the leg chain. Recompute unweighted marker errors afterwards.
+function supportFeet(pose){
+  for(const side of ['l','r']){
+    const parts=soles.filter(p=>p.body.endsWith('_'+side));
+    if(!parts.length)continue;
+    const keys=jointNames.filter(k=>k.endsWith('_'+side));
+    let active;
+    const height=(update=false)=>{
+      const {bodies}=nativeFK(pose);
+      if(update){
+        let low=Infinity;
+        for(const {points,body} of parts){
+          const m=bodies[body];
+          const p=lowestPoint(points,m),z=worldHeight(p,m);
+          if(z<low){low=z;active={p,body};}
+        }
+      }
+      return worldHeight(active.p,bodies[active.body]);
+    };
+    for(let pass=0;pass<24;pass++){
+      const z=height(true);
+      if(z>=0)break;
+      const gradient=keys.map(k=>{
+        const old=pose[k];pose[k]+=.00001;
+        const slope=(height()-z)*1e5;pose[k]=old;
+        const [lo,hi]=limits[k].map(d=>d*Math.PI/180);
+        return (old>=hi&&slope>0)||(old<=lo&&slope<0)?0:slope;
+      });
+      const norm=Math.hypot(...gradient);
+      if(norm<1e-8)break;
+      const step=Math.min(.2,(1e-4-z)/norm);
+      keys.forEach((k,i)=>{
+        const [lo,hi]=limits[k].map(d=>d*Math.PI/180);
+        pose[k]=THREE.MathUtils.clamp(pose[k]+gradient[i]*step/norm,lo,hi);
+      });
+    }
+  }
+}
+
 function solveFrame(frame,normalize,previous,iterations,club,retry=false){
   const {cornerA,cornerB,cornerC,...landmarks}=frame;
   let normal;
@@ -165,6 +229,14 @@ function solveFrame(frame,normalize,previous,iterations,club,retry=false){
   const priorities=uncalibrated?{...targetWeights,Head:4,RE:16,LW:6,RW:6}:targetWeights;
   const pose={...previous};
   let closing=false,project=false;
+  // Freeze the active support vertex during each finite-difference step.
+  const tipTarget=targets.find(([key])=>key==='Clubhead');
+  const nearGround=headSurface&&tipTarget&&Math.abs(tipTarget[1][2])<headRadius/2;
+  let solePoint;
+  function refreshHead(){
+    const {body,points}=headSurface,m=fk(pose,implement).bodies[body];
+    solePoint=lowestPoint(points,m).clone().addScaledVector(vec(fitSites.Clubhead.pos),(implement?.ratio??1)-1);
+  }
   function errors(weighted){
     const {frames,bodies}=fk(pose,implement),r=[];
     for(const [key,p,site] of targets){
@@ -177,6 +249,7 @@ function solveFrame(frame,normalize,previous,iterations,club,retry=false){
     }
     if(weighted){
       for(const k of ['LWInputX','LWInputY','RWInputX','RWInputY'])r.push(wristResidual(k,pose[k])*(retry&&k.endsWith('X')?2:1));
+      if(nearGround)r.push((closing?400:40)*worldHeight(solePoint,bodies[headSurface.body]));
       if(normal){
         const n=vec(faceAxis).transformDirection(new M().fromArray(frames.Clubhead));
         r.push(...n.cross(normal).multiplyScalar(.18).toArray());
@@ -197,6 +270,7 @@ function solveFrame(frame,normalize,previous,iterations,club,retry=false){
       if(siteGap(a,b)<=closureLimitM)break;
     }
     closing=i>=iterations;
+    if(nearGround)refreshHead();
     const r=errors(true);
     const jac=jointNames.map(k=>{
       if(project&&/^[LR]WInputX$/.test(k))return r.map(()=>0);
@@ -228,6 +302,7 @@ function solveFrame(frame,normalize,previous,iterations,club,retry=false){
       Object.assign(pose,old);
     }
   }
+  if(targets.length)supportFeet(pose);
   const residual=errors(false);
   const segments=Object.fromEntries(targets.map(([key],j)=>[key,Math.hypot(...residual.slice(3*j,3*j+3))]));
   const final=fk(pose,implement);
@@ -240,7 +315,8 @@ function solveFrame(frame,normalize,previous,iterations,club,retry=false){
   const clubLabel=implement&&frame.Clubhead?
     'Club adjusted (inferred reach, tip discrepancy '+Math.round(1000*clubErrorM/normalize.scale)+' mm)':'Club fitted';
   const source=!club?'No club data':normal?clubLabel+' · face plane adjusted':frame.Clubhead?clubLabel+' · face inferred':'Club and face inferred';
-  const warning=gapM>closureLimitM?' · Grip closure unresolved':'';
+  const warning=(gapM>closureLimitM?' · Grip closure unresolved':'')+
+    (nearGround?' · Ground contact inferred':'');
   return {pose,club,implement,segments,gapM,twistRad,clubErrorM,label:rms+warning+' · '+source+' · Joint centers inferred · wrists prior-dominated'};
 }
 function cuffLoop(edges){
@@ -256,7 +332,7 @@ function cuffLoop(edges){
 }
 
 function wristResidual(key,angle){
-  const scale=key.endsWith('X') ? .16:Math.PI/4;
+  const scale=key.endsWith('X') ? .16:Math.PI/4.4;
   return wristLever*angle*(1+(angle/scale)**4);
 }
 
@@ -291,4 +367,9 @@ function gripContact(vertices){
     }
     return p;
   };
+}
+
+function relaxCuff(original,average,fraction){
+  if(!(fraction>=0&&fraction<=1))throw Error('Invalid cuff depth');
+  return average.clone().lerp(original,fraction**4);
 }

@@ -72,13 +72,13 @@ function cuffBridge(side,body){
       if(!neighbors.has(id))neighbors.set(id,new Set());
       for(const j of face)if(j!==id&&j!==cap)neighbors.get(id).add(j);
     }
-    const active=new Set(loop);
-    for(let k=0;k<depth;k++)for(const id of [...active]){
-      for(const j of neighbors.get(id))active.add(j);
+    const active=new Map(loop.map(id=>[id,0]));
+    for(let k=0;k<depth;k++)for(const id of [...active.keys()]){
+      for(const j of neighbors.get(id))if(!active.has(j))active.set(j,(k+1)/depth);
     }
-    return [...active].map(id=>[id,[...neighbors.get(id)]]);
+    return [...active].map(([id,f])=>[id,[...neighbors.get(id)],f]);
   }
-  const forearm=band(arm,ring,2),palm=band(hand,rim,5);
+  const forearm=band(arm,ring,4),palm=band(hand,rim,5);
   // Both hand meshes are bound to the club body. Resolve penetration
   // once in the handle frame, before storing the undeformed cuff.
   const grip=surfaces.get('visual_vmesh_0_grip');
@@ -110,12 +110,14 @@ function cuffBridge(side,body){
     const skin=arm.pos,transform=hand.mesh.matrix;
     const left=new Map(forearm.map(([id])=>[id,new V().fromBufferAttribute(skin,id)]));
     const right=new Map(palm.map(([id])=>[id,new V().fromBufferAttribute(rest,id).applyMatrix4(transform)]));
+    const bands=[...new Set(forearm.map(row=>row[2]))].filter(f=>f>0&&f<1)
+      .map(f=>forearm.filter(row=>row[2]===f).map(([i])=>i));
     const pairs=ring.map((id,i)=>[id,indices[Math.round(i*m/n)%m]]);
     for(let pass=0;pass<16;pass++){
-      const relax=(band,points,get)=>band.map(([id,adj])=>{
+      const relax=(band,points,get)=>band.map(([id,adj,f])=>{
         const sum=new V();
         for(const j of adj)sum.add(points.get(j)||get(j));
-        return [id,sum.divideScalar(adj.length)];
+        return [id,relaxCuff(get(id),sum.divideScalar(adj.length),f)];
       });
       const l=relax(forearm,left,j=>new V().fromBufferAttribute(skin,j));
       const r=relax(palm,right,j=>new V().fromBufferAttribute(rest,j).applyMatrix4(transform));
@@ -125,6 +127,7 @@ function cuffBridge(side,body){
         const mid=left.get(i).clone().lerp(right.get(j),.5);
         left.get(i).lerp(mid,.5);right.get(j).lerp(mid,.5);
       }
+      for(const ids of bands)if(ids.length>2)restoreRadius(ids.map(i=>left.get(i)),ids.map(i=>new V().fromBufferAttribute(skin,i)));
       if(pass<13){
         restoreRadius(ring.map(i=>left.get(i)),a);
         restoreRadius(rim.map(i=>right.get(i)),b);
