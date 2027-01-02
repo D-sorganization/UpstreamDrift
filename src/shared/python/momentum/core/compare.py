@@ -10,7 +10,15 @@ from dataclasses import asdict, dataclass, field, replace
 import numpy as np
 
 from ...core.physics_constants import GRAVITY_M_S2
-from . import Frame, Interface, MomentumVisuals, synthetic_fixture
+from . import (
+    Angular,
+    Frame,
+    Group,
+    Interface,
+    MomentumVisuals,
+    synthetic_fixture,
+    trend,
+)
 
 EVENTS = ("address", "top", "transition", "delivery", "impact", "finish")
 AXES = ("x", "y", "z", "magnitude")
@@ -219,6 +227,11 @@ def _trace(
     )
 
 
+def _partition(frame: Frame) -> frozenset[tuple[str, frozenset[str]]]:
+    """Group names with their bodies, independent of member order."""
+    return frozenset((k, frozenset(g.members)) for k, g in frame.groups.items())
+
+
 def compare(
     subject: Swing,
     reference: Swing,
@@ -233,9 +246,9 @@ def compare(
     """
     if samples_per_phase < 1:
         raise ValueError("samples_per_phase must be positive")
-    first, second = (s.visuals.frames[0].groups for s in (subject, reference))
-    if first.keys() != second.keys():
-        raise ValueError("both swings need the same groups")
+    frames = (*subject.visuals.frames, *reference.visuals.frames)
+    if len({_partition(f) for f in frames}) != 1:
+        raise ValueError("both swings need the same groups with the same members")
     phase = np.linspace(0, len(EVENTS) - 1, samples_per_phase * (len(EVENTS) - 1) + 1)
     lo, hi = (EVENTS.index(w) for w in window)
     inside = (phase >= lo) & (phase <= hi)
@@ -272,36 +285,57 @@ def to_wire(comparison: Comparison) -> dict:
     return asdict(comparison)
 
 
+def _rescaled(visuals: MomentumVisuals, gain: float, stretch: float) -> MomentumVisuals:
+    """Fixture with momenta times gain on a clock slowed by stretch.
+
+    Postcondition: rates, trends, peaks and the hand moment (dH/dt) stay
+    consistent with the scaled momenta, so groups still sum to the whole.
+    """
+    peaks = {mode: gain * peak for mode, peak in visuals.h_ref.items()}
+    faster = gain / stretch
+
+    def angular(a: Angular) -> Angular:
+        magnitude_rate = faster * a.magnitude_rate
+        return replace(
+            a,
+            vector=(0.0, 0.0, gain * a.vector[2]),
+            rate=(0.0, 0.0, faster * a.rate[2]),
+            magnitude_rate=magnitude_rate,
+            trend=trend(magnitude_rate, peaks[a.reference_mode]),
+        )
+
+    def group(g: Group) -> Group:
+        return replace(g, angular={m: angular(a) for m, a in g.angular.items()})
+
+    def frame(f: Frame) -> Frame:
+        hands = f.interfaces["hands"]
+        moment = (0.0, 0.0, faster * hands.moment[2])
+        return replace(
+            f,
+            time=stretch * f.time,
+            groups={k: group(g) for k, g in f.groups.items()},
+            whole=group(f.whole),
+            interfaces={"hands": replace(hands, moment=moment)},
+        )
+
+    frames = tuple(frame(f) for f in visuals.frames)
+    return replace(visuals, frames=frames, h_ref=peaks)
+
+
 def synthetic_pair(gain: float = 1.25, stretch: float = 1.0) -> tuple[Swing, Swing]:
     """Analytic subject and reference: momentum scaled by gain, time by stretch."""
     if not (gain > 0 and stretch > 0):
         raise ValueError("gain and stretch must be positive")
     base = synthetic_fixture()
 
-    def scaled(frame: Frame) -> Frame:
-        groups = {}
-        for name, group in frame.groups.items():
-            angular = {
-                mode: replace(
-                    v,
-                    vector=(0.0, 0.0, gain * v.vector[2]),
-                    rate=(0.0, 0.0, gain * v.rate[2]),
-                )
-                for mode, v in group.angular.items()
-            }
-            groups[name] = replace(group, angular=angular)
-        return replace(frame, groups=groups)
-
-    def swing(visuals: MomentumVisuals, factor: float) -> Swing:
+    def swing(factor: float, momentum: float) -> Swing:
         times = (0.05, 0.4, 0.45, 0.65, 0.75, 0.95)
         events = {k: factor * t for k, t in zip(EVENTS, times, strict=True)}
-        frames = tuple(replace(f, time=factor * f.time) for f in visuals.frames)
         return Swing(
-            replace(visuals, frames=frames),
+            _rescaled(base, momentum, factor),
             events,
             BodyScale(80.0, 1.8, False),
             0.01 * factor,
         )
 
-    subject = replace(base, frames=tuple(scaled(f) for f in base.frames))
-    return swing(subject, 1.0), swing(base, stretch)
+    return swing(1.0, gain), swing(stretch, 1.0)

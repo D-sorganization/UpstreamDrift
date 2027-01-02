@@ -24,7 +24,7 @@ These checks do not validate capture calibration, contact forces or post-impact 
 
 `compare.compare(subject, reference)` aligns two swings by address, top, transition, delivery, impact and finish
 (linear in time between events) and returns subject-minus-reference traces; `to_wire` gives strict JSON.
-Both payloads must share one world frame. The original v1 payloads are embedded unchanged as `subject` and
+Both payloads must share one world frame and one group partition (same names, same bodies per name). The original v1 payloads are embedded unchanged as `subject` and
 `reference`; `subject_frame` and `reference_frame` give the synchronized frame for each phase sample.
 Normalisation: angular momentum by Mh², linear momentum by Mh, force by Mg, moment by Mgh.
 Uncertainty is a sensitivity estimate only: event timing shift combined with supplied interface error floors.

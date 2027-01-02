@@ -6,7 +6,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from src.shared.python.momentum.core import synthetic_fixture
+from src.shared.python.momentum.core import synthetic_fixture, trend
 from src.shared.python.momentum.core.compare import (
     EVENTS,
     BodyScale,
@@ -102,3 +102,80 @@ def test_swing_answers_for_its_own_error_inputs():
     assert floored.loads("missing") == []
     guessed = replace(subject, scale=BodyScale(80.0, 1.8, True))
     assert guessed.estimated
+
+
+def close(actual, expected):
+    """Equality relative to the largest expected value."""
+    atol = 1e-12 * float(np.max(np.abs(expected)))
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=atol)
+
+
+def test_synthetic_pair_keeps_its_analytic_balance():
+    gain, stretch = 1.5, 2.0
+    swings = synthetic_pair(gain=gain, stretch=stretch)
+    base = synthetic_fixture()
+    t = np.array([f.time for f in base.frames])
+    for swing, k, s in zip(swings, (gain, 1.0), (1.0, stretch), strict=True):
+        visuals = swing.visuals
+        close([f.time for f in visuals.frames], s * t)
+        for mode, peak in visuals.h_ref.items():
+            close(peak, k * base.h_ref[mode])
+            for field_name in ("vector", "rate"):
+                parts = [
+                    sum(
+                        getattr(g.angular[mode], field_name)[2]
+                        for g in f.groups.values()
+                    )
+                    for f in visuals.frames
+                ]
+                whole = [
+                    getattr(f.whole.angular[mode], field_name)[2]
+                    for f in visuals.frames
+                ]
+                close(parts, whole)
+            legs = [f.groups["legs"].angular[mode] for f in visuals.frames]
+            close([a.vector[2] for a in legs], k * (2 + np.cos(6 * t)))
+            rate = -6 * k / s * np.sin(6 * t)
+            close([a.rate[2] for a in legs], rate)
+            close([a.magnitude_rate for a in legs], rate)
+            for f in visuals.frames:
+                for g in (*f.groups.values(), f.whole):
+                    item = g.angular[mode]
+                    assert item.trend == trend(item.magnitude_rate, peak)
+        close(
+            [f.interfaces["hands"].moment for f in visuals.frames],
+            [f.groups["club"].angular["group_com"].rate for f in visuals.frames],
+        )
+
+
+def with_members(swing, members, frames=slice(None)):
+    """Swing with the named groups' membership replaced in the chosen frames."""
+    out = list(swing.visuals.frames)
+    out[frames] = [
+        replace(
+            f,
+            groups={
+                name: replace(g, members=members.get(name, g.members))
+                for name, g in f.groups.items()
+            },
+        )
+        for f in out[frames]
+    ]
+    return replace(swing, visuals=replace(swing.visuals, frames=tuple(out)))
+
+
+@pytest.mark.parametrize("frames", [slice(None), slice(-1, None)])
+def test_same_group_names_with_different_members_are_rejected(frames):
+    subject, reference = synthetic_pair()
+    swapped = with_members(subject, {"legs": ("hips",), "hips": ("legs",)}, frames)
+    with pytest.raises(ValueError, match="groups"):
+        compare(swapped, reference)
+    with pytest.raises(ValueError, match="groups"):
+        compare(reference, swapped)
+
+
+def test_member_order_does_not_change_the_partition():
+    subject, reference = synthetic_pair()
+    first = with_members(subject, {"legs": ("thigh", "shank")})
+    second = with_members(reference, {"legs": ("shank", "thigh")})
+    assert compare(first, second, samples_per_phase=5).traces
