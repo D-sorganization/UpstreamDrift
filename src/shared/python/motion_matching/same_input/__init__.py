@@ -17,16 +17,36 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "PARITY_ENGINES": (".plant", "PARITY_ENGINES"),
     "ROOT_COORDINATES": (".integrator", "ROOT_COORDINATES"),
     "SCHEMA": (".bundle", "SCHEMA"),
+    "BundleGateDecision": (
+        ".simscape_chain_parity_gate",
+        "BundleGateDecision",
+    ),
     "ClosureProjection": (".closure", "ClosureProjection"),
     "DEFAULT_EFFORT_HOLD_DT_S": (".bundle", "DEFAULT_EFFORT_HOLD_DT_S"),
     "EffortHoldPolicy": (".bundle", "EffortHoldPolicy"),
+    "EngineChainParityReceipt": (
+        ".simscape_chain_parity_gate",
+        "EngineChainParityReceipt",
+    ),
     "FINE_EFFORT_HOLD_DT_S": (".bundle", "FINE_EFFORT_HOLD_DT_S"),
     "InputBundle": (".bundle", "InputBundle"),
     "ReplayScore": (".scoring", "ReplayScore"),
     "Rollout": (".integrator", "Rollout"),
+    "SimscapeChainBundleRefusedError": (
+        ".simscape_chain_parity_gate",
+        "SimscapeChainBundleRefusedError",
+    ),
     "StepPolicy": (".integrator", "StepPolicy"),
     "VectorPlant": (".plant", "VectorPlant"),
     "closed_loop": (".reference", "closed_loop"),
+    "enforce_chain_bundle_gate": (
+        ".simscape_chain_parity_gate",
+        "enforce_chain_bundle_gate",
+    ),
+    "evaluate_chain_bundle_gate": (
+        ".simscape_chain_parity_gate",
+        "evaluate_chain_bundle_gate",
+    ),
     "generate_reference_bundle": (".reference", "generate_reference_bundle"),
     "hold_policy": (".reference", "hold_policy"),
     "growth_rate": (".scoring", "growth_rate"),
@@ -46,16 +66,21 @@ __all__ = [
     "PARITY_ENGINES",
     "ROOT_COORDINATES",
     "SCHEMA",
+    "BundleGateDecision",
     "ClosureProjection",
     "DEFAULT_EFFORT_HOLD_DT_S",
     "EffortHoldPolicy",
+    "EngineChainParityReceipt",
     "FINE_EFFORT_HOLD_DT_S",
     "InputBundle",
     "ReplayScore",
     "Rollout",
+    "SimscapeChainBundleRefusedError",
     "StepPolicy",
     "VectorPlant",
     "closed_loop",
+    "enforce_chain_bundle_gate",
+    "evaluate_chain_bundle_gate",
     "generate_reference_bundle",
     "hold_policy",
     "growth_rate",
@@ -90,6 +115,13 @@ if TYPE_CHECKING:
     from .plant import ALL_ENGINES, OPTIONAL_ENGINES, PARITY_ENGINES, VectorPlant
     from .reference import closed_loop, generate_reference_bundle, hold_policy
     from .scoring import ReplayScore, growth_rate, score_replay, segmented_replay
+    from .simscape_chain_parity_gate import (
+        BundleGateDecision,
+        EngineChainParityReceipt,
+        SimscapeChainBundleRefusedError,
+        enforce_chain_bundle_gate,
+        evaluate_chain_bundle_gate,
+    )
 
 
 def __getattr__(name: str) -> Any:
