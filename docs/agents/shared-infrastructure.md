@@ -31,6 +31,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - MyoFullBody Muscle-Driven Swing
    - MOSAIC Model-Aware Matching Estimator
    - Anthropometrics
+     - [Population-Scaled Segment Inertia](../development/segment_solids.md)
    - Plot Style Toolkit
    - Pose Editor (Interactive Joint-Angle UI)
    - Model Appearance (Engine-Agnostic Visuals)
