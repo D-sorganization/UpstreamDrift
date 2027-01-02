@@ -232,9 +232,10 @@ With the forearm twist, cock and extension coordinates $p,c,f$, rolled base
 $B$ and hand-to-joint transform expressed by follower axes $F$ in the hand,
 the physical rotation is $H = B R_y(-p) R_x(c) R_z(f) F^T$.
 The mirrored base and forearm sign changes cancel. The neutral reference is
-the posed cuff direction, using the shortest turn from the original forearm
-line about the wrist centre. The trail turn passes through the fixed weld.
-This proxy cannot establish an anatomical neutral or finger contact.
+the straight hand of `zero_wrists_on_hand_anatomy`: the third metacarpal
+continues the forearm and the thumb side faces the elbow flexion side. It is
+read from the drawn hands, so it establishes neither a measured anatomical
+neutral nor finger contact.
 
 Decompose $B^T H F_{new}$ in intrinsic YXZ order and negate the first
 angle. Reject a middle-angle absolute cosine below $10^{-7}$. At every sample
@@ -251,4 +252,4 @@ An unchanged physical bend can persist after recalibration.
 Reproduce the mirrored, twist, singularity, branch and coordinate-order
 checks with `python -m pytest tests/unit/motion_matching/test_wrist_refit.py`.
 See the rolled chain derivation in `motion_matching/grip_fit.py` and the
-cuff geometry in `motion_matching/execution/skinned_hand_wrists.py`.
+zero in `motion_matching/execution/hand_anatomy_zero.py`.
