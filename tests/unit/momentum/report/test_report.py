@@ -152,6 +152,9 @@ def test_build_fails_before_any_step_when_a_module_is_absent(tmp_path: Path) -> 
         build.build(_inputs(tmp_path), out, runner=calls.append, available=absent)
     assert not calls
     assert not out.exists()
+    with pytest.raises(ValueError, match="unknown clip"):
+        build.build(_inputs(tmp_path), out, clips=("bogus",))
+    assert not calls and not out.exists()
     assert build.available("src.shared.python.momentum.report.build")
     assert not build.available("src.shared.python.momentum.no_such.module")
     with pytest.raises(RuntimeError, match="no_such_module"):

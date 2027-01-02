@@ -35,16 +35,13 @@ def _difference(trace: Mapping[str, Any], wire: Mapping[str, Any]) -> Difference
     cue = "within uncertainty" if score <= 1.0 else ("lower", "higher")[peak > 0]
     unit, event = trace["normalised_unit"], int(round(wire["phase"][sample]))
     flags = bool(trace["determinable"]), bool(trace["estimated"])
-    event_name = wire["events"][event]
-    return Difference(name, quantity, axis, score, peak, unit, event_name, cue, *flags)
+    return Difference(
+        name, quantity, axis, score, peak, unit, wire["events"][event], cue, *flags
+    )
 
 
 def rank(wire: Mapping[str, Any]) -> list[Difference]:
-    """One row per name and quantity, largest score first.
-
-    Traces without a score cannot be compared and are left out.
-    Raises ValueError unless ``wire`` is a version 1 comparison.
-    """
+    """One row per name and quantity, largest score first (wire v1 only)."""
     if wire.get("version") != 1:
         raise ValueError(f"unsupported comparison: {wire.get('version')!r}")
     best: dict[tuple[str, str], Difference] = {}

@@ -20,6 +20,16 @@ logger = logging.getLogger(__name__)
 _PACKAGE = "src.shared.python.momentum"
 _REPO_ROOT = Path(__file__).resolve().parents[5]
 _FOLDERS = ("compare", "subject", "reference")
+_CLIP_VIEWS = {  # compare_views.scenes.SCENES keys on #18513
+    "torus",
+    "tornado",
+    "gears",
+    "linear",
+    "shoulder_plane",
+    "wrist_wheel",
+    "connectors",
+    "highlight",
+}
 STEP_TIMEOUT_S = 4 * 3600
 Runner = Callable[[list[str]], None]
 
@@ -32,8 +42,6 @@ def _is_height(value: object) -> bool:
 
 @dataclass(frozen=True)
 class Inputs:
-    """Two local dynamics archives and the golfers' heights in metres."""
-
     subject: Path
     reference: Path
     subject_height_m: float
@@ -52,7 +60,6 @@ class Inputs:
 
 
 def available(module: str) -> bool:
-    """Whether ``module`` and its parent packages are installed."""
     try:
         return importlib.util.find_spec(module) is not None
     except ModuleNotFoundError:
@@ -60,10 +67,7 @@ def available(module: str) -> bool:
 
 
 def run_module(args: list[str]) -> None:
-    """Run ``python -m args...`` from the repository root.
-
-    Raises RuntimeError naming the module if it fails or is not installed.
-    """
+    """Run ``python -m args...`` from the repo root; RuntimeError if it fails."""
     done = subprocess.run(
         [sys.executable, "-m", *args],
         cwd=_REPO_ROOT,
@@ -108,17 +112,14 @@ def build(
     limits: Sequence[str] = (),
     available: Callable[[str], bool] = available,
 ) -> Path:
-    """Render all media, write ``summary.json`` and return ``report.html``.
-
-    Outputs hold private capture results, so ``out`` must not lie inside a git
-    work tree and be empty, so no stale media is embedded (ValueError).
-    Absent step modules (#18513) raise RuntimeError first.
-    """
+    """Render media, write ``summary.json``, return ``report.html`` (``out`` empty/outside git)."""
     out = out.resolve()
     if any((folder / ".git").exists() for folder in (out, *out.parents)):
         raise ValueError(f"output must be outside any git work tree: {out}")
     if out.exists() and any(out.iterdir()):
         raise ValueError(f"output folder must be empty: {out}")
+    if unknown := sorted(set(clips) - _CLIP_VIEWS):
+        raise ValueError(f"unknown clip(s): {unknown}")
     dynamics, *renders = steps = _steps(inputs, out, clips)
     dynamics += [f"--limit={limit}" for limit in limits]
     missing = sorted({step[0] for step in steps if not available(step[0])})

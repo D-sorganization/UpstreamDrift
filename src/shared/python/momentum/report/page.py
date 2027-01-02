@@ -15,9 +15,8 @@ _STYLE = (
     "img,video{max-width:100%}.wide{overflow-x:auto}"
 )
 _HEAD_ROW = (
-    "<tr><th>Rank</th><th>Part</th><th>Quantity</th><th>Axis</th>"
-    "<th>Subject vs Reference</th><th>Peak Difference</th>"
-    "<th>Nearest Event</th><th>Score</th><th>Notes</th></tr>"
+    "<tr><th>Rank</th><th>Part</th><th>Quantity</th><th>Axis</th><th>Subject vs Reference</th>"
+    "<th>Peak Difference</th><th>Nearest Event</th><th>Score</th><th>Notes</th></tr>"
 )
 
 
