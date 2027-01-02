@@ -117,3 +117,73 @@ class LauncherOrchestrator:
         if self.registry:
             return self.registry.get_model(model_id)
         return None
+
+
+class OrchestratorDelegationMixin:
+    """Delegate launcher domain-state attributes to ``self.orchestrator``.
+
+    Hosts (the launcher window) compose this mixin instead of restating every
+    delegation property, keeping the window class focused on composition
+    while existing attribute access (``launcher.docker_available`` etc.)
+    keeps working unchanged.
+    """
+
+    orchestrator: LauncherOrchestrator
+
+    @property
+    def docker_available(self) -> bool:
+        """Whether Docker is available for launching engine containers."""
+        return self.orchestrator.docker_available
+
+    @docker_available.setter
+    def docker_available(self, value: bool) -> None:
+        """Set whether Docker is available for launching engine containers."""
+        self.orchestrator.docker_available = value
+
+    @property
+    def registry(self) -> Any:
+        """Return the orchestrator's model registry."""
+        return self.orchestrator.registry
+
+    @registry.setter
+    def registry(self, value: Any) -> None:
+        """Set the orchestrator's model registry."""
+        self.orchestrator.registry = value
+
+    @property
+    def engine_manager(self) -> Any:
+        """Return the orchestrator's engine manager."""
+        return self.orchestrator.engine_manager
+
+    @engine_manager.setter
+    def engine_manager(self, value: Any) -> None:
+        """Set the orchestrator's engine manager."""
+        self.orchestrator.engine_manager = value
+
+    @property
+    def available_models(self) -> dict:
+        """Return the models the orchestrator has collected by ID."""
+        return self.orchestrator.available_models
+
+    @available_models.setter
+    def available_models(self, value: dict) -> None:
+        """Set the models the orchestrator has collected by ID."""
+        self.orchestrator.available_models = value
+
+    @property
+    def special_app_lookup(self) -> dict:
+        """Return auxiliary applications keyed by ID."""
+        return self.orchestrator.special_app_lookup
+
+    @special_app_lookup.setter
+    def special_app_lookup(self, value: dict) -> None:
+        """Set auxiliary applications keyed by ID."""
+        self.orchestrator.special_app_lookup = value
+
+    def _get_model(self, model_id: str) -> Any:
+        """Return the model or application registered under ``model_id``."""
+        return self.orchestrator.get_model(model_id)
+
+    def get_model(self, model_id: str) -> Any:
+        """Return the model or application registered under ``model_id``."""
+        return self.orchestrator.get_model(model_id)
