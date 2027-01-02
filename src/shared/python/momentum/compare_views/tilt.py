@@ -32,6 +32,9 @@ logger = logging.getLogger(__name__)
 
 _HALF = VIEW_SIZE[0] // 2
 _STILL_PANE = (_HALF, VIEW_SIZE[1] - 80)
+# Extra room so the side stack stands clear of the golfer, and its offset.
+_ZOOM_OUT = 1.2
+_STACK_OFFSET_M = 1.3
 
 
 def _stage(pair: Pair, context: Context, row: int, kind: str, sample: int) -> Stage:
@@ -54,7 +57,7 @@ def _stage(pair: Pair, context: Context, row: int, kind: str, sample: int) -> St
     mode = "system_com"
     x, y, _ = context.camera.focus
     right = tilt.screen_right(context.camera.direction)
-    base = np.array([x, y, 0.25]) + 1.0 * right
+    base = np.array([x, y, 0.25]) + _STACK_OFFSET_M * right
     items = glyphs.stack_glyphs(
         frame,
         pair.ring_ref(mode),
@@ -90,9 +93,11 @@ def _both(
         row = pair.row(original, sample)
         stage = _stage(pair, context, row, kind, sample)
         camera = context.camera_for(row, size)
+        wider = camera.half_height_m * _ZOOM_OUT
+        camera = type(camera)(camera.focus, camera.direction, wider)
         if kind != "torus":  # centre between the golfer and the side stack
             x, y, z = camera.focus
-            shift = 0.5 * tilt.screen_right(camera.direction)
+            shift = 0.5 * _STACK_OFFSET_M * tilt.screen_right(camera.direction)
             focus = (x + float(shift[0]), y + float(shift[1]), z)
             camera = type(camera)(focus, camera.direction, camera.half_height_m)
         pane = render_stage(stage, camera=camera, size=size)
