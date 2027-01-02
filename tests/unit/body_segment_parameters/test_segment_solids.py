@@ -183,10 +183,9 @@ def test_com_tolerance_accepts_one_ulp_concentric_difference():
 
 
 def test_com_tolerance_scales_with_dimensions_m_length():
+    # Part spread is 10 m; dimensions_m must override it (atol 1e-10, not 1e-9).
     parent = _parent_with_com_offset(5e-10)
-    parent["dimensions_m"] = [10.0, 0.1, 0.1]
-    check_parts(parent)
-    parent["com_m"][2] = 5.0 + 2e-9
+    parent["dimensions_m"] = [1.0, 0.1, 0.1]
     with pytest.raises(ValueError, match="recombination"):
         check_parts(parent)
 
