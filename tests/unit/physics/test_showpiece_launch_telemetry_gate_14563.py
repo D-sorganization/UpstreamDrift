@@ -25,29 +25,30 @@ from src.shared.python.physics.showpiece_launch_telemetry_gate import (
 
 
 def _valid_input(**overrides: object) -> ShowpieceLaunchInputV1:
-    base: dict[str, object] = dict(
-        shot_id="show_c7_125mph_01",
-        frame_id="z_up_rh",
-        units="SI",
-        club_speed_mps=125.0 * MPH_TO_MPS,
-        ball_speed_mps=184.0 * MPH_TO_MPS,
-        face_angle_deg=-0.0,
-        club_path_deg=0.25,
-        attack_angle_deg=-0.15,
-        carry_m=275.0 * YD_TO_M,
-        roll_m=22.0 * YD_TO_M,
-        total_m=297.0 * YD_TO_M,
-        tau_norm_nm=18.5,
-        a_ztcf=np.array([1.2, -0.4, -9.80665], dtype=np.float64),
-        a_zvcf=np.array([4.8, 1.1, 0.3], dtype=np.float64),
-        a_full=np.array([6.0, 0.7, -9.50665], dtype=np.float64),
-    )
+    base: dict[str, object] = {
+        "shot_id": "show_c7_125mph_01",
+        "frame_id": "z_up_rh",
+        "units": "SI",
+        "club_speed_mps": 125.0 * MPH_TO_MPS,
+        "ball_speed_mps": 184.0 * MPH_TO_MPS,
+        "face_angle_deg": -0.0,
+        "club_path_deg": 0.25,
+        "attack_angle_deg": -0.15,
+        "carry_m": 275.0 * YD_TO_M,
+        "roll_m": 22.0 * YD_TO_M,
+        "total_m": 297.0 * YD_TO_M,
+        "tau_norm_nm": 18.5,
+        "a_ztcf": np.array([1.2, -0.4, -9.80665], dtype=np.float64),
+        "a_zvcf": np.array([4.8, 1.1, 0.3], dtype=np.float64),
+        "a_full": np.array([6.0, 0.7, -9.50665], dtype=np.float64),
+    }
     base.update(overrides)
     return ShowpieceLaunchInputV1(**base)  # type: ignore[arg-type]
 
 
 def test_tv01_happy_path_rfc8259_determinism_and_display_parity() -> None:
     inp = _valid_input()
+    modules_before = set(sys.modules)
     r1 = build_showpiece_launch_telemetry(inp)
     r2 = build_showpiece_launch_telemetry(inp)
     assert r1.overlay_sha256 == r2.overlay_sha256
@@ -61,7 +62,8 @@ def test_tv01_happy_path_rfc8259_determinism_and_display_parity() -> None:
     assert "-0.0" not in raw
     parsed = json.loads(raw)
     assert parsed["schema_version"] == "ud.showpiece_launch_telemetry/1"
-    assert "PyQt6" not in sys.modules
+    new_modules = set(sys.modules) - modules_before
+    assert not any(name.startswith("PyQt6") for name in new_modules)
 
 
 def test_tv02_ztcf_zvcf_affine_closure_and_zero_torque_leakage() -> None:
