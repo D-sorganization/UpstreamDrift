@@ -13,6 +13,8 @@ from scripts.pre_pr_checks import (
     run_pre_pr_checks,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _write(path: Path, text: str) -> Path:
     """Write ``text`` to ``path``, creating parent directories."""
