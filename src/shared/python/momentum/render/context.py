@@ -131,7 +131,7 @@ class Context:
         return self.payload.synthetic or self.pose.synthetic
 
     @property
-    def view_direction(self) -> tuple[float, ...]:
+    def view_direction(self) -> Point:
         """View direction of this swing's camera."""
         return self.camera.direction
 
