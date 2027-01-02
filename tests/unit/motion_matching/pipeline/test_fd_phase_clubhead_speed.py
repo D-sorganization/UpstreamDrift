@@ -10,6 +10,7 @@ offset against the GCV-20 (#11767) tolerances.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 from pathlib import Path
 
@@ -160,6 +161,7 @@ def test_speed_block_without_a_capture_is_unavailable_never_zero() -> None:
 def test_a_swing_that_misses_the_ball_reports_its_closest_approach() -> None:
     t = np.arange(0.0, 1.6, 1e-3)
     path = _face_path(t, 1.0)
+    assert path.centres is not None
     lifted = path.centres.copy()
     lifted[1:, 2] += 0.3  # never returns to the ball height
     series = fp.speed_series(fp.FacePath(t, lifted))
@@ -174,7 +176,8 @@ def test_model_face_path_needs_a_club_and_never_falls_back_to_the_origin() -> No
     path = fp.model_face_path(object(), q, t, None)
     assert path.centres is None and path.reason == "no club specification"
     path = fp.model_face_path(object(), q, t, {"bodies": []})
-    assert path.centres is None and "face centre not placed" in path.reason
+    assert path.centres is None
+    assert path.reason is not None and "face centre not placed" in path.reason
 
 
 def test_capture_face_path_needs_the_calibrated_triad() -> None:
@@ -202,10 +205,38 @@ def test_dynamics_receipt_accepts_the_speed_block() -> None:
 
 
 # ------------------------------------------ fixture parity (GCV-20, #11767)
-SPEC_DIR = ROOT / "docs/development/full_body_models"
 FIXTURES = ROOT / "tests/fixtures/club_face"
 CAPTURES = {"A": ("driver", "driver"), "B": ("iron7", "iron")}
 FIXTURE_DT_S = 0.002
+
+
+@pytest.mark.parametrize("club, expected", [("driver", 50.02), ("iron7", 40.20)])
+def test_fixture_diagnostic_keeps_the_historical_model_and_speed(
+    club: str, expected: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The saved FD coordinates replay without loading any capture."""
+    from scripts import diagnose_clubhead_speed as diagnostic
+
+    monkeypatch.setattr(diagnostic, "_capture_rows", lambda *args: [])
+    _, rows = diagnostic.fixture_series(club)
+    label, time, centres = rows[0]
+    assert label == "FD fixture, face centre"
+    block = fp.speed_series(fp.FacePath(time, centres))
+    assert block["impact_speed_mps"] == pytest.approx(expected, abs=0.01)
+
+
+def test_fixture_diagnostic_rejects_a_model_with_a_different_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import diagnose_clubhead_speed as diagnostic
+
+    (tmp_path / "spec_iron7.json").write_bytes(b"{}")
+    (tmp_path / "provenance.json").write_bytes(
+        (FIXTURES / "provenance.json").read_bytes()
+    )
+    monkeypatch.setattr(diagnostic, "FIXTURES", tmp_path)
+    with pytest.raises(ValueError, match="SHA-256"):
+        diagnostic.fixture_series("iron7")
 
 
 @functools.cache
@@ -219,7 +250,7 @@ def _parity_block(club: str, capture_name: str) -> dict:
         load_tour_capture,
     )
 
-    spec_bytes = (SPEC_DIR / f"full_body_spec_anthro_{club}.json").read_bytes()
+    spec_bytes = (FIXTURES / f"spec_{club}.json").read_bytes()
     spec = json.loads(spec_bytes)
     poses = json.loads((FIXTURES / "address_poses.json").read_text(encoding="utf-8"))
     order = poses["poses"][club]["coordinate_order"]
@@ -229,6 +260,10 @@ def _parity_block(club: str, capture_name: str) -> dict:
     kin = MujocoFrameKinematics(spec_bytes, order)
     t_model = np.arange(len(q)) * FIXTURE_DT_S
     provenance = json.loads((FIXTURES / "provenance.json").read_text("utf-8"))
+    assert (
+        hashlib.sha256(spec_bytes).hexdigest()
+        == provenance["clubs"][club]["spec_sha256"]
+    )
     offsets = provenance["clubs"][club]["capture_triad_offsets_m"]
     try:
         capture = load_tour_capture(capture_path(capture_name)).subset(tuple(offsets))
@@ -292,12 +327,14 @@ def test_diagnostic_table_reports_a_missed_ball_as_its_closest_approach() -> Non
 
     t = np.arange(0.0, 1.6, 1e-3)
     capture = _face_path(t, 1.0).centres
-    lifted = _face_path(t, 0.97).centres.copy()
+    model = _face_path(t, 0.97).centres
+    assert capture is not None and model is not None
+    lifted = model.copy()
     lifted[1:, 2] += 0.3
     records = decomposition(
         [
             ("capture, face centre", t, capture),
-            ("model, face centre", t, _face_path(t, 0.97).centres),
+            ("model, face centre", t, model),
             ("model, lifted", t, lifted),
         ]
     )

@@ -66,3 +66,91 @@ Run the synthetic face checks with
 With all coordinates zero except lead wrist X and Y inputs of 0.12 and
 −0.18 rad, the rendered normal must agree with the current model's world
 clubface vector within 1°. This checks mesh alignment, not swing tracking.
+
+## Current Main Regeneration and Historical Replay
+
+PR #18515 was regenerated with `main` at
+`3c756c8cbd11c1fad1d371ecde8804b46bdc7cf9` merged into its existing branch.
+The initial local run reproduced all seven merge-group failures: four iron
+receipt provenance assertions, the iron7 de Leva round-trip, the synthetic
+M1 source-model digest, and the historical B impact-speed pin.
+
+Per Barb's ruling, the historical B coordinates keep the fitted frames in
+`tests/fixtures/club_face/spec_iron7.json`, verified against their existing
+provenance digest. The speed test and the diagnostic now replay that same
+model. The 40.20 m/s pin, its 0.01 m/s tolerance, and every acceptance limit
+are unchanged. The owner-selected mirrored grip remains the default for new
+7-iron work. Follow-up #18555 owns subsequent qualification.
+
+The de Leva reconstruction restores the CM-origin provenance note last,
+matching the builder's append order; its reconstructed solids and every
+non-provenance field match the prior selected-grip document exactly. The
+reference overlays, OpenSim XML/receipt, club mesh assets and inventory pins
+were regenerated from this document. The synthetic M1 export was rebuilt
+from the current driver reference with the synthetic input in
+`test_reduction._synthetic`; only its source-model SHA-256 changed.
+
+Ground-support regeneration against the selected-grip parent is attempted
+with the unchanged canonical nominal and static-seed/ZMP commands. The
+nominal run reaches dynamics setup but fails the existing legal-tee
+contract: its address ball needs a +104.4 mm tee, above the 101.6 mm ceiling.
+No valid nominal receipt is produced. The historical nominal receipt is
+not re-hashed or relabelled as a result for the new grip; its two provenance
+checks remain blocking.
+
+The static-seed/ZMP run completes and emits the actual receipt and final
+scaled model in `ground_support/anthro_iron_seeds_zmp_grip13757/`. The current
+calibrated provenance checks now validate that run against the current base.
+Its acceptance block is **REJECTED**: address / IK / tracked dynamics RMS are
+77.89 / 161.86 / 3000.58 mm, and whole-marker error exceeds the unchanged
+95 mm limit. Closure is 228.88 mm against the unchanged 5 mm limit.
+This is rejected tracking evidence, never a qualified replacement for the
+old fitted-grip accuracy. Both older receipt directories and existing
+handoff citations are preserved.
+Follow-up #18555 remains the existing qualification work item.
+The regeneration record beside this note contains the commands, runtime,
+source and output-model digests, and outcomes without capture samples.
+
+Regeneration uses Python 3.12.10, NumPy 2.4.4, SciPy 1.17.1 and MuJoCo 3.8.0
+on Windows, with one BLAS/OpenMP thread. The prior Linux solver stack was
+not reproduced, so numerical changes include runtime sensitivity. The
+physics/calibration/IK/dynamics stages run normally; only the diagnostic GIF
+renderer raises `ImportError` to skip rendering on the headless host.
+No private capture registry or owner recording is used or published.
+These are software provenance and replay checks, not native OpenSim,
+physical-dynamics or capture-qualification acceptance.
+
+### Reproduce the Regeneration Attempts
+
+[The Regeneration Record](iron7_regeneration_18515.json) pins the source,
+runtime, final models and unchanged limits. Set `FLEET_TASK_SCRATCH` to the
+owner-required task directory, then run this with the pinned Tools source on
+`PYTHONPATH` and the runtime above. Keep all run outputs in that directory.
+
+```python
+import os
+from pathlib import Path
+from src.shared.python.motion_matching.pipeline import cli
+
+scratch = Path(os.environ["FLEET_TASK_SCRATCH"])
+
+def skip_diagnostic_gifs(*args, **kwargs):
+    raise ImportError("diagnostic rendering disabled for headless regeneration")
+
+cli.render_playback = skip_diagnostic_gifs
+common = ["--spec", "docs/development/full_body_models/full_body_spec_anthro_iron7.json",
+          "--skip-hip-calibration", "--capture", "iron"]
+for name, flags in [
+    ("anthro_iron", []),
+    ("anthro_iron_seeds_zmp", ["--static-seeds", "--zmp-filter", "--fix-club-markers"]),
+]:
+    try:
+        cli.run_pipeline(cli.build_parser().parse_args(
+            common + flags + ["--out", str(scratch / name)]))
+    except ValueError as exc:
+        print(f"{name}: {exc}")
+```
+
+The nominal failure is recorded, not suppressed as a successful run. Only the
+calibrated JSON receipt and its final scaled model are retained in Git; no
+raw trajectory, dynamics record, capture, playback or private path is added.

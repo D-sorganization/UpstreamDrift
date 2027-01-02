@@ -122,6 +122,16 @@
       "relative_path": "docs/development/full_body_models/evidence/ground_support/anthro_iron_seeds_zmp/full_body_spec_hipcal_scaled.json"
     },
     {
+      "relative_path": "docs/development/full_body_models/evidence/ground_support/anthro_iron_seeds_zmp_grip13757/full_body_spec_hipcal_scaled.json",
+      "raw_sha256": "e70e6c937a55aebc3f37154e9bcef9fe8af06ce2f95c7c3dfcaae6d88c43b7ce",
+      "canonical_sha256": "4a7f26afc2d043a77745c72f228d26587035ba4a89e244c2e5852801c1430aa8",
+      "byte_size": 87014,
+      "hand_visual_backend": "capsule",
+      "body_visual_backend": "loft",
+      "has_skinned_wrists": false,
+      "category": "hipcal_evidence"
+    },
+    {
       "body_visual_backend": "loft",
       "byte_size": 55692,
       "canonical_sha256": "d052b268bdbae1b5efd532e1ddb90a3d190f4aa121d18cc446a39afe1e63e120",
@@ -214,11 +224,11 @@
     {
       "body_visual_backend": "loft",
       "byte_size": 56959,
-      "canonical_sha256": "23f2b995041eeff63841a179b3aaab34be62c53c82076decdc37e8e927ddeed4",
+      "canonical_sha256": "715a5c4cf243b3926864a5cff5112a30a692f9f23bd0cf36ab2835f48e35b52b",
       "category": "reference_spec",
       "hand_visual_backend": "capsule",
       "has_skinned_wrists": false,
-      "raw_sha256": "1817358a36f1e4e8a531e8dd63463bdccff7035d0e89ab39535e3e3963f011bc",
+      "raw_sha256": "0bde9a4239f4af710d5f9f0063a97a549fb12b74d5abfb53a9bd35d4976aadf9",
       "relative_path": "docs/development/full_body_models/full_body_spec_anthro_iron7.json"
     },
     {
@@ -325,6 +335,7 @@
     "docs/development/full_body_models/evidence/ground_support/anthro_iron/full_body_spec_hipcal_scaled.json",
     "docs/development/full_body_models/evidence/ground_support/anthro_iron_pre_osv6/full_body_spec_hipcal_scaled.json",
     "docs/development/full_body_models/evidence/ground_support/anthro_iron_seeds_zmp/full_body_spec_hipcal_scaled.json",
+    "docs/development/full_body_models/evidence/ground_support/anthro_iron_seeds_zmp_grip13757/full_body_spec_hipcal_scaled.json",
     "docs/development/full_body_models/evidence/ground_support/candidate_anthro/full_body_spec_hipcal.json",
     "docs/development/full_body_models/evidence/ground_support/candidate_anthro/full_body_spec_hipcal_scaled.json",
     "docs/development/full_body_models/evidence/ground_support/full_body_spec_hipcal.json",

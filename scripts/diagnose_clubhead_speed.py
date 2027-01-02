@@ -25,6 +25,7 @@ is written anywhere.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from collections.abc import Iterator, Mapping, Sequence
@@ -35,7 +36,6 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "club_face"
-SPEC_DIR = ROOT / "docs" / "development" / "full_body_models"
 SCALED_SPEC = "full_body_spec_hipcal_scaled.json"
 #: The fixture holds every second sample of the 1 kHz reference.
 FIXTURE_DT_S = 0.002
@@ -118,12 +118,14 @@ def _model_rows(
 
 
 def fixture_series(club: str) -> tuple[str, list[tuple[str, np.ndarray, np.ndarray]]]:
-    """Capture and model series of a committed club-face fixture."""
-    spec_bytes = (SPEC_DIR / f"full_body_spec_anthro_{club}.json").read_bytes()
+    """Replay saved coordinates with their digest-verified fitted model."""
+    spec_bytes = (FIXTURES / f"spec_{club}.json").read_bytes()
+    record = json.loads((FIXTURES / "provenance.json").read_text("utf-8"))
+    if hashlib.sha256(spec_bytes).hexdigest() != record["clubs"][club]["spec_sha256"]:
+        raise ValueError("Fixture model does not match its recorded SHA-256")
     spec = json.loads(spec_bytes)
     poses = json.loads((FIXTURES / "address_poses.json").read_text("utf-8"))
     kin = MujocoFrameKinematics(spec_bytes, poses["poses"][club]["coordinate_order"])
-    record = json.loads((FIXTURES / "provenance.json").read_text("utf-8"))
     offsets = record["clubs"][club]["capture_triad_offsets_m"]
     attachments = {k: ("Clubhead", tuple(v)) for k, v in offsets.items()}
     capture = FIXTURE_CAPTURES[club]
