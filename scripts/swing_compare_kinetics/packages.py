@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from src.shared.python.core.physics_constants import GRAVITY_M_S2
-from src.shared.python.swing_comparison.kinetics_pair import Swing
+from src.shared.python.swing_comparison.kinetics_pair import Swing, sample
 
 Series = Callable[[Swing], np.ndarray]
 LOWER_PARTS = ("pelvis", "lumbar", "thigh", "shank", "talus", "heel", "toes")
@@ -66,7 +66,7 @@ def _integral(x: np.ndarray, swing: Swing) -> np.ndarray:
     """Cumulative trapezoid, zero at the top of the backswing."""
     dt = np.diff(swing.data["t"]).reshape((-1,) + (1,) * (x.ndim - 1))
     total = np.concatenate([np.zeros_like(x[:1]), np.cumsum((x[1:] + x[:-1]) / 2 * dt, 0)])
-    return np.asarray(total - total[int(swing.event("top"))])
+    return np.asarray(total - sample(total, np.array([swing.event("top")])))
 
 
 def _lower(swing: Swing) -> np.ndarray:

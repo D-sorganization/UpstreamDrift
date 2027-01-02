@@ -7,8 +7,17 @@ import numpy as np
 import pytest
 
 from scripts.swing_compare_kinetics import __main__ as cli
-from scripts.swing_compare_kinetics.packages import PACKAGES, upper_lower_momentum
-from src.shared.python.swing_comparison.kinetics_pair import REQUIRED, Swing, align
+from scripts.swing_compare_kinetics.packages import (
+    PACKAGES,
+    _integral,
+    upper_lower_momentum,
+)
+from src.shared.python.swing_comparison.kinetics_pair import (
+    REQUIRED,
+    Swing,
+    align,
+    sample,
+)
 
 pytestmark = pytest.mark.unit
 BODIES = ["pelvis", "lumbar_trunk", "thorax", "l_upper_arm", "l_thigh", "hands_grip"]
@@ -38,6 +47,7 @@ def synthetic(frames: int = 60, rate: float = 100.0) -> dict[str, np.ndarray]:
         "body_parent": np.array([-1, 0, 1, 2, 0, 3]), "body_mass": np.full(6, 5.0),
         "body_inertia": np.tile(np.eye(3), (frames, 6, 1, 1)),
         "joint_power": track(len(JOINTS))[..., 0],
+        "fit_residual_F": np.zeros((frames, 3)),
     }
     return out
 
@@ -84,12 +94,29 @@ def test_residual_over_limit_is_flagged_per_frame() -> None:
     flagged = Swing(arrays, "A", 1.8).over_limit()
     assert flagged.sum() == 20 and not flagged[:40].any()
     assert not Swing(synthetic(), "A", 1.8).over_limit().any()
+    arrays["fit_residual_F"][0, 0] = np.nan
+    with pytest.raises(ValueError, match="residual"):
+        Swing(arrays, "A", 1.8).over_limit()
+
+
+def test_integral_is_zero_at_a_fractional_top() -> None:
+    arrays = synthetic()
+    arrays["grip_F"] = np.tile([1.0, 0.0, 0.0], (60, 1))
+    swing = Swing(arrays, "A", 1.8)
+    top = swing.event("top")
+    assert top % 1 == pytest.approx(0.6)
+    channel = next(p for p in PACKAGES if p.key == "K04").channels[2]
+    impulse = channel.values(swing)
+    # Channel is a magnitude: 0.6 of a 10 ms step before top, 0.4 after.
+    np.testing.assert_allclose(impulse[[23, 24]], [0.006, 0.004])
+    signed = _integral(arrays["grip_F"], swing)
+    assert sample(signed, np.array([top]))[0, 0] == pytest.approx(0.0)
 
 
 def test_cli_builds_video_and_tables(tmp_path: Path) -> None:
     pytest.importorskip("imageio_ffmpeg")
     loads = {"fit_residual_F": np.full((60, 3), 99.0)}
-    np.savez(tmp_path / "a.npz", **synthetic(), **loads)
+    np.savez(tmp_path / "a.npz", **(synthetic() | loads))
     np.savez(tmp_path / "b.npz", **synthetic(80, 120.0))
     out = tmp_path / "out"
     argv = [str(tmp_path / "a.npz"), str(tmp_path / "b.npz"), "--out", str(out)]

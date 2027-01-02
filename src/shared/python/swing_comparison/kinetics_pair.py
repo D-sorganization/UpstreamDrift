@@ -14,7 +14,7 @@ REQUIRED = (  # noqa: SIM905 - one readable field list
     "body_mass body_inertia body_pos body_com body_vcom body_omega joint_names "
     "joint_pos joint_F joint_M joint_power sys_com sys_vcom hands_pos hands_vel "
     "face_pos face_vel grip_omega grip_F grip_M grip_F_ztcf grip_M_ztcf grip_F_zvcf "
-    "grip_M_zvcf grf_F grf_M_com"
+    "grip_M_zvcf grf_F grf_M_com fit_residual_F"
 ).split()
 
 
@@ -42,10 +42,14 @@ class Swing:
         return float(self.data["total_mass"])
 
     def over_limit(self, limit_n: float = 50.0) -> np.ndarray:
-        """1.0 on frames whose stored pelvis force residual exceeds the limit."""
-        residual = self.data.get("fit_residual_F")
-        if residual is None:
-            return np.zeros(len(self.data["t"]))
+        """1.0 on frames whose stored pelvis force residual exceeds the limit.
+
+        Raises ``ValueError`` unless every frame has a finite residual vector, so
+        absent evidence is never shown as unflagged.
+        """
+        residual = np.asarray(self.data["fit_residual_F"], dtype=float)
+        if residual.shape != (len(self.data["t"]), 3) or not np.isfinite(residual).all():
+            raise ValueError(f"{self.label}: pelvis force residual must be finite (T, 3)")
         return (np.linalg.norm(residual, axis=1) > limit_n).astype(float)
 
     def event(self, name: str) -> float:
@@ -59,6 +63,22 @@ class Swing:
         return np.asarray(self.data[field][:, names.index(name)])
 
 
+def _knots(swing: Swing) -> list[float]:
+    """Event frames of one swing, after checking its time, events and cutoff."""
+    t = np.asarray(swing.data["t"], dtype=float)
+    if t.ndim != 1 or not np.isfinite(t).all() or not (np.diff(t) > 0).all():
+        raise ValueError(f"{swing.label}: time must be finite and increasing")
+    knots = [swing.event(name) for name in ALIGN_EVENTS]
+    inside = all(0 <= knot <= len(t) - 1 for knot in knots)  # rejects NaN
+    if not inside or not (np.diff(knots) > 0).all():
+        raise ValueError(f"{swing.label}: events must be in range and in order")
+    cutoff = float(swing.data["last_trusted"])
+    if not knots[0] < cutoff <= len(t) - 1:  # rejects NaN and an empty interval
+        raise ValueError(f"{swing.label}: last_trusted must follow address in range")
+    swing.over_limit()  # residual evidence must exist before anything is written
+    return knots
+
+
 def align(a: Swing, b: Swing, samples: int) -> tuple[np.ndarray, ...]:
     """Matched fractional frames for both swings, on the reference's clock.
 
@@ -67,8 +87,7 @@ def align(a: Swing, b: Swing, samples: int) -> tuple[np.ndarray, ...]:
     """
     if samples < 2:
         raise ValueError("samples must be at least 2")
-    knots_a = [a.event(name) for name in ALIGN_EVENTS]
-    knots_b = [b.event(name) for name in ALIGN_EVENTS]
+    knots_a, knots_b = _knots(a), _knots(b)
     times = np.interp(knots_b, np.arange(len(b.data["t"])), b.data["t"])
     end = min(
         np.interp(float(s.data["last_trusted"]), knots, times)
