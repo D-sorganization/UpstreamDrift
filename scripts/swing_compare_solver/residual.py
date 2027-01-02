@@ -7,7 +7,7 @@ Accepted only if it reproduces the stored peak and joint torques. usage: residua
 import sys, json, time
 import numpy as np
 def main(out,key):
-    from common import OUT, InputBundle
+    """Write residual_raw_<key>.npz, or raise ValueError on a mismatch."""; from common import OUT, InputBundle
     from src.shared.python.motion_matching import kinetic_match as km
     t0=time.time(); keep={}; b=InputBundle.load(OUT/(key+'_g.npz')); f=InputBundle.load(OUT/(key+'_fin.npz')); rec=json.load(open(OUT/(key+'_fin.kinetic_receipt.json'))); s=km.KineticMatchSettings(**{k:(tuple(v) if isinstance(v,list) else v) for k,v in rec['settings'].items()})
     def allocate(*a): keep['r']=km._allocate(*a); return keep['r']

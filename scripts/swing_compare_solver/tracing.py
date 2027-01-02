@@ -24,8 +24,8 @@ def flows(z):
     inn={'l_forearm':('Lead elbow',z['joint_power'][:,J.index('l_forearm_rotation')]),'r_forearm':('Trail elbow',z['joint_power'][:,J.index('r_forearm_rotation')])}
     for s in 'lr': inn[s+'_foot']=(('Lead' if s=='l' else 'Trail')+' ankle',z['joint_power'][:,J.index(s+'_subtalar')]+z['joint_power'][:,J.index(s+'_mtp')])
     k=list(z['foot_names']); ex={'r_foot':('Feet and grip slip',z['foot_power'][:,k.index('r_heel')]),'l_foot':('Feet and grip slip',z['foot_power'][:,k.index('l_heel')])}; return o,inn,ex,slip
-def vpt(z,p): return z['hands_vel']+np.cross(z['grip_omega'],p-z['hands_pos'])
-def energies(z): return z['seg_KE_trans']+z['seg_KE_rot']+z['seg_PE']+z['seg_SE']
+def vpt(z,p): """Rigid-body velocity of grip point p."""; return z['hands_vel']+np.cross(z['grip_omega'],p-z['hands_pos'])
+def energies(z): """Energy pool of every segment."""; return z['seg_KE_trans']+z['seg_KE_rot']+z['seg_PE']+z['seg_SE']
 def balance(z):
     """dE/dt of every segment minus the sum of its flows, W (T,19)."""
     o,inn,ex,slip=flows(z); P=np.zeros((len(z['t']),len(S)))
@@ -35,7 +35,7 @@ def balance(z):
     P[:,S.index('r_forearm')]+=slip; P[:,-1]-=z['club_damping_loss']; return P
 def trace(z,a,b,sub=20):
     """Composition of every segment from frame a to b -> C (n frames, segment, label) in J and pools E."""
-    o,inn,ex,slip=flows(z); E=energies(z)[a:b+1].copy(); G=9.80665; pe=z['seg_PE'][a:b+1]; E-=pe.min(0); nS,nL=len(S),len(LAB); C=np.zeros((b-a+1,nS,nL)); C[0,:,0]=E[0]; dt=1/float(z['rate'])/sub; made=np.zeros((b-a+1,nL)); lost=np.zeros((b-a+1,nL)); ix=lambda s:S.index(s); acc=np.zeros(nL); al=np.zeros(nL); X=C[0].copy()
+    o,inn,ex,slip=flows(z); E=energies(z)[a:b+1].copy(); from scipy.constants import g as G; pe=z['seg_PE'][a:b+1]; E-=pe.min(0); nS,nL=len(S),len(LAB); C=np.zeros((b-a+1,nS,nL)); C[0,:,0]=E[0]; dt=1/float(z['rate'])/sub; made=np.zeros((b-a+1,nL)); lost=np.zeros((b-a+1,nL)); ix=lambda s:S.index(s); acc=np.zeros(nL); al=np.zeros(nL); X=C[0].copy()
     src=[(ix(s),LAB.index(l),x) for q in (inn,ex) for s,(l,x) in q.items()]+[(ix('r_forearm'),LAB.index('Feet and grip slip'),slip),(nS-1,LAB.index('Stored at top'),-z['club_damping_loss'])]
     for f in range(b-a):
         for q in range(sub):

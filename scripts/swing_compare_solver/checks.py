@@ -9,8 +9,8 @@ def entry(err,ref,unit):
     """One closure result: absolute error, its scale and the ratio (None for a zero scale)."""
     return dict(error=float(err),reference=float(ref),percent=float(100*err/ref) if ref else None,unit=unit)
 def main(path):
-    from scipy.integrate import cumulative_simpson
-    path=Path(path); z=dict(np.load(path)); r=float(z['rate']); I=int(z['last_pre_impact']); Tr=int(z['last_trusted']); A,TP=int(z['ev_frames'][0]),int(z['ev_frames'][1]); w=slice(A,Tr+1); o={}; dot=lambda a,b:(a*b).sum(-1); G=9.80665
+    """Write checks.json beside the dynamics file at path and print it."""; from scipy.integrate import cumulative_simpson
+    path=Path(path); z=dict(np.load(path)); r=float(z['rate']); I=int(z['last_pre_impact']); Tr=int(z['last_trusted']); A,TP=int(z['ev_frames'][0]),int(z['ev_frames'][1]); w=slice(A,Tr+1); o={}; dot=lambda a,b:(a*b).sum(-1); from scipy.constants import g as G
     def put(n,err,ref,u): o[n]=entry(err,ref,u)
     ig=lambda x,a,b:cumulative_simpson(x[a:b+1],dx=1/r,axis=0,initial=0)
     def balance(n,E,P):

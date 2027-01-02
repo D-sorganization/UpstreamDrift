@@ -18,17 +18,17 @@ The fit toolkit (core_i, metrics2_i, shaftode, tlo) is local only; put it on PYT
 import sys, json
 from pathlib import Path
 import numpy as np
-from scipy.interpolate import make_interp_spline
-G=9.80665; gv=np.array([0,0,-G])
+from scipy.constants import g as G
+from scipy.interpolate import make_interp_spline; gv=np.array([0,0,-G])
 BODY=['pelvis','lumbar_trunk','thorax','head','l_scapula','l_upper_arm','l_elbow_forearm','l_forearm','hands_grip','shaft_1','shaft_2','shaft_3','shaft_4_head','r_scapula','r_upper_arm','r_elbow_forearm','r_forearm','r_wrist_link','r_thigh','r_shank','r_talus','r_heel','r_toes','l_thigh','l_shank','l_talus','l_heel','l_toes']
 JNT=['root','lumbar','thoracic','neck','l_scapular','l_shoulder','l_elbow','l_forearm_rotation','l_wrist','shaft_bend_1','shaft_bend_2','shaft_bend_3','shaft_bend_4','r_scapular','r_shoulder','r_elbow','r_forearm_rotation','r_wrist','r_hip','r_knee','r_ankle','r_subtalar','r_mtp','l_hip','l_knee','l_ankle','l_subtalar','l_mtp']
 SEG={'pelvis':[0],'lumbar_trunk':[1],'thorax':[2],'head':[3],'l_scapula':[4],'l_upper_arm':[5],'l_forearm':[6,7],'r_scapula':[13],'r_upper_arm':[14],'r_forearm':[15,16,17],'r_thigh':[18],'r_shank':[19],'r_foot':[20,21,22],'l_thigh':[23],'l_shank':[24],'l_foot':[25,26,27]}
 CASES=('total','ztcf','zvcf','zvbl')
 def q2R(q):
-    import mujoco
+    """Return the 3x3 rotation matrix of quaternion q."""; import mujoco
     R=np.zeros(9); mujoco.mju_quat2Mat(R,np.array(q,float)); return R.reshape(3,3)
 def kinematics(s,key,fc=20.):
-    import metrics2_i as mt, shaftode as so
+    """Return filtered q, its derivatives v and a, extra data and the rate."""; import metrics2_i as mt, shaftode as so
     R=mt.analyse(key); I,rate=R['e']['impact'],R['rate']; Q=mt.splitq(s.q,rate,I,fc); K=so.Club(s.spec); H,X=K.handle(Q[:I]); B,Bv=K.respond(H,X,rate); V=np.zeros_like(Q); A=np.zeros_like(Q); T=len(Q)
     for w in (slice(0,I),slice(I,T)): f=make_interp_spline(np.arange(T)[w]/rate,Q[w],k=5); t=np.arange(T)[w]/rate; V[w]=f(t,1); A[w]=f(t,2)
     Q[:I,K.cols]=B; V[:I,K.cols]=Bv; return Q[:,s.take],V[:,s.take],A[:,s.take],I,rate
@@ -104,7 +104,7 @@ def frame(M,q,v,a):
     # face centre and clubhead for convenience
     y=g.world(g.tip,g.face); J,_=g.jac(g.tip,y); o['face']=y; o['face_v']=J[:3]@v; return o
 def main(out,key,scene,fit_dir):
-    import core_i as C, tlo
+    """Write <key>_dynamics.npz into out from the fitted swing."""; import core_i as C, tlo
     scene,fits=Path(scene),Path(fit_dir)
     g=C.Golfer(key); M=Model(g); M.Rn,M.tn=M.fit_native(); Q,V,A,I,rate=kinematics(g,key); T=len(Q); O=np.load(scene/f'mesh_{key}.npz')['O']; ev=json.loads((scene/'events.json').read_text())[key]; L=[]
     for i in range(T): g.co=dict(zip(g.names,Q[i])); L.append(frame(M,Q[i],V[i],A[i]))
