@@ -287,3 +287,67 @@ def test_markerless_landmarks_do_not_observe_the_wrist_angles() -> None:
     columns = [i for i, n in enumerate(model.dof_names) if "_wrist." in n]
     assert len(columns) == 4
     assert np.abs(jacobian[:, :, columns]).max() < 1e-9
+
+
+@pytest.mark.parametrize("side", ["L", "R"])
+def test_swing_readout_refuses_roll_at_either_wrist(side: str) -> None:
+    from src.shared.python.anatomical_angles.swing_wrist_readout import (
+        swing_wrist_readout,
+    )
+
+    document, _ = _load(SPECS[0])
+    spec = json.loads(json.dumps(document))
+    native = json.loads(NATIVE.read_text(encoding="utf-8"))
+    axis = f"{side}WInputX"
+    _joint(spec, axis)["primitives"] = _joint(native, axis)["primitives"]
+    with pytest.raises(ValueError, match=f"{side}WInputY.*forearm roll"):
+        swing_wrist_readout(spec, np.zeros((1, len(spec["coordinate_order"]))))
+
+
+@pytest.mark.parametrize("name", SPECS)
+def test_compiled_bilateral_contract_and_bundle_fk(name: str) -> None:
+    from src.shared.python.anatomical_angles.swing_wrist_readout import (
+        swing_wrist_readout,
+    )
+
+    spec, model = _load(name)
+    steps = np.vstack((np.zeros(4), 30 * np.eye(4), -30 * np.eye(4)))
+    poses = [
+        {
+            side + key: value
+            for side in "LR"
+            for key, value in zip(
+                ("EInput", "FInput", "WInputX", "WInputY"), step, strict=True
+            )
+        }
+        for step in steps
+    ]
+    frames = [_rotations(model, pose) for pose in poses]
+    q = np.deg2rad(
+        [[pose.get(k, 0) for k in spec["coordinate_order"]] for pose in poses]
+    )
+    readout = swing_wrist_readout(spec, q)
+    for arm in (readout.lead, readout.trail):
+        cal = fb.calibrate_neutral(
+            arm.side, frames[0], pelvis_rotation=frames[0]["LowerTorso"]
+        )
+        result = fb.full_body_v1_wrist_forearm(
+            cal,
+            {k: np.stack([frame[k] for frame in frames]) for k in frames[0]},
+            receipt_path="synthetic",
+        )
+        actual = np.column_stack(
+            (
+                np.rad2deg(result.forearm.flexion_rad),
+                result.forearm.pronation_deg,
+                result.wrist.ulnar_deviation_deg,
+                result.wrist.flexion_deg,
+            )
+        )
+        np.testing.assert_allclose(actual, -steps, atol=0.5)
+        np.testing.assert_allclose(result.wrist.axial_rotation_deg, 0, atol=0.5)
+        np.testing.assert_allclose(
+            actual[:, 1:],
+            np.column_stack((arm.pronation_deg, arm.ulnar_deg, arm.flexion_deg)),
+            atol=1e-6,
+        )

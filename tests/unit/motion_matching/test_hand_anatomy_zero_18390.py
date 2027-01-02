@@ -191,3 +191,26 @@ def test_the_real_seated_pair_has_a_left_lead_and_a_right_trail() -> None:
     out = haz.zero_wrists_on_hand_anatomy(shw.apply_skinned_hand_wrists(spec))
     for angles in haz.seated_wrist_angles_rad(out, _pose(out)).values():
         np.testing.assert_allclose(angles, 0.0, atol=1e-9)
+
+
+def test_readout_uses_seated_anatomy_without_reposing_saved_frames(document):
+    from src.shared.python.anatomical_angles.swing_wrist_readout import (
+        swing_wrist_readout,
+    )
+
+    q = np.vstack(
+        (_pose(document), _pose(document, LFInput=30, RWInputX=15, LWInputY=20))
+    )
+    original = copy.deepcopy(document)
+    before = q.copy()
+    expected = haz.seated_wrist_angles_rad(document, q)
+    readout = swing_wrist_readout(document, q)
+    for arm in (readout.lead, readout.trail):
+        np.testing.assert_allclose(
+            np.column_stack((arm.flexion_deg, arm.ulnar_deg)),
+            np.rad2deg(expected[arm.role][:, :2]),
+            atol=1e-6,
+        )
+    assert document == original
+    np.testing.assert_array_equal(q, before)
+    np.testing.assert_allclose(readout.lead.pronation_deg, [0, -30], atol=1e-6)

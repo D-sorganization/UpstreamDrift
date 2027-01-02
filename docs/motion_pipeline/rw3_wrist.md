@@ -215,10 +215,37 @@ Axial wrist rotation cannot establish forearm pronation. Common rotation
 of both frames cancels.
 
 Flag hinge distance from C above 10 mm independently of the angles.
-For a screening flag compare flexion and negative ulnar deviation against
-the first two independent #17982 bounds. Undefined flexion also flags.
+Screen flexion and negative ulnar deviation (radial positive, radians)
+against both independent #17982 bounds and the coupled ellipse from
+`wrist_rom.evaluate_rom`. Its dimensionless `coupled_q` above one sets
+`range_flag` even inside the axis box. For example, 60 degrees flexion
+and 15 degrees radial give 1.4625. The score uses only these two angles.
+The third column placeholder never supplies a pronation observation.
+Undefined flexion sets the flag and leaves the score absent.
 No angle is changed. These engineering targets do not establish measured
 anatomy or validate a fit. The synthetic tests require neutral within
 1 degree, isolated 30 degree motions with error and cross-talk below
 0.5 degrees, bilateral symmetry and invariance under common forearm roll.
 Run `python -m pytest tests/unit/anatomical_angles/test_landmark_wrist.py`.
+
+## Anatomical Neutral in Swing Bundles
+
+Express the unit wrist-to-elbow vector in the joint base and reject an
+absolute projection above 1e-6 on either hinge at neutral (numerical
+orthogonality check). The native Ry roll fails this test. No saved axes change.
+
+For skinned hands, calibrate on a copy with the middle metacarpal aligned
+along the forearm and thumb side toward elbow flexion, using
+`zero_wrists_on_hand_anatomy` (#18437). Use the original spec and original
+radians for every posed frame. Calibrating against the original zero hid a
+synthetic grip offset at zero coordinates. Other supported models retain
+the declared HRG-00 thumb-up reference. See the
+[Wrist and Forearm Frame Map](wrist_frame_map.md) for the chain.
+The humerus-to-forearm ISB ZXY first and third angles give elbow flexion
+and pronation. Radius-to-hand ZXY gives flexion then ulnar deviation.
+Left-side second and third signs reverse. These estimates are inferred
+and depend on the grip. They do not qualify observed bone motion,
+grip closure or forward dynamics.
+
+Reproduce the bilateral compiled-model and seated-hand checks with
+`python -m pytest tests/unit/motion_matching/test_wrist_frame_audit_18293.py tests/unit/motion_matching/test_hand_anatomy_zero_18390.py`.
