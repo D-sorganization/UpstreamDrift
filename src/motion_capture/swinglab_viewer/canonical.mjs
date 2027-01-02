@@ -59,19 +59,20 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
     const c=new THREE.Color();
     for(let i=0;i<side.length;i++){
       const sign=side[i]||(/_lead_hand|_cuff_l|_l$/.test(name)?1:/_trail_hand|_cuff_r|_r$/.test(name)?-1:0);
-      c.setHex(mode==='layers'?(sign||accessory?0xffb358:0x53dac8):
-        mode==='sides'&&sign?(sign>0?0x6084a0:0xb67860):0xffffff);
+      c.setHex(mode==='sides'&&sign?(sign>0?0x6084a0:0xb67860):0xffffff);
       colors.setXYZ(i,c.r,c.g,c.b);
     }
     colors.needsUpdate=true;
     mesh.material.color.copy(mode?new THREE.Color(0xffffff):original);
   });
-  return (world,club,part)=>{
+  const hand=name.match(/_(lead|trail)_hand$/)?.[1];
+  return (world,club,part,settings)=>{
+
     g.setDrawRange(part==='arms'?bodyFaces.length:0,part==='arms'?arms.length:part==='body'?bodyFaces.length:Infinity);
     mesh.visible=club||!/_shaft|_grip|_10_head/.test(name);
     if(parts[0].ids) pos.array.fill(0);
     for(const {body,local,ids,w} of parts){
-      const mat=new M().fromArray(world[body]).multiply(local);
+      const mat=(hand?gripRig.handMatrix(world,hand,settings):new M().fromArray(world.bodies[body])).multiply(local);
       if(!ids){mesh.matrix.copy(mat);mesh.matrixWorldNeedsUpdate=true;return;}
       const v=new V();
       ids.forEach((id,i)=>{
@@ -84,32 +85,46 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
 });
   const paint=mode=>painters.forEach(fn=>fn(mode));
   paint(null);
-  if(reference)figure.children.forEach(({material})=>{
-    material.color.setHex(0xb46289); material.transparent=true; material.depthWrite=false; material.opacity=.42;
-  });
+
+  const nativeGrip=defaultGrip();
+  let cachedSettings;
+  function solve(points,i,settings){
+    if(cachedSettings!==settings){cache.clear();cachedSettings=settings;}
+    const frame=fitTargets(points,i);
+    const key=points===source?i:JSON.stringify(frame);
+    let fit=cache.get(key);
+    if(!fit){
+      const prior=typeof key==='number'&&cache.get(i-1);
+      fit=fitGripFrame(frame,basis.normalize,prior?.neutralPose||seed,prior?4:24,hasClub,settings);
+      if(cache.size>=2048)cache.delete(cache.keys().next().value);
+      cache.set(key,fit);
+    }
+    return {fit,world:gripRig.evaluate(fit.pose,settings)};
+  }
   return {object,figure,
+    faceAt(i,settings=gripSettings){
+      if(!basis||!hasClub||!Number.isInteger(i))return null;
+      const {world}=solve(source,i,settings);
+      const normal=w=>vec(faceAxis).transformDirection(new M().fromArray(w.frames.Clubhead)).toArray();
+      const target=vec(swing.axes?.target||[1,0,0]).transformDirection(basis.toDisplay.clone().invert()).toArray();
+
+      return {angle:faceAngle(normal(world),target),
+        roll:squareClub(normal(world),gripRig.shaftDirection(world),target)};
+    },
     show(i){
       figure.visible=Boolean(basis);
       if(!basis)return 'Markers only · stance unavailable';
       if(reference)for(const {material} of figure.children){
-        material.opacity=splitOn()?1:.46;
+        material.transparent=!splitOn();
+        material.opacity=splitOn()?1:.42;
         material.depthWrite=splitOn();
       }
-      const points=tracks[0].targets;
-      const frame=fitTargets(points,i);
-      const key=points===source?i:JSON.stringify(frame);
-      let fit=cache.get(key);
-      if(!fit){
-        const prior=typeof key==='number'&&cache.get(i-1);
-        fit=fitFrame(frame,basis.normalize,prior?.pose||seed,prior?4:24,hasClub);
-        if(cache.size>=2048)cache.delete(cache.keys().next().value);
-        cache.set(key,fit);
-      }
-      const world=fk(fit.pose).bodies;
-      draw.forEach(fn=>fn(world,fit.club,layered?$('isolate').value:'both'));
+      const settings=reference||!hasClub?nativeGrip:gripSettings;
+      const {fit,world}=solve(tracks[0].targets,i,settings);
+      draw.forEach(fn=>fn(world,fit.club,layered?$('isolate').value:'both',settings));
       return '55 DOF · '+fit.label;
     },
-    layers(distal){layered=Boolean(distal);paint(layered?'layers':null);},
+    layers(distal){layered=Boolean(distal);},
     tint(enabled){paint(enabled?'sides':null);},
     setBackdrop({lighting,fairway}){
       lights.key.intensity=lighting.sunIntensity;

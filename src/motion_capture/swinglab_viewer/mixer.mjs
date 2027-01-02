@@ -18,6 +18,7 @@ function setupMixer() {
     active = true;
     if (!gate.reason) swing.studio.layers(gate.distal);
     document.body.classList.add('mixing');
+    $('mix').ariaExpanded='true';
     for (const object of [guides, swing.centers?.object, targetArrow].filter(Boolean)) {
       suspended.set(object,object.visible);
       object.visible = false;
@@ -31,7 +32,7 @@ function setupMixer() {
     link.disabled = $('isolate').disabled = $('savePose').disabled = Boolean(gate.reason);
     $('mixMethod').textContent = gate.reason ? 'Split unavailable · ' + gate.reason : gate.label;
     reset();
-    fitStage(); resize(); aim('Home');
+    fitStage(); resize();
   }
   function leave() {
     if (!active) return;
@@ -39,11 +40,12 @@ function setupMixer() {
     swing.studio.layers(null);
     swing.studio.tint($('sides').checked);
     document.body.classList.remove('mixing');
+    $('mix').ariaExpanded='false';
     display().forEach((track,i) => Object.assign(track,swing.tracks[i]));
     for (const [object,visible] of suspended) object.visible = visible;
     suspended.clear();
     pickTraces(selected);
-    seek(swing.frame); fitStage(); resize(); aim('Home');
+    seek(swing.frame); fitStage(); resize();
   }
   function draw(frame) {
     if (link.checked) body.value = arms.value = frame;
@@ -64,6 +66,10 @@ function setupMixer() {
       } else Object.assign(display()[i],track);
     }
     pose = {gate,tracks,hidden,isolation:part,frames:[clocks],fps:swing.rate};
+    if(link.checked && part==='both'){
+      display().forEach((track,i)=>Object.assign(track,swing.tracks[i]));
+      return frame;
+    }
     return 0;
   }
   for (const input of [body,arms]) input.oninput = () => {
@@ -74,7 +80,9 @@ function setupMixer() {
   $('resetClocks').onclick = reset;
   $('savePose').onclick = () => downloadBlob(new Blob([JSON.stringify(exportLayerData(pose))],
     {type:'application/json'}),'kinematic-replay.json');
-  $('mix').onclick = enter;
-  $('closeMix').onclick = leave;
+  $('gripPanel').ontoggle = ()=>{
+    refreshGrip();
+    if($('gripPanel').open)$('workspace').scrollTop=$('workspace').scrollHeight;
+  };
   return {enter,leave,draw,get active(){return active;}};
 }

@@ -1,0 +1,71 @@
+---
+title: "SwingLab Grip Adjustments"
+---
+
+## Scope and Provenance
+
+Issue #18533 adds user offsets to the native canonical driver's existing grip.
+These are kinematic adjustments, not grip forces, measured wrist motion, or
+forward-dynamics acceptance. The source is `swinglab_viewer/grip.mjs` and
+`fit.mjs`; native geometry, limits and skin bindings remain the exported model's.
+The calculation is provisional. Scientific publication remains blocked.
+
+## Frames, Units and Parameters
+
+Positions are metres and native generalized coordinates are radians. Controls
+are degrees: each hand offset is in [-30, 30], club axial roll in [-180, 180].
+Zero restores the model's original grip; it does not establish a measured neutral
+grip. Positive hand offset increases the golf clock roll defined by
+`motion_matching/grip_roll.py`, hence rotates the hand negatively about the
+butt-to-head shaft axis. Weak/neutral/strong presets are offsets -15/0/+15 degrees,
+not physiological calibration. Club roll is right-handed about that shaft axis.
+
+## Transforms and Numerical Method
+
+Let S(a) rotate about the exported first shaft link's line (native club frame),
+with angle a in radians. For original lead wrist-to-club transform B and control
+offsets l, r, c, the adjusted club transform is C = B S(c+l). Lead and trail
+visual hand transforms are C S(-l-c) and C S(-r-c). The original lead wrist
+landmark uses the inverse offset. The trail weld endpoint receives S(-r-c)
+before its original site placement. Shaft-line points remain invariant.
+
+First fit the unchanged landmarks with zero offsets. Rotate that fit's face
+normal about its shaft by c, then reuse the bounded damped least-squares fitter
+for the adjusted grip. The existing finite differences, damping, backtracking,
+shaft regularization and exported joint limits remain unchanged. The adjusted
+face residual is a vector difference, avoiding the cross-product residual's
+180-degree ambiguity. Original marker values are never edited. Wrist/forearm
+solutions are adjusted IK estimates; other unobserved channels remain inferred
+or prior-dominated. A finite solution does not prove contact or anatomical fit.
+
+Face azimuth is atan2(target_x normal_y - target_y normal_x,
+target_x normal_x + target_y normal_y), with Z up. A vertical projection is
+undefined. Squaring solves the Rodrigues rotation's horizontal cross component
+and chooses the smallest forward-facing axial turn; unreachable directions
+return unavailable. This is not an impact-event detector.
+
+## Persistence, Validation and Limitations
+
+Versioned settings contain only version, lead, trail and club. Saving validates
+before writing; malformed, non-finite, boolean, unknown-field and out-of-range
+settings fail. Reload restores an exact setting copy; reset returns fresh zeros.
+Reproduction: `node --test tests/unit/motion_capture/swinglab_grip.test.mjs
+tests/unit/motion_capture/swinglab_grip_native.test.mjs` (native test requires
+the optional MuJoCo/scientific dependencies or explicitly supplied synthetic
+assets through `SWINGLAB_GRIP_ASSETS`).
+
+Acceptance tests check shaft-line invariance, independent hand transforms,
+signed face azimuth, square-face solutions, persistence rejection, native
+wrist/forearm changes, exported bounds, a changed face and deterministic reset.
+The Swing and Grip panel reports the fitted face at source address and impact
+guides, including edited pins. The target is display +X unless the inspector
+confirms a target. Transform this direction into the stance frame before
+computing azimuth. Square at Address repeats the axial correction after each
+refit, accepting only smaller absolute residuals for up to six steps. It stops
+within 0.05 degrees or on a stalled fit. A single neutral-shaft correction left
+an 11.8 degree synthetic residual because the fitted shaft moved.
+
+The comparison golfer retains its native grip. Saved offsets contain no
+capture data. These controls change the visualization only. Recorded metrics
+remain unchanged. Visual review, physical calibration and finger contact
+remain unqualified.

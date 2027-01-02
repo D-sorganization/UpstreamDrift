@@ -22,7 +22,7 @@ import { confirmAxes, inspectCapture, rotateAxes, sensorTriad, signedAxes, signe
 
 const $ = (id) => document.getElementById(id);
 const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints';
-const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true, preserveDrawingBuffer: true });
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
 const orbit = { yaw: 0.5, pitch: 0.15, distance: 4, target: new THREE.Vector3() };
 const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020), WARNING = new THREE.Color(0xff5129), GHOST = new THREE.Color(0xff93ca);
@@ -131,11 +131,10 @@ function render() {
   const views = split ? stageViews() : [{ x: 0, y: 0, w, h }];
   viewNames.forEach((label, i) => {
     const subject = i ? ghost : swing;
-    label.hidden = !split && (i===1 || !swing || !mixer.active);
+    label.hidden = !split;
     if (!label.hidden) {
       const tag = subject?.skeleton.clubLabel ?? 'Markers only';
-      const other = !split && ghost && !soloMix() ? ' / Ref · '+ghost.skeleton.clubLabel : '';
-      const caption = (i ? 'Reference' : 'Player A')+' · '+tag+other;
+      const caption = (i ? 'Reference' : 'Player A')+' · '+tag;
       if (label.textContent!==caption) label.textContent=caption;
     }
     if (!label.hidden) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
@@ -222,6 +221,7 @@ function showInspector(frame) {
 
 function clearAxes() {
   swing.axes = null;
+  refreshGrip();
   targetArrow.visible = false;
   $('confirmAxes').disabled = $('upAxis').value[1] === $('targetAxis').value[1] || swing.parsed.duplicateColumns;
   $('confirmAxes').textContent = 'Confirm Axes';
@@ -232,6 +232,7 @@ for (const id of ['upAxis', 'targetAxis']) {
 }
 $('confirmAxes').onclick = () => {
   swing.axes = rotateAxes(confirmAxes($('upAxis').value, $('targetAxis').value), swing.rotation);
+  refreshGrip();
   targetArrow.position.copy(orbit.target);
   targetArrow.setDirection(point.fromArray(swing.axes.target));
   targetArrow.visible = true;
@@ -371,13 +372,13 @@ function updateRotation() {
 }
 
 function show(frame) {
-  if (!swing.replay && !mixer.active) coach.show(frame);
+  if (!swing.replay) coach.show(frame);
   swing.frame = frame;
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = frameDescription(railTrackAt(frame), frame);
   if (swing.replay) layerControls.show(frame);
-  else if (!mixer.active) {
+  else {
     showAngle();
     if ($('inspector').open || frame === 0) showInspector(frame);
     const values = swing.metrics(frame);
@@ -421,7 +422,7 @@ function resize() {
 /** On a narrow window an open side panel takes its own space, so the swing stays in view below it. */
 function fitStage() {
   const apart = window.innerWidth <= 720 && $('views').querySelector('details[open]') && !document.body.classList.contains('compact');
-  const below = $('tools').offsetHeight ? $('tools') : $('bar');
+  const below = $('tools').offsetHeight ? $('tools') : mixer.active ? $('workspace') : $('bar');
   // A hidden panel measures zero, so this is the foot of the panels on screen.
   const top = Math.max(...[...$('views').children].map((panel) => panel.getBoundingClientRect().bottom));
   const end = window.innerHeight - below.getBoundingClientRect().top;
@@ -432,11 +433,10 @@ function fitStage() {
   if (swing?.replay) inset = `${Math.ceil($('layerBanner').getBoundingClientRect().bottom)}px 0 ${Math.ceil(end)}px`;
   if (window.innerWidth > 720 && splitOn() && !document.body.classList.contains('compact')) {
     const box = (element) => element.getBoundingClientRect(), panel = $('views').querySelector('details[open]');
-    const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : 0];
+    const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : Math.max(...[...$('views').querySelectorAll('details')].map(el=>box(el).right))+8];
     inset = sides.map((px) => `${Math.ceil(px)}px`).join(' ');
   }
-  if (document.body.classList.contains('mixing'))
-    inset = Math.ceil($('mixHead').getBoundingClientRect().bottom)+'px 0 '+Math.ceil(innerHeight-$('mixDeck').getBoundingClientRect().top)+'px';
+  if (mixer.active && document.body.classList.contains('compact')) inset='0 0 '+Math.ceil(end)+'px';
   $('stage').style.inset = inset;
 }
 
@@ -665,7 +665,7 @@ function showTraces() {
 function setCompact(on) {
   document.body.classList.toggle('compact', on);
   $('toggle').textContent = on ? 'Controls' : 'Hide controls'; $('toggle').ariaExpanded = String(!on);
-  if (swing) drawRail();
+  if (swing) {fitStage();drawRail();}
 }
 
 /** The demo loses the club briefly and the lead hand for longer. */
@@ -752,6 +752,7 @@ function updateDeltas() {
 }
 
 function focusEvent() {
+  swing.sync=comparisonPins(swing); refreshGrip();
   updatePins();
   seek(swing.pins.frames[selectedPin()]);
 }
@@ -801,6 +802,7 @@ async function openGhost(file) {
     const pins = eventPins(parsed.rows.length), raw = captureTracks(parsed);
     if (measuredBox(raw).isEmpty()) throw new Error('No measured positions.');
     placeGhost({ raw, pins, rate: parsed.sampleRate, parsed });
+    libraryReference(parsed);
     $('error').textContent = '';
     focusEvent();
   } catch (error) {
@@ -814,9 +816,9 @@ $('primaryPin').oninput = (e) => { swing.pins.set(selectedPin(), Number(e.target
 $('ghostPin').oninput = (e) => { ghost.pins.set(selectedPin(), Number(e.target.value)); focusEvent(); };
 $('addGhost').onclick = () => $('ghostFile').click();
 $('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
-$('clearGhost').onclick = () => { removeGhost(); updatePins(); fitStage(); resize(); };
+$('clearGhost').onclick = () => { $('layout').value='solo'; removeGhost(); updatePins(); fitStage(); resize(); };
 $('reference17937').onclick = () => openGhost(new File([syntheticReferenceRW3()], 'synthetic-reference.rw3'));
-$('split').onchange = () => { fitStage(); resize(); show(swing.frame); };
+$('split').onchange = () => { $('layout').value=$('split').checked?'split':'overlay'; fitStage(); resize(); show(swing.frame); };
 $('deltaOn').onchange = updateDeltas;
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
@@ -1093,10 +1095,20 @@ $('reportExport').onclick = () => {
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
 if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
-let libraryUpload;
+let libraryUpload,libraryReference;
 const mixer = setupMixer();
 const layerControls = setupLayerControls();
 panels.observe($('layerBanner'));
+panels.observe($('workspace'));
+setupGrip();
 $('demo').click();
 setupCohort($, stop);
 setupLibrary();
+fitStage(); resize();
+requestAnimationFrame(()=>{
+  render();
+  // A submitted WebGL frame can still be pending on a cold GPU or software renderer.
+  const gl=renderer.getContext();
+  gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
+  requestAnimationFrame(()=>$('startup').remove());
+});
