@@ -1,4 +1,4 @@
-import { openAnalysisControls } from './swinglab_browser_controls.mjs';
+import { openAnalysisControls, readyViewer } from './swinglab_browser_controls.mjs';
 /** Event pins and the ghost overlay in Chromium, apart so each suite fits its runner timeout (#17916). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -44,6 +44,7 @@ test('edit Top on both native clocks, reset and clear the ghost on reload', { sk
     const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(4000);
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await openAnalysisControls(page);
     await page.locator('#events summary').click();
     const rows = Array.from({ length: 101 }, (_, i) => i + '\t0\t1').join('\n');
@@ -123,6 +124,7 @@ test('the ghost skeleton stays visible through the solid golfer figure', { skip:
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(4000);
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await openAnalysisControls(page);
     await page.getByRole('button', { name: 'Clear' }).click();
     await page.locator('#events summary').click();
@@ -151,6 +153,7 @@ test('the ghost follows the display axes, and new axes keep the pins and the gho
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(4000);
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await openAnalysisControls(page);
     await page.locator('#events summary').click();
     const seen = [];
@@ -192,6 +195,7 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await openAnalysisControls(page);
     await page.click('#events summary');
     await page.click('#coach summary');
@@ -297,6 +301,7 @@ test('Confirm enables center overlays only for unambiguous RW3 channels', { skip
   try {
     const page = await browser.newPage({ offline: true });
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await openAnalysisControls(page);
     const controls = page.locator('#centerPlanes, #centerGround');
     const disabled = () => controls.evaluateAll(buttons => buttons.map(button => button.disabled));

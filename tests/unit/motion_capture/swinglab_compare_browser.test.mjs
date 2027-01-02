@@ -1,4 +1,4 @@
-import { openAnalysisControls } from './swinglab_browser_controls.mjs';
+import { openAnalysisControls, readyViewer } from './swinglab_browser_controls.mjs';
 /** Side-by-side compare page: deltas, two views and no leaked GPU buffers (#17937). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -35,6 +35,7 @@ test('load the reference, compare side by side and remove it without leaks', { s
     page.setDefaultTimeout(4000);
     await page.addInitScript(countGpu);
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await openAnalysisControls(page);
     await page.locator('#events summary').click();
     const cycle = async () => {

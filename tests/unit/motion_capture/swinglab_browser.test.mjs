@@ -1,4 +1,4 @@
-import { openAnalysisControls, settleViewer } from './swinglab_browser_controls.mjs';
+import { openAnalysisControls, readyViewer, settleViewer } from './swinglab_browser_controls.mjs';
 /** Build the viewer and drive it offline in Chromium; skipped where Playwright is absent (#17960). */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -47,6 +47,7 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
     const problems = [];
     page.on('pageerror', (error) => problems.push(String(error)));
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await openAnalysisControls(page);
     await page.locator('#metrics summary').click();
     const shots = {};
@@ -83,10 +84,12 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
     }
     assert.ok(!shots['studio-dark'].equals(shots['studio-light']) && !shots['studio-light'].equals(shots['parkland']), 'each mode renders differently');
     await page.reload();
+    await readyViewer(page);
     assert.equal(await page.locator('#backdrop').inputValue(), 'parkland', 'persisted mode is restored on reload');
     const phone = await (await browser.newContext({ offline: true, viewport: { width: 390, height: 844 } })).newPage();
     phone.on('pageerror', (error) => problems.push(String(error)));
     await phone.goto(pathToFileURL(html).href);
+    await readyViewer(phone);
     await phone.locator('#toggle').click();
     await phone.locator('#sides').check();
     await phone.locator('#backdrop').selectOption('parkland');
@@ -119,6 +122,7 @@ test('controls: step, speed, keys, cameras, traces and a clear stage', SKIP, asy
       const problems = [];
       page.on('pageerror', (error) => problems.push(String(error)));
       await page.goto(pathToFileURL(html).href);
+      await readyViewer(page);
       const frame = page.locator('#frame'), toggle = page.locator('#toggle');
       if (await toggle.textContent() === 'Hide controls') await toggle.click();
       const covered = await page.evaluate(() => [...document.querySelectorAll('#hud > *, #side > *')]
@@ -163,8 +167,14 @@ test('controls: step, speed, keys, cameras, traces and a clear stage', SKIP, asy
       assert.deepEqual(await page.locator('#rate option').evaluateAll((o) => o.map((e) => e.value)), ['0.1', '0.25', '0.5', '1']);
       await page.locator('#rate').selectOption('0.1');
       await frame.evaluate((input) => { input.value = 0; input.dispatchEvent(new Event('input')); });
-      await page.locator('#play').click(); await page.waitForTimeout(500); await page.locator('#play').click();
-      const reached = Number(await frame.inputValue());
+      // Measure the page clock; a contended Playwright stop-click can arrive seconds late.
+      const reached = await page.evaluate(() => new Promise(resolve => {
+        document.getElementById('play').click();
+        setTimeout(() => {
+          document.getElementById('play').click();
+          resolve(Number(document.getElementById('frame').value));
+        }, 500);
+      }));
       assert.ok(reached >= 1 && reached <= 40, `0.1x reached frame ${reached} in about 0.5 s`);
       assert.deepEqual(problems, []);
       await page.close();
@@ -192,6 +202,7 @@ test('parkland ground never hides a measured club below the lowest body sensor (
   try {
     const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await page.locator('#toggle').click();
     // The demo starts with the club head below the feet; each mode has its own marker color.
     const dark = await lowestPixel(page, [0xe6, 0xee, 0xf0]);
@@ -210,6 +221,7 @@ test('no floor hides an estimated club path below the lowest body sensor (#17963
   try {
     const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await page.locator('#file').setInputFiles({ name: 'gap.rw3', mimeType: 'text/plain', buffer: Buffer.from(lines.join('\n')) });
     await page.waitForFunction(() => document.getElementById('summary').textContent.startsWith('Local file'), null, { timeout: 2000 });
     if (await page.locator('#toggle').textContent() === 'Controls') await page.locator('#toggle').click();
@@ -229,6 +241,7 @@ test('cohort labels stay literal and a failed import preserves the last plot', S
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await page.locator('#toggle').click();
     await page.locator('#explore').click({ timeout: 4000 });
     assert.ok((await page.locator('#closeCohort').boundingBox()).width >= 44, 'phone close target');
@@ -263,6 +276,7 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     page.on('console', (message) => message.type() === 'error' && problems.push(message.text()));
     page.on('request', (request) => request.url() !== pathToFileURL(html).href && problems.push(request.url()));
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await page.locator('#toggle').click();
     const frame = page.locator('#frame'), status = page.locator('#status');
     await page.getByLabel("Tint left and right").check({ timeout: 2500 });
@@ -400,6 +414,7 @@ test('offline comparison keeps labels readable and treats metric names as text',
   try {
     const page = await browser.newPage({ offline: true });
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await page.locator('#toggle').click();
     assert.equal(await page.locator('#profile').count(), 1);
     const metric = '<img src=x>', curve = { count: Array(91).fill(2), mean: Array(91).fill(1), sd: Array(91).fill(2), noise: 0 };
@@ -455,6 +470,7 @@ test('validation follows selection and resets target confirmation on each import
       const problems = [];
       page.on('pageerror', (error) => problems.push(String(error)));
       await page.goto(pathToFileURL(html).href);
+      await readyViewer(page);
       // A narrow window starts with the controls hidden.
       if (await page.locator('#toggle').textContent() === 'Controls') await page.click('#toggle');
       assert.equal(await page.locator('#inspector').count(), 1);
@@ -545,6 +561,7 @@ test('a phone panel shows all of its readings above a visible swing (#17918)', S
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     // A narrow window starts with the controls hidden.
     if (await page.locator('#toggle').textContent() === 'Controls') await page.click('#toggle');
     // The system font decides the text width, so also measure a wide one.
@@ -589,6 +606,7 @@ test('native grip reset leaves saved settings intact until Save', { skip: !playw
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 844 } });
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await page.click('#mix');
     await page.click('#gripPanel summary');
     await page.selectOption('#leadGrip', '15');
@@ -611,6 +629,7 @@ test('computed fit provenance is clear of desktop navigation', { skip: !playwrig
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 844 } });
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await openAnalysisControls(page);
     assert.ok(await page.locator('#poseLegend').evaluate(legend => {
       const box = legend.getBoundingClientRect();
