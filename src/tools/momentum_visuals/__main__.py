@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 from collections.abc import Sequence
+from typing import Any
 
 from .controls import MomentumControls, run
 from .tool_contract import momentum_visuals_contract
@@ -16,11 +17,10 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the parser from the contract, so the flags cannot drift from it."""
     parser = argparse.ArgumentParser(description="Render Momentum Visuals.")
     contract = momentum_visuals_contract()
-    properties = contract.input_schema["properties"]
+    properties: Any = contract.input_schema["properties"]
     hints = contract.ui_hints.fields
-    assert isinstance(properties, dict)
     for name, spec in properties.items():
-        options: dict[str, object] = {"help": hints[name].help}
+        options: dict[str, Any] = {"help": hints[name].help}
         if spec.get("type") == "array":
             options |= {"nargs": "+", "choices": spec["items"]["enum"]}
         elif "enum" in spec:
@@ -30,7 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument(
             "--" + name.replace("_", "-"),
             default=argparse.SUPPRESS,
-            **options,  # type: ignore[arg-type]
+            **options,
         )
     return parser
 
