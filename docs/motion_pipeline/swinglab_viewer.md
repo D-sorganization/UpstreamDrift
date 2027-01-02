@@ -171,6 +171,19 @@ lines and amber joints, and hover text calls them interpolated.
   probability.
 - **Limitation:** the limits are engineering defaults, checked on synthetic paths only.
 
+## Club Display
+
+For an RW3 Club sensor, SwingLab interprets zero-based Digitize Points slots
+0 and 1 as the grip and shaft end and slots 2 through 5 as face corners.
+A zero offset is valid for a shaft endpoint and means unset for a face corner.
+C3D uses named landmarks. Three distinct, non-collinear corners are needed
+to draw a face. The connector runs from the shaft end to the nearest corner.
+
+**Shaft + face** shows both features. **Shaft only** omits the face and
+connector. **Face markers** shows a face without a usable shaft, and
+**Markers only** leaves just the available markers. Stroke widths are
+illustrative. These display landmarks add no exported channels.
+
 ## Rigid Club Fit
 
 `rigid_fit.mjs` turns labelled club markers into one club pose per frame.
