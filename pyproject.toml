@@ -133,9 +133,6 @@ shot-pattern-acceleration = ["numba>=0.68,<0.69"]
 #   extras_default = "core"
 # The runtime dependencies list above is the canonical core dependency set.
 # Optional extras add only tier-specific or feature-specific dependencies.
-rust = ["upstream-physics>=0.1.0", "upstream-mocap-preproc>=0.1.0", "upstream-mocap-io>=0.1.0", "upstream-muscle>=0.1.0", "upstream-motion-matching>=0.1.0", "upstream-pinocchio-id>=0.1.0", "upstream-urdf>=0.1.0", "upstream-mesh>=0.1.0", "upstream-realtime>=0.1.0", "ai-backend>=0.1.0"]
-mocap-preproc = ["upstream-mocap-preproc>=0.1.0"]
-mocap-io = ["upstream-mocap-io>=0.1.0"]
 # C3D read/write at runtime (epic #8390, A3/#8393). ezc3d backs the canonical
 # C3DDataReader, the motion_pipeline fallback parser, and the only C3D writer
 # (canonical_c3d_exporter); it was previously declared dev-only even though
@@ -374,11 +371,9 @@ ui = [
     "python-multipart>=0.0.31",
 ]
 
-# Everything installable from PyPI. The `rust` extra is deliberately excluded:
-# its Maturin crates are built from rust_core/ and are not published to PyPI,
-# so including it makes `pip install -e ".[all]"` fail on a clean machine with
-# "No matching distribution found for upstream-physics" (#16550). Build the
-# Rust kernel locally with maturin instead (see CONTRIBUTING.md).
+# Everything installable from PyPI. No extra names a rust_core/ Maturin crate:
+# they are not published to PyPI (#16550, #18563). Build them locally with
+# maturin instead (see CONTRIBUTING.md).
 all = ["upstream-drift[all-engines,analysis,pose,biomechanics,rl,urdf,dev]"]
 
 [project.scripts]

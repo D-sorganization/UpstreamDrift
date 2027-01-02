@@ -432,6 +432,29 @@ def test_a_point_is_found_on_the_face_it_lies_in_however_far_that_centre_is():
     assert _off_surface(lifted[None], whole) > SURFACE_TOL
 
 
+def test_the_iso_line_cut_keeps_a_segment_smoothing_would_wash_out():
+    """A segment holding only the strip's end column survives the iso cut.
+
+    Smoothing the weights four rounds (the shipped setting) averages that
+    one-column patch below one half everywhere, so no vertex keeps the
+    segment and the cut silently drops its piece. The cut must soften the
+    smoothing for that skin instead of losing a segment the raw weights hold.
+    """
+    vertices, _ = _strip()
+    far = np.where(vertices[:, 0] == COLUMNS, 1.0, 0.0)
+    ids = " ".join(str(i) for i in range(len(vertices)))
+    bones = "".join(
+        f'<bone body="{body}" bindpos="{x} 0 0" bindquat="1 0 0 0" vertid="{ids}"'
+        f' vertweight="{" ".join(format(w, ".6g") for w in share)}"/>'
+        for body, x, share in (("near", 0, 1.0 - far), ("far", COLUMNS / 2, far))
+    )
+    base = _xml()
+    xml = base[: base.index("<bone")] + bones + base[base.index("</skin>") :]
+    _, table = pieces.split_mjcf_skins(xml)
+    assert table == pieces.split_mjcf_skins(xml, MAJORITY)[1]  # the same pieces
+    assert set(table) == {"sleeve__seg0", "sleeve__seg1"}
+
+
 @pytest.mark.parametrize("bend", [0.0, BEND_RAD])
 def test_the_iso_line_cut_keeps_the_golfers_drawn_surface(golfer, bend):
     cut, table = pieces.split_mjcf_skins(golfer)

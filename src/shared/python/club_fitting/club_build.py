@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import math
 from itertools import pairwise
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal
 
 import numpy as np
+from typing_extensions import Self  # noqa: UP035 - py3.10 (#18565)
 from scipy.spatial.transform import Rotation
 from pydantic import (
     BaseModel,

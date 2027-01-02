@@ -7,11 +7,10 @@ export interface Ribbon {
   a: number;
   b: number;
   fill: boolean;
-  grid: boolean;
   every?: number;
   range: ReturnType<typeof sweepRange>;
 }
-export interface Sweep extends Omit<Ribbon, "fill" | "grid"> {
+export interface Sweep extends Omit<Ribbon, "fill"> {
   data: KinematicsDocument;
   place: (point: Point) => Point;
 }

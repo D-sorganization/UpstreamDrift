@@ -23,6 +23,7 @@ ALLOWLIST: frozenset[str] = frozenset(
         "AGENTS.md",
         "pyproject.toml",
         "Makefile",
+        "Cargo.lock",
         "Cargo.toml",
         "rust-toolchain.toml",
         "package.json",
