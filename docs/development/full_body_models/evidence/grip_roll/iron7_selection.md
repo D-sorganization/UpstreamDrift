@@ -52,3 +52,17 @@ python -m scripts.set_spec_grip_rotation apply "$models/evidence/grip_roll/iron7
 python scripts/generate_golfer_reference_specs.py
 python -m pytest -qs tests/unit/motion_matching/test_grip_neutral_regression.py tests/unit/motion_matching/test_grip_fit_dbc_13757.py
 ```
+
+## Clubface Replay
+
+A joint vector is relative to the wrist frames of its fitted model. Changing
+the lead grip changes the club orientation at fixed wrist coordinates. The
+OSV-8 and OSV-10 checks therefore use the scaled model stored beside each
+swing, verified against its recorded SHA-256. The 2° address and 5° tracking
+limits still apply. This replay does not qualify a new grip against a capture.
+
+Run the synthetic face checks with
+`python -m pytest tests/unit/model_appearance/test_clubface_square_at_address.py -k "current_grip or face_fk_uses"`.
+With all coordinates zero except lead wrist X and Y inputs of 0.12 and
+−0.18 rad, the rendered normal must agree with the current model's world
+clubface vector within 1°. This checks mesh alignment, not swing tracking.
