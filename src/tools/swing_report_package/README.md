@@ -17,6 +17,12 @@ names — and renders nothing. A rerun into the same folder reuses a finished
 output only while its recorded settings and inputs hash still match; changed
 settings or a replaced bundle re-render.
 
+## Rate-of-Closure Build
+
+`--rw3 swing.rw3 --out package` writes the report data and a viewer page of one
+capture's handle twist, swing plane and closing velocities. See
+[Rate-of-Closure Measures](../../../docs/biomechanics/rate_of_closure.md).
+
 ## Capture Jobs and Coverage
 
 From a checkout with the pinned Tools submodule, NumPy, SciPy, Pillow, matplotlib and an MP4 writer, run

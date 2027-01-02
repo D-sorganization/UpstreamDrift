@@ -180,6 +180,17 @@ def _parse_table(
     return md, samples, unit.scale_to_meters, sections, header, names, data
 
 
+def digitized_points(path: Path) -> tuple[dict[str, list[str]], float]:
+    """Each sensor's ``[Digitize Points]`` fields and the metres per file unit.
+
+    The map is empty when the file has no such section. ``ValueError`` if the
+    file is not a readable RW3 table.
+    """
+    _, _, scale, sections, _, names, _ = _parse_table(path.read_bytes())
+    rows = sections.get("[digitize points]", [])
+    return {n: row.split() for n, row in zip(names, rows, strict=False)}, scale
+
+
 def _decode(raw: bytes, calibration: Calibration | None) -> RW3Trajectory:
     md, samples, scale, sections, header, names, data = _parse_table(raw)
     sensors = sections.get("[sensor frames]")

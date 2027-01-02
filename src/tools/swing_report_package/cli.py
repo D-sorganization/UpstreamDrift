@@ -53,6 +53,26 @@ def build_parser() -> argparse.ArgumentParser:
         "--job", type=Path, help="trusted local Python adapter configuration"
     )
     p.add_argument("--bundle", type=Path, help="kinetic-match swing bundle (.npz)")
+    p.add_argument(
+        "--rw3",
+        type=Path,
+        help="RW3 capture: write rate-of-closure report data and viewer to --out",
+    )
+    p.add_argument("--handedness", choices=("right", "left"), help="with --rw3")
+    p.add_argument(
+        "--plane-window",
+        type=float,
+        nargs=2,
+        metavar=("START", "END"),
+        help="with --rw3: downswing seconds for the swing plane fit",
+    )
+    p.add_argument(
+        "--target-direction",
+        type=float,
+        nargs=2,
+        metavar=("X", "Y"),
+        help="with --rw3: horizontal direction from the ball to the target",
+    )
     p.add_argument("--out", type=Path, help="package folder (manifest.json)")
     p.add_argument("--package", default=None, help="'default' or a named package")
     p.add_argument(
@@ -158,6 +178,33 @@ def _run(args: argparse.Namespace, jobs: list, report: Any) -> int:
     return int(any(e["status"] == "failed" for e in manifest["jobs"]))
 
 
+def _run_closure(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """The ``--rw3`` build; usage errors and bad captures exit through ``parser``."""
+    needed = (args.out, args.handedness, args.plane_window, args.target_direction)
+    if any(value is None for value in needed):
+        parser.error(
+            "--rw3 needs --out, --handedness, --plane-window and --target-direction"
+        )
+    if args.bundle or args.capture or args.job:
+        parser.error("--rw3 does not take --bundle, --capture or --job")
+    from src.tools.swing_report_package.rate_of_closure_build import (
+        ClosureSettings,
+        build_closure_package,
+    )
+
+    try:
+        settings = ClosureSettings(
+            args.handedness,
+            tuple(args.plane_window),
+            tuple(args.target_direction),
+            args.impact_time,
+        )
+        build_closure_package(args.rw3, args.out, settings)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """List, dry-run or run a package; see the module docstring."""
     parser = build_parser()
@@ -166,6 +213,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.list:
         sys.stdout.write(_catalog_text(catalog))
         return 0
+    if args.rw3:
+        return _run_closure(parser, args)
     if args.capture or args.job:
         from .capture_job import run_capture
 

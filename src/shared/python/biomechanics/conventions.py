@@ -298,10 +298,12 @@ def project_segment(
     )
 
 
-def _last_crossing(
-    times: object, values: object, start_s: float, end_s: float
-) -> float:
-    """Interpolate the last rise of ``values`` through zero in ``[start_s, end_s]``."""
+def last_crossing(times: object, values: object, start_s: float, end_s: float) -> float:
+    """Interpolate the last rise of ``values`` through zero in ``[start_s, end_s]``.
+
+    Raises:
+        ValueError: If there is no rise, or missing frames could hide a later one.
+    """
     series = np.asarray(values, dtype=float)
     clock = _checked_times(times, len(series))
     inside = np.flatnonzero((clock >= start_s) & (clock <= end_s))
@@ -327,7 +329,7 @@ def find_top(times: object, club_plane_rate: object, *, impact_s: float) -> floa
         ValueError: If no reversal precedes Impact or missing frames follow it.
     """
     try:
-        return _last_crossing(times, club_plane_rate, -math.inf, impact_s)
+        return last_crossing(times, club_plane_rate, -math.inf, impact_s)
     except ValueError as exc:
         raise ValueError(f"Top needs a shaft reversal before Impact: {exc}") from exc
 
@@ -344,7 +346,7 @@ def find_shaft_horizontal(
     """
     falling = -np.asarray(head_above_hands, dtype=float)
     try:
-        return _last_crossing(times, falling, top_s, impact_s)
+        return last_crossing(times, falling, top_s, impact_s)
     except ValueError as exc:
         raise ValueError(
             f"P6 needs a horizontal shaft between Top and Impact: {exc}"
