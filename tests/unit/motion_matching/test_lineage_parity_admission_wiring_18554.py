@@ -70,3 +70,34 @@ def test_production_path_calls_the_gate():
         with pytest.raises(gate.LineageAdmissionContractError):
             admit_engine_fit_submission(*_args(_Q1), H_TIP, 3)
     evaluate.assert_called_once()
+
+
+def test_production_path_forwards_strict_policy():
+    strict = gate.AdmissionPolicyV1(max_q_pairwise_rms_rad=1e-4)
+    with pytest.raises(gate.LineageAdmissionContractError):
+        admit_engine_fit_submission(*_args(_Q1 + 5e-4), H_TIP, 3, policy=strict)
+
+
+def test_production_path_forwards_quat_slices():
+    q_ref = np.zeros((10, 4), dtype=np.float64)
+    q_ref[:, 0] = 1.0
+    ref, cand = _sub("mujoco", q_ref), _sub("drake", -q_ref)
+    with pytest.raises(gate.LineageAdmissionContractError):
+        admit_engine_fit_submission(ref, cand, _tau(), H_TIP, 3)
+    receipt = admit_engine_fit_submission(
+        ref, cand, _tau(), H_TIP, 3, quat_wxyz_slices=((0, 4),)
+    )
+    assert receipt.admitted
+
+
+def test_production_path_rejects_forged_receipt_seal():
+    with patch(
+        "src.shared.python.motion_matching.lineage_parity_admission."
+        "verify_admission_receipt_sha256",
+        return_value=False,
+    ):
+        with pytest.raises(
+            gate.LineageAdmissionContractError,
+            match="lineage parity admission rejected",
+        ):
+            admit_engine_fit_submission(*_args(_Q1 + 5e-4), H_TIP, 3)

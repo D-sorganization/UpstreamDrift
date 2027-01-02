@@ -1,9 +1,15 @@
-"""Fail-closed production admission for cross-engine fit submissions (#18554).
+"""Fail-closed admission entry point for cross-engine fit submissions (#18554).
 
-Production callers admit a candidate engine fit through
+Callers admit a candidate engine fit through
 :func:`admit_engine_fit_submission`, which runs the lineage-bound parity
 gate in ``lineage_parity_admission_gate`` and raises
 ``LineageAdmissionContractError`` unless the sealed receipt is admitted.
+
+No engine pipeline step calls this entry point yet: ``git grep`` finds no
+``src/`` or ``scripts/`` builder of ``EngineFitSubmissionV1`` or consumer
+of its receipt outside this module and the gate. Wiring it into a real
+fit-acceptance step remains #18554's open acceptance item, so this module
+is an admitted API, not yet production-path wiring.
 """
 
 from __future__ import annotations
