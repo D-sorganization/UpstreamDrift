@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { defaultGrip, saveGrip, reloadGrip, resetGrip, faceAngle, squareClub, createGripRig } from '../../../src/motion_capture/swinglab_viewer/grip.mjs';
+import { defaultGrip, saveGrip, reloadGrip, faceAngle, squareClub, createGripRig } from '../../../src/motion_capture/swinglab_viewer/grip.mjs';
 
-test('independent settings round trip and reset without aliasing or stale values', () => {
+test('independent settings round trip without aliasing or stale values', () => {
   const store = new Map(), storage = {getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)};
   const settings={...defaultGrip(),lead:15,trail:-15,club:23};
   saveGrip(storage,settings);
@@ -12,8 +12,6 @@ test('independent settings round trip and reset without aliasing or stale values
   assert.deepEqual(defaultGrip(),{version:1,lead:0,trail:0,club:0});
   assert.notEqual(defaultGrip(),defaultGrip());
   assert.deepEqual(reloadGrip({getItem:()=>null}),defaultGrip());
-  assert.deepEqual(resetGrip(storage),defaultGrip());
-  assert.deepEqual(reloadGrip(storage),defaultGrip());
 });
 
 test('reject invalid persisted and live controls without changing storage', () => {

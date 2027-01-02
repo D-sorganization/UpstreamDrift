@@ -48,7 +48,7 @@ return unavailable. This is not an impact-event detector.
 
 Versioned settings contain only version, lead, trail and club. Saving validates
 before writing; malformed, non-finite, boolean, unknown-field and out-of-range
-settings fail. Reload restores an exact setting copy; reset returns fresh zeros.
+settings fail. Reload restores an exact setting copy; Reset Grip shows fresh zeros and leaves the saved settings until Save.
 Reproduction: `node --test tests/unit/motion_capture/swinglab_grip.test.mjs
 tests/unit/motion_capture/swinglab_grip_native.test.mjs` (native test requires
 the optional MuJoCo/scientific dependencies or explicitly supplied synthetic

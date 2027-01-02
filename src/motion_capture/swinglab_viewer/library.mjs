@@ -27,6 +27,12 @@ function setupLibrary() {
   const main = $('primarySwing'), ref = $('referenceSwing'), mode = $('layout');
   const entries = [], warnings = [], initialGeneration = generation;
   const pending = location.hash==='#library';
+  // A phone hides the controls for the workspace; leaving it puts them back as they were.
+  let wasCompact = null;
+  const collapse = () => {
+    if(!mixer.active) wasCompact = document.body.classList.contains('compact');
+    setCompact(innerWidth<=720);
+  };
   if(pending) $('mix').disabled = true;
   function add(parsed, label) {
     const raw = captureTracks(parsed);
@@ -65,7 +71,7 @@ function setupLibrary() {
     load(item.parsed,item.label);
     main.value = String(index);
     swing.pins = item.pins;
-    setCompact(innerWidth<=720); mixer.enter(); compare(); refreshGrip(); aim($('mixCamera').value);
+    collapse(); mixer.enter(); compare(); refreshGrip(); aim($('mixCamera').value);
   }
 
   main.onchange = ()=>select(Number(main.value));
@@ -109,8 +115,11 @@ function setupLibrary() {
     ref.disabled=mode.disabled=false;
   };
   $('mix').onclick = ()=>{
-    if(mixer.active)return mixer.leave();
-    setCompact(innerWidth<=720);
+    if(mixer.active){
+      mixer.leave();
+      return setCompact(wasCompact ?? document.body.classList.contains('compact'));
+    }
+    collapse();
     const index = include(swing.parsed);
     entries[index].pins = swing.pins;
     main.value = String(index);

@@ -131,13 +131,14 @@ function render() {
   const views = split ? stageViews() : [{ x: 0, y: 0, w, h }];
   viewNames.forEach((label, i) => {
     const subject = i ? ghost : swing;
-    label.hidden = !split;
+    label.hidden = !split && (i===1 || !swing || !mixer.active);
     if (!label.hidden) {
       const tag = subject?.skeleton.clubLabel ?? 'Markers only';
-      const caption = (i ? 'Reference' : 'Player A')+' · '+tag;
+      const other = !split && ghost && !soloMix() ? ' / Ref · '+ghost.skeleton.clubLabel : '';
+      const caption = (i ? 'Reference' : 'Player A')+' · '+tag+other;
       if (label.textContent!==caption) label.textContent=caption;
     }
-    if (!label.hidden) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
+    if (!label.hidden) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 48}px` });
   });
   camera.aspect = Math.max(1, views[0].w) / Math.max(1, views[0].h); camera.updateProjectionMatrix();
   // Frame each viewport after layout changes without resetting the user's orbit or zoom.
@@ -174,6 +175,11 @@ function createSkeleton(tracks, { parsed = null, overlay = false }) {
   const position = new THREE.BufferAttribute(new Float32Array(6 * bones.length), 3);
   const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: overlay ? 0xff93ca : 0x8fa6b0, ...tint }));
   joints.frustumCulled = lines.frustumCulled = false;
+  // Neither golfer figure may hide measured joints or the club, and the reference never hides ghost markers.
+  for (const object of [joints, ...club.objects, ...(overlay ? [lines] : [])]) {
+    object.renderOrder = 1;
+    object.material.depthTest = object.material.depthWrite = false;
+  }
   return {
     objects: [joints, lines, ...club.objects],
     show(frame) {
@@ -428,16 +434,19 @@ function fitStage() {
   const end = window.innerHeight - below.getBoundingClientRect().top;
   // Side by side on a wide window, both views keep clear of the header, tools and open panels.
   let inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
-  if (window.innerWidth > 720 && !document.body.classList.contains('compact'))
+  // Only the workspace needs its own space; Analysis keeps the full-window stage.
+  if (window.innerWidth > 720 && mixer.active && !document.body.classList.contains('compact'))
     inset = Math.ceil($('head').getBoundingClientRect().bottom)+'px 0 '+Math.ceil(end)+'px';
   if (swing?.replay) inset = `${Math.ceil($('layerBanner').getBoundingClientRect().bottom)}px 0 ${Math.ceil(end)}px`;
   if (window.innerWidth > 720 && splitOn() && !document.body.classList.contains('compact')) {
     const box = (element) => element.getBoundingClientRect(), panel = $('views').querySelector('details[open]');
-    const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : Math.max(...[...$('views').querySelectorAll('details')].map(el=>box(el).right))+8];
+    const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : mixer.active ? Math.max(...[...$('views').querySelectorAll('details')].map(el=>box(el).right))+8 : 0];
     inset = sides.map((px) => `${Math.ceil(px)}px`).join(' ');
   }
   if (mixer.active && document.body.classList.contains('compact')) inset='0 0 '+Math.ceil(end)+'px';
   $('stage').style.inset = inset;
+  // The fit status floats over the scene, so it is always visible and takes no panel space.
+  $('fitStatus').style.bottom = Math.ceil(end)+2+'px';
 }
 
 /** Bounds of every measured sample; empty when nothing was measured. */
@@ -857,9 +866,11 @@ $('gap').onclick = () => { const gap = nextGap(swing.gaps, swing.frame); if (gap
 $('joint').onchange = () => { drawRail(); show(swing.frame); };
 $('play').onclick = () => {
   if (timer) return stop();
+  // A stalled frame slows playback instead of jumping over the swing.
+  const PLAY_STEP_MS = 100;
   let previous = performance.now(), cursor = swing.frame === swing.last ? 0 : swing.frame;
   const tick = (now) => {
-    cursor += Math.max(0, now - previous) * swing.playbackRate * Number($('rate').value) / 1000; previous = now;
+    cursor += Math.max(0, Math.min(PLAY_STEP_MS, now - previous)) * swing.playbackRate * Number($('rate').value) / 1000; previous = now;
     if (cursor >= swing.last) return seek(swing.last);
     show(Math.floor(cursor)); timer = requestAnimationFrame(tick);
   };

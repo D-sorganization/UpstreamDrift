@@ -1,4 +1,4 @@
 ---
 issue: 18533
-summary: "Add bounded per-hand grip refitting and validated save reload reset; canonical controls await lane 18529."
+summary: "Add bounded per-hand grip refitting, club roll and square-at-address controls to SwingLab; Reset Grip leaves saved settings until Save."
 ---

@@ -14,6 +14,13 @@ function fitTargets(points,i){
   return Object.fromEntries(points.filter(t=>isPlaced(t,i)).map(t=>[t.item,trackPoint(t,i)]));
 }
 
+/** Warm-start from a recently fitted earlier frame, so skipped playback frames stay cheap. */
+function nearestPrior(cache,key){
+  if(typeof key!=='number')return undefined;
+  for(let i=key-1;i>=Math.max(0,key-32);i--)if(cache.has(i))return cache.get(i);
+  return undefined;
+}
+
 function createStudio(THREE,tracks,bounds,floor,reference=false){
   const object=new THREE.Group(),figure=new THREE.Group(),painters=[];
   const lights=reference?null:studioLights(THREE,object,bounds,floor);
@@ -94,7 +101,7 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
     const key=points===source?i:JSON.stringify(frame);
     let fit=cache.get(key);
     if(!fit){
-      const prior=typeof key==='number'&&cache.get(i-1);
+      const prior=nearestPrior(cache,key);
       fit=fitGripFrame(frame,basis.normalize,prior?.neutralPose||seed,prior?4:24,hasClub,settings);
       if(cache.size>=2048)cache.delete(cache.keys().next().value);
       cache.set(key,fit);

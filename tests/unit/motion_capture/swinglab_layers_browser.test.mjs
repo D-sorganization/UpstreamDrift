@@ -69,7 +69,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await click('resetClocks');
   assert.equal(await el('bodyClock').inputValue(),'94');
   assert.ok(await el('linkClocks').isChecked());
-  await click('closeMix');
+  await click('mix');
 
   // A manual Analysis ghost must not leak into isolated poses in Mix.
   await el('reference17937').evaluate(button=>button.click());
@@ -84,7 +84,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
     const labels = await page.locator('.view-name:visible').allTextContents();
     assert.deepEqual(labels,['Player A · Shaft + face'],'only the primary club label remains');
     assert.equal(await pixels(),0,'manual ghost is hidden in isolated Mix');
-    await click('closeMix');
+    await click('mix');
     assert.equal(await page.locator('.view-name:visible').count(),split ? 2 : 0);
     assert.ok(await pixels()>0,'manual ghost returns in Analysis');
   }
@@ -152,7 +152,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await click('mix');
   assert.ok(await el('bodyClock').isDisabled());
   assert.match(await text('mixMethod'),/rigid.*11/i);
-  await click('closeMix');
+  await click('mix');
   await click('layers');
   assert.match(await text('layerGate'), /rigid.*11/i);
   assert.deepEqual(await el('layerPreset').evaluate(picker => [...picker.options].map(o => [o.value, o.matches(':disabled')])),
@@ -172,7 +172,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await el('bodyClock').fill('3');
   await el('armClock').fill('8');
   assert.equal(await el('bodyClock').inputValue(),'3');
-  await click('closeMix');
+  await click('mix');
   await click('layers');
   await el('layerFile').setInputFiles(join(folder,'replay.json'));
   await el('layerBanner').waitFor();
@@ -283,12 +283,12 @@ test('local library compares uploads, reports failures and falls back offline', 
     await shown('again with linked clocks');
   }
   await page.selectOption('#layout','overlay');
-  await page.locator('#closeMix').tap();
+  await page.locator('#mix').tap();
   await page.locator('#upAxis').selectOption('+X',{force:true});
   await page.evaluate(()=>document.getElementById('reference17937').click());
   await page.waitForFunction(()=>!document.getElementById('clearGhost').hidden);
   await page.locator('#mix').tap();
-  await page.locator('#closeMix').tap();
+  await page.locator('#mix').tap();
   assert.equal(await page.inputValue('#upAxis'),'+X');
   assert.equal(await page.locator('#clearGhost').evaluate(e=>e.hidden),false);
   slots=['1.rw3','3.rw3'];

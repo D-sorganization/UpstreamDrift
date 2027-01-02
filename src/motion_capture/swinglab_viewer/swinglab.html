@@ -167,6 +167,8 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 @media(max-width:720px){.mixing #workspace{scrollbar-width:thin}.mixing #gripPanel .row{flex-wrap:wrap}}
 
 #bodyValue{color:#6aebce}
+.mixNotice{color:#6aebce;font-size:12px}
+#fitStatus{position:fixed;left:50%;transform:translateX(-50%);width:max-content;max-width:94vw;padding:1px 8px;border-radius:9px;background:#14232ccc;color:#e6eef0;font-size:10px;text-align:center;pointer-events:none}#fitStatus:empty{display:none}
 .mixOptions,#mixDeck>label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .mixOptions label{display:flex;align-items:center;min-height:40px;gap:5px}
 #mixMethod{flex:1;color:#becfd6;font-size:12px}
@@ -258,7 +260,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <details id="inspector" name="panel">
 <summary>Validation Inspector</summary>
 <div id="checks">
-<label><input id="markers" type="checkbox">Measured Skeleton and Club</label><div id="fitStatus"></div><div id="quality"></div><p id="lengths"></p><p id="triad"></p>
+<div id="quality"></div><p id="lengths"></p><p id="triad"></p>
 <div class="row"><label>Up <select id="upAxis"></select></label><label>Target <select id="targetAxis"></select></label>
 <button id="confirmAxes">Confirm Axes</button></div><p id="signed"></p>
 </div></details>
@@ -338,7 +340,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <div class="row"><button></button><button>Delete</button></div>
 </section></div></div></details>
 </div>
-<details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details><div id="coachCues"></div></div>
+<details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div><label><input id="markers" type="checkbox" checked>Measured Skeleton and Club</label></details><div id="coachCues"></div></div>
 <div id="tools" class="row"><div id="frameRow" class="row"><label>Up <select id="up"></select></label><label>Target <select id="target"></select></label>
 <button id="confirm">Confirm</button><small id="badge"></small>
 <span aria-live="polite">Validation Inspector · <span id="warnings"></span></span></div>
@@ -348,6 +350,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>
 <section id="workspace" aria-label="Swing and Grip Controls">
 <section id="mixHead" aria-label="Swing workspace">
+<strong class="mixNotice">Kinematic replay</strong>
 <div id="libraryRow">
 <label>Swing<select id="primarySwing"></select></label>
 <label>Reference<select id="referenceSwing"></select></label>
@@ -375,6 +378,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 </section>
 <footer id="bar" class="row"><button id="play">Play</button><button id="back" aria-label="Previous frame">◀</button><button id="forward" aria-label="Next frame">▶</button>
 <div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div><output id="time"></output><button id="mix" aria-expanded="false" aria-controls="workspace">Swing &amp; Grip</button><button id="toggle" aria-expanded="true" aria-controls="head tools side">Hide controls</button></footer>
+<small id="fitStatus" role="status"></small>
 </div>
 <div id="hover" hidden></div>
 <dialog id="layerDialog" aria-labelledby="layerTitle">
