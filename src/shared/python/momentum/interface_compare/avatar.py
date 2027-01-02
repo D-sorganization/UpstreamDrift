@@ -41,9 +41,10 @@ class Duel:
     reference: Context
 
     def _camera(self, context: Context) -> Camera:
+        shared = self.reference.camera
         return replace(
             context.camera,
-            direction=self.reference.camera.direction,
+            direction=shared.direction,
             half_height_m=1.5,
         )
 
@@ -73,6 +74,11 @@ class Duel:
         return image
 
     def view(self, sample: int) -> Image.Image:
+        """Render both swings and the load plots at one phase sample.
+
+        Raises:
+            ValueError: when ``sample`` is outside the phase axis.
+        """
         if not 0 <= sample < len(self.wire["phase"]):
             raise ValueError("sample outside the phase axis")
         main = Image.new("RGB", (MAIN_WIDTH, VIEW_SIZE[1]), BACKGROUND)

@@ -65,6 +65,7 @@ def extract(wire: Mapping[str, Any]) -> dict[str, Wrench]:
 
 
 def load_status(frame: Mapping[str, Any], interface: str) -> str:
+    """Label how well ``interface`` is known in one wire frame."""
     load = frame["interfaces"].get(interface)
     if load is None:
         return NOT_DETERMINABLE
