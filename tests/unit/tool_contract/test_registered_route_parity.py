@@ -27,12 +27,23 @@ from tests.unit.tool_contract.test_contract_route_parity import _sample  # noqa:
 
 pytestmark = pytest.mark.unit
 
+# Runners with no route of their own: the generic run route is their only one.
+_RUN_ONLY = {"momentum_visuals"}
+
 
 def test_every_registered_runner_has_a_checked_request_model() -> None:
-    missing = set(runs._RUNNER_REGISTRY.tools()) - set(_CLAIMS)
+    missing = set(runs._RUNNER_REGISTRY.tools()) - set(_CLAIMS) - _RUN_ONLY
     assert not missing, (
         f"registered runners without backend route checks: {sorted(missing)}"
     )
+
+
+def test_run_only_preflight_accepts_the_contract_defaults() -> None:
+    for tool_id in _RUN_ONLY:
+        contract = route._REGISTRY.get(tool_id)
+        validated = runs._validate_run_inputs(contract, {})
+        parsed = runs._PREFLIGHT[tool_id](validated)
+        assert parsed.model_dump() == validated, f"{tool_id}: defaults differ"
 
 
 def test_study_preflight_uses_the_route_body() -> None:

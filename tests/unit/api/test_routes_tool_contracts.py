@@ -49,6 +49,7 @@ def test_list_gives_id_title_and_version_of_each_contract(client: TestClient) ->
     titles = {
         "bunkershot3d": "BunkerShot3D Designer Workbench",
         "character_builder": "Character Builder",
+        "momentum_visuals": "Momentum Visuals",
         "perturbation_analysis": "Perturbation Analysis",
         "putting_analytics": "Putting Analytics",
         "shadow_tracker": "Shadow Tracker",

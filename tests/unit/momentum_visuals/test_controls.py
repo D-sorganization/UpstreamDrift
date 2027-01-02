@@ -1,0 +1,158 @@
+"""Momentum Visuals controls: one contract for GUI, API, MCP and CLI (#18496).
+
+Synthetic inputs and a fake renderer only; nothing is drawn.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from src.tools.momentum_visuals import __main__ as cli
+from src.tools.momentum_visuals import controls
+from src.tools.momentum_visuals.tool_contract import (
+    TOOL_ID,
+    momentum_visuals_contract,
+)
+
+pytestmark = pytest.mark.unit
+
+
+class FakeRenderer:
+    """Record the request and write one empty still."""
+
+    def __init__(self) -> None:
+        self.calls: list[controls.MomentumControls] = []
+
+    def __call__(self, request: controls.MomentumControls, out: Path) -> None:
+        self.calls.append(request)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "contact_sheet.png").write_bytes(b"")
+
+
+def _file(tmp_path: Path, name: str) -> str:
+    path = tmp_path / name
+    path.write_bytes(b"")
+    return str(path)
+
+
+def test_run_renders_into_named_folder(tmp_path: Path) -> None:
+    fake = FakeRenderer()
+    request = controls.MomentumControls(views=["torus"], output_name="demo")
+
+    result = controls.run(request, tmp_path, renderer=fake)
+
+    assert result == {
+        "output_directory": str(tmp_path / "demo"),
+        "files": ["contact_sheet.png"],
+    }
+    assert fake.calls == [request]
+
+
+def test_comparison_accepts_layouts_events_and_clips(tmp_path: Path) -> None:
+    request = controls.MomentumControls(
+        mode="compare",
+        views=["torus", "shoulder_plane"],
+        layouts=["overlay"],
+        events=["impact"],
+        clips=["torus"],
+        scale=0.5,
+        comparison=_file(tmp_path, "c.json"),
+        subject_pose=_file(tmp_path, "s.npz"),
+        reference_pose=_file(tmp_path, "r.npz"),
+    )
+
+    assert request.layouts == ["overlay"]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"views": ["shoulder_plane"]},  # comparison view in single mode
+        {"mode": "compare", "views": ["hide"]},  # single view in comparison
+        {"layouts": ["overlay"]},  # comparison option in single mode
+        {"scale": 0.5},
+        {"mode": "compare", "split_payload": "x.json"},
+        {"pose": "missing.npz", "payload": "missing.json"},
+        {"output_name": "../escape"},
+        {"scale": 0.0},
+    ],
+)
+def test_invalid_requests_are_refused(values: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        controls.MomentumControls(**values)
+
+
+def test_inputs_must_be_given_together(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="together"):
+        controls.MomentumControls(pose=_file(tmp_path, "p.npz"))
+
+
+def test_missing_renderer_names_the_dependency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def absent(name: str) -> Any:
+        raise ModuleNotFoundError(name=name)
+
+    monkeypatch.setattr(controls.importlib, "import_module", absent)
+
+    with pytest.raises(RuntimeError, match="renderer is not installed"):
+        controls.run(controls.MomentumControls(), tmp_path)
+
+
+def test_contract_exposes_every_control() -> None:
+    contract = momentum_visuals_contract()
+
+    assert contract.tool_id == TOOL_ID
+    assert set(contract.input_schema["properties"]) == set(
+        controls.MomentumControls.model_fields
+    )
+    assert set(contract.ui_hints.fields) == set(controls.MomentumControls.model_fields)
+
+
+def test_cli_has_a_flag_for_every_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeRenderer()
+    monkeypatch.setattr(controls, "render", fake)
+    monkeypatch.setenv(controls.OUTPUT_ENV, str(tmp_path))
+    flags = {o for a in cli.build_parser()._actions for o in a.option_strings}
+
+    cli.main(["--mode", "compare", "--views", "torus", "gears", "--scale", "0.5"])
+
+    assert {
+        "--" + name.replace("_", "-") for name in controls.MomentumControls.model_fields
+    } <= flags
+    assert fake.calls[0].views == ["torus", "gears"]
+    assert fake.calls[0].scale == 0.5
+
+
+def test_mcp_tool_shares_the_contract_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.sim_run.mcp import SimulationMcpServer
+
+    fake = FakeRenderer()
+    monkeypatch.setattr(controls, "render", fake)
+    monkeypatch.setenv(controls.OUTPUT_ENV, str(tmp_path))
+    server = SimulationMcpServer(results_root=tmp_path / "sim")
+
+    spec = next(s for s in server.tool_specs() if s["name"] == "render_momentum")
+    result = server.invoke_tool("render_momentum", {"views": ["torus"]})
+
+    assert set(controls.MomentumControls.model_fields) <= set(
+        spec["inputSchema"]["properties"]
+    )
+    assert "contact_sheet.png" in result["content"][0]["text"]
+    assert fake.calls[0].views == ["torus"]
+
+
+def test_api_serves_the_contract_and_a_runner() -> None:
+    pytest.importorskip("fastapi")
+    from src.api.routes import tool_contract_runs, tool_contracts
+
+    assert tool_contracts.get_tool_contract(TOOL_ID).tool_id == TOOL_ID
+    assert TOOL_ID in tool_contract_runs._RUNNER_REGISTRY.tools()

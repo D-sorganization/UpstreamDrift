@@ -125,6 +125,14 @@
       "notes": "The swing_report_package launcher tile (src/tools/swing_report_package/gui.py, #15724) picks a bundle and an output folder, a package (default, midhands, full) and the catalog items to add or drop, previews the plan with the catalog planner and runs python3 -m src.tools.swing_report_package in a QProcess, streaming its output. The command line (cli.py) plans from package_catalog.json, runs each native_viewer_export render in its own temporary folder behind a free-disk guard, composes the case grids and key-phase sheets and writes manifest.json; reruns resume. No browser page selects, runs or downloads a package yet (epic #15725).",
       "tiles": ["swing_report_package"]
     },
+    "tools.momentum_visuals": {
+      "title": "Momentum Visuals Controls",
+      "api": "src/api/routes/tool_contracts.py",
+      "web": "ui/src/pages/ToolPage.tsx",
+      "status": "exempt",
+      "reason": "Headless tool contract served to the web page, API, MCP and command line (#18496, #18508); the PyQt6 widget freeze (ADR-0066) means there is no desktop widget.",
+      "tiles": ["momentum_visuals"]
+    },
     "tools.necromatcher": {
       "title": "Historical Player Library And Source Review",
       "pyqt": "src/tools/necromatcher/gui.py",

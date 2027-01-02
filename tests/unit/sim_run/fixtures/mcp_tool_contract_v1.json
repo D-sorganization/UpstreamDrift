@@ -764,6 +764,140 @@
     "name": "putting_variance_attribution"
   },
   {
+    "name": "render_momentum",
+    "description": "Render momentum views for one swing or a two-swing comparison from local files (synthetic data when none are given)",
+    "inputSchema": {
+      "additionalProperties": false,
+      "description": "Every control. With no input files the renderers draw synthetic data.",
+      "properties": {
+        "mode": {
+          "default": "single",
+          "enum": ["single", "compare"],
+          "title": "Mode",
+          "type": "string"
+        },
+        "views": {
+          "description": "Empty means all.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "torus",
+              "tornado",
+              "gears",
+              "linear",
+              "force_torque",
+              "side_by_side",
+              "surfboard",
+              "wrist_wheel",
+              "highlight",
+              "hide",
+              "shoulder_plot",
+              "wrist_plot",
+              "shoulder_plane",
+              "connectors"
+            ]
+          },
+          "title": "Views",
+          "type": "array",
+          "default": []
+        },
+        "layouts": {
+          "items": {
+            "type": "string",
+            "enum": ["side", "overlay"]
+          },
+          "minItems": 1,
+          "title": "Layouts",
+          "type": "array",
+          "default": ["side", "overlay"]
+        },
+        "events": {
+          "items": {
+            "type": "string",
+            "enum": ["top", "delivery", "impact"]
+          },
+          "minItems": 1,
+          "title": "Events",
+          "type": "array",
+          "default": ["top", "delivery", "impact"]
+        },
+        "scale": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0,
+          "title": "Scale",
+          "type": "number"
+        },
+        "clips": {
+          "description": "Views to animate.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "torus",
+              "tornado",
+              "gears",
+              "linear",
+              "force_torque",
+              "side_by_side",
+              "surfboard",
+              "wrist_wheel",
+              "highlight",
+              "hide",
+              "shoulder_plot",
+              "wrist_plot",
+              "shoulder_plane",
+              "connectors"
+            ]
+          },
+          "title": "Clips",
+          "type": "array",
+          "default": []
+        },
+        "pose": {
+          "default": "",
+          "title": "Pose",
+          "type": "string"
+        },
+        "payload": {
+          "default": "",
+          "title": "Payload",
+          "type": "string"
+        },
+        "split_payload": {
+          "default": "",
+          "title": "Split Payload",
+          "type": "string"
+        },
+        "comparison": {
+          "default": "",
+          "title": "Comparison",
+          "type": "string"
+        },
+        "subject_pose": {
+          "default": "",
+          "title": "Subject Pose",
+          "type": "string"
+        },
+        "reference_pose": {
+          "default": "",
+          "title": "Reference Pose",
+          "type": "string"
+        },
+        "output_name": {
+          "default": "momentum",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Output Name",
+          "type": "string"
+        },
+        "auth_token": {
+          "type": "string"
+        }
+      },
+      "title": "MomentumControls",
+      "type": "object"
+    }
+  },
+  {
     "description": "Evaluate the pinned ZTCF golden case via sim_run (ODE backend); returns a v1 capability run record.",
     "inputSchema": {
       "properties": {
