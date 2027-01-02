@@ -38,6 +38,10 @@ from src.shared.python.impact_optimization.impact_target import (
     ImpactTarget,
     MeasuredImpact,
 )
+from src.shared.python.impact_optimization.jacobian_damping import (
+    CalibrationSettings,
+    calibrate_damped_step,
+)
 from src.shared.python.impact_optimization.physiological_envelope import (
     PhysiologicalEnvelope,
 )
@@ -74,11 +78,23 @@ class OptimiserConfig:
     restart_scale_nm: float = 5.0
     trust_penalty_weight: float = 1.0e3
     tolerance: ImpactTolerance = ImpactTolerance()
+    #: Jacobian-calibrated damping polish steps after the L-BFGS-B solve.
+    calibration_steps: int = 1
+    calibration_step_nm: float = 1.0
+    calibration_trust_radius_nm: float = 5.0
 
     def __post_init__(self) -> None:
         require(self.n_knots >= 2, "n_knots must be >= 2", self.n_knots)
         require(self.max_iterations >= 1, "max_iterations must be >= 1")
         require(self.restarts >= 0, "restarts must be >= 0")
+        require(self.calibration_steps >= 0, "calibration_steps must be >= 0")
+        for name in ("calibration_step_nm", "calibration_trust_radius_nm"):
+            value = float(getattr(self, name))
+            require(
+                math.isfinite(value) and value > 0.0,
+                f"{name} must be positive and finite",
+                value,
+            )
         require(
             math.isfinite(self.restart_scale_nm) and self.restart_scale_nm >= 0.0,
             "restart_scale_nm must be non-negative and finite",
@@ -127,6 +143,10 @@ class ImpactSolution:
     face_error_deg: float = float("nan")
     path_error_deg: float = float("nan")
     aoa_error_deg: float = float("nan")
+    #: Levenberg-Marquardt damping used by the calibrated polish (#14559).
+    damping: float = float("nan")
+    #: Condition number of the calibrated impact Jacobian (#14559).
+    jacobian_condition: float = float("nan")
 
     @property
     def achieved_speed_mph(self) -> float:
@@ -252,6 +272,34 @@ def solve_impact_trajectory(
             lo, hi = (mid, hi) if inside <= trust_region.radius else (lo, mid)
         best_p = lo * best_p
 
+    # Jacobian-calibrated damping polish (#14559): accept only a step whose
+    # calibrated gain ratio is positive and whose trajectory stays in region.
+    damping = math.nan
+    condition = math.nan
+    if cfg.calibration_steps > 0:
+        lam: float | None = None
+        for _ in range(cfg.calibration_steps):
+            polish = calibrate_damped_step(
+                run,
+                best_p,
+                target,
+                CalibrationSettings(
+                    step_nm=cfg.calibration_step_nm,
+                    trust_radius_nm=cfg.calibration_trust_radius_nm,
+                    damping=lam,
+                ),
+                feasible=lambda candidate: (
+                    trust_region.deviation(candidate.trajectory)
+                    <= trust_region.radius
+                ),
+            )
+            damping = polish.damping
+            condition = polish.calibration.condition_number
+            lam = polish.next_damping
+            if not polish.accepted:
+                break
+            best_p = best_p + polish.step
+
     out = run(best_p)
     util = np.max(
         np.stack([envelope.utilisation(row) for row in out.torque_nm]), axis=0
@@ -273,6 +321,8 @@ def solve_impact_trajectory(
         face_error_deg=errors[0],
         path_error_deg=errors[1],
         aoa_error_deg=errors[2],
+        damping=damping,
+        jacobian_condition=condition,
     )
     ensure(sol.max_utilisation <= 1.0 + 1e-9, "envelope exceeded", sol.max_utilisation)
     ensure(
