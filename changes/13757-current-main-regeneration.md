@@ -1,8 +1,8 @@
 ---
 issue: 13757
-summary: "Record Iron Regeneration Blocker and Preserve Fitted Historical Replay"
+summary: "Restore the Nominal Iron Address and Preserve Fitted Historical Replay"
 ---
 
-PR #18515 on dwight-cx-grip13757b/iron7. Current-base nominal iron regeneration fails the unchanged legal-tee contract (+104.4 mm > 101.6 mm); old receipts are preserved and provenance remains blocked. The B speed pin and every limit remain unchanged. Follow-up #18555 remains open; independent exact-head review is required before arming.
+PR #18515 on dwight-cx-grip13757b/iron7 restores the floating 7-iron tracking address from the calibrated pose before replay. The completed nominal run and scaled model are in `anthro_iron_grip13757`. Both current-base provenance checks pass. The 101.6 mm ceiling, 40.20 m/s historical B pin and all other limits are unchanged.
 
-The static-seed/ZMP attempt is retained separately in `anthro_iron_seeds_zmp_grip13757`; its source chain validates, but physical acceptance is REJECTED (3000.58 mm whole-marker RMS against the unchanged 95 mm gate). The nominal attempt emits no receipt, leaving two provenance tests blocked. The regeneration record includes exact source/runtime/model hashes. No arming; qualification remains with #18555.
+Physical acceptance remains REJECTED. Nominal tracking reaches 96.49 mm RMS and 9.59 mm closure. Static-seed/ZMP tracking worsens from 75.55 mm on main to 3000.58 mm with the selected grip. Review the trail wrist at address and retain #18555 for qualification. Independent review is required. This lane leaves the PR unarmed.

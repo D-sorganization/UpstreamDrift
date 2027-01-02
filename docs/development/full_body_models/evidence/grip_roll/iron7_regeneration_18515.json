@@ -26,16 +26,6 @@
     "--capture",
     "iron"
   ],
-  "nominal_attempt": {
-    "extra_arguments": [],
-    "status": "failed_before_receipt",
-    "stage": "dynamics_setup",
-    "error_type": "ValueError",
-    "error": "address ball tee height +104.4 mm is outside [0, 101.6] mm: no legal tee holds the ball (floating)",
-    "receipt_emitted": false,
-    "generated_scaled_spec_sha256": "3e229bf0e388a15ad49104231ba03585c0494dc7e2806da378543c73ce932a70",
-    "generated_scaled_spec_canonical_sha256": "d1306157f83c4abaf0648daf3235c76cd585de9542a6b341dad3a406038703ba"
-  },
   "static_seed_zmp_attempt": {
     "extra_arguments": [
       "--static-seeds",
@@ -76,5 +66,59 @@
     "src/engines/physics_engines/opensim/models/generated/full_body_anthro_iron7.osim": "a3739d3e64b2afaac13139f494e96c8d83e5b2e12992716191672ee9fe509fac",
     "src/engines/physics_engines/opensim/models/generated/full_body_anthro_iron7.receipt.json": "7d738e62726d0bbd2067fc4a7c7ccdae4291f3d4ab68f986e5420fdcfb87a9ea"
   },
-  "remaining_blocker": "No nominal current-base receipt exists; its two existing provenance tests remain failing. Physical qualification stays blocked under #18555."
+  "remaining_blocker": "Physical acceptance remains rejected. Requalification stays with #18555.",
+  "original_nominal_failure": {
+    "extra_arguments": [],
+    "status": "failed_before_receipt",
+    "stage": "dynamics_setup",
+    "error_type": "ValueError",
+    "error": "address ball tee height +104.4 mm is outside [0, 101.6] mm: no legal tee holds the ball (floating)",
+    "receipt_emitted": false,
+    "generated_scaled_spec_sha256": "3e229bf0e388a15ad49104231ba03585c0494dc7e2806da378543c73ce932a70",
+    "generated_scaled_spec_canonical_sha256": "d1306157f83c4abaf0648daf3235c76cd585de9542a6b341dad3a406038703ba"
+  },
+  "nominal_attempt": {
+    "extra_arguments": [],
+    "status": "completed",
+    "receipt_file": "docs/development/full_body_models/evidence/ground_support/anthro_iron_grip13757/receipt.json",
+    "scaled_spec_file": "docs/development/full_body_models/evidence/ground_support/anthro_iron_grip13757/full_body_spec_hipcal_scaled.json",
+    "generator_scaled_spec_raw_sha256_before_lf_normalization": "3e229bf0e388a15ad49104231ba03585c0494dc7e2806da378543c73ce932a70",
+    "tracking_address": {
+      "original_tee_m": 0.10441975555103947,
+      "restored_tee_m": -4.996003610813204e-16,
+      "blend_duration_s": 0.08333333333333333
+    },
+    "base_spec_sha256": "715a5c4cf243b3926864a5cff5112a30a692f9f23bd0cf36ab2835f48e35b52b",
+    "scaled_spec_sha256": "f06a472440ba1695e504a97a19552ddf6f44fb6aaf61d32795f886d1045843e4",
+    "scaled_spec_canonical_sha256": "d1306157f83c4abaf0648daf3235c76cd585de9542a6b341dad3a406038703ba",
+    "capture_sha256": "00a70c1ec0a887c28f9c0397766904eb9e79dee9f6d2bbd0cbb0062445adf561",
+    "candidate_sha256": "2caa3ce94e596dd61d50172229ad04a98c5235be6388566b4376be4ba41e2fcf",
+    "address_marker_rms_m": 0.11466148439973797,
+    "ik_marker_rms_m": 0.061883819408390356,
+    "dynamics_marker_rms_m": 0.09649321138416748,
+    "max_closure_residual_m": 0.009590506839055081,
+    "acceptance_status": "REJECTED",
+    "is_physically_accepted": false,
+    "elapsed_s": 610.619283699998
+  },
+  "old_grip_static_seed_zmp_control": {
+    "main_sha": "1ce7784e6ab787a7fb965598d2dda0c663191302",
+    "extra_arguments": [
+      "--static-seeds",
+      "--zmp-filter",
+      "--fix-club-markers"
+    ],
+    "base_spec_sha256": "28d7525e8dbb3b20a05bf9d4c5b2c23aa044cdd5e8776354e5c283be26e4ef5c",
+    "scaled_spec_sha256": "bd935c4158c613e8b0a673dc96a4147447a454bba0951f2ecc56e12d47e5f92f",
+    "scaled_spec_canonical_sha256": "67322cc416d930f7c873a4e8f90f55acb67f2326b9cd48e52ba64ded0cf0a1ab",
+    "capture_sha256": "00a70c1ec0a887c28f9c0397766904eb9e79dee9f6d2bbd0cbb0062445adf561",
+    "candidate_sha256": "2caa3ce94e596dd61d50172229ad04a98c5235be6388566b4376be4ba41e2fcf",
+    "address_marker_rms_m": 0.03042518738265476,
+    "ik_marker_rms_m": 0.031090979200379506,
+    "dynamics_marker_rms_m": 0.07554529663879402,
+    "max_closure_residual_m": 0.0018108966715395896,
+    "acceptance_status": "REJECTED",
+    "is_physically_accepted": false,
+    "elapsed_s": 450.39547659999516
+  }
 }

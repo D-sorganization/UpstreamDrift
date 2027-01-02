@@ -90,26 +90,56 @@ were regenerated from this document. The synthetic M1 export was rebuilt
 from the current driver reference with the synthetic input in
 `test_reduction._synthetic`; only its source-model SHA-256 changed.
 
-Ground-support regeneration against the selected-grip parent is attempted
-with the unchanged canonical nominal and static-seed/ZMP commands. The
-nominal run reaches dynamics setup but fails the existing legal-tee
-contract: its address ball needs a +104.4 mm tee, above the 101.6 mm ceiling.
-No valid nominal receipt is produced. The historical nominal receipt is
-not re-hashed or relabelled as a result for the new grip; its two provenance
-checks remain blocking.
+## Address Recovery and Static-Seed Comparison
 
-The static-seed/ZMP run completes and emits the actual receipt and final
-scaled model in `ground_support/anthro_iron_seeds_zmp_grip13757/`. The current
-calibrated provenance checks now validate that run against the current base.
-Its acceptance block is **REJECTED**: address / IK / tracked dynamics RMS are
-77.89 / 161.86 / 3000.58 mm, and whole-marker error exceeds the unchanged
-95 mm limit. Closure is 228.88 mm against the unchanged 5 mm limit.
-This is rejected tracking evidence, never a qualified replacement for the
-old fitted-grip accuracy. Both older receipt directories and existing
-handoff citations are preserved.
-Follow-up #18555 remains the existing qualification work item.
-The regeneration record beside this note contains the commands, runtime,
-source and output-model digests, and outcomes without capture samples.
+The initial nominal run failed because the smoothed tracking reference put
+the bottom of the address ball 104.4 mm above the calibrated ground after
+foot preload. Address IK itself constrains the sole. The swing solve and
+smoothing can move the club away from that fitted pose.
+
+For a 7-iron with ball impact enabled, evaluate the rendered face centre in
+world coordinates after the replay foot preload. If its Z coordinate minus
+ball radius and ground height exceeds 101.6 mm, return to the calibrated
+address. If preload buries that endpoint, solve for zero tee height along
+the segment from calibration to the filtered pose with Brent's method.
+For elapsed time t in seconds, set u = min(1, 12t) and add the initial
+coordinate difference times 1 − 10u³ + 15u⁴ − 6u⁵ to the reference. This
+taper ends after one period of the existing 12 Hz tracking filter with
+zero first and second derivatives. ZMP evaluation and weld projection
+follow. Replay checks the actual loaded pose against the unchanged legal
+interval. The ground plane, joint limits and historical B pin are unchanged.
+
+The completed nominal run restores the ball to ground level. Address,
+trajectory IK and tracked RMS are 114.66, 61.88 and 96.49 mm. Tracking
+exceeds 95 mm and closure reaches 9.59 mm against 5 mm. The nominal
+verdict remains **REJECTED**. At initialization, the weld-projected
+trail wrist exceeds the calibration bounds on both axes. The IK bounds
+do not constrain the subsequent weld projection.
+
+Run the nominal command with `--address-only` to inspect `wrist_check`.
+It compares both wrists and forearms in radians with the existing IK
+bounds and reports degrees. These model coordinates are distinct from
+anatomical angles derived from segment orientations.
+
+The same static-seed/ZMP command on main at `1ce7784e6ab7` and on the
+selected grip uses matching capture and candidate hashes. The selected
+grip worsens all four errors. Both runs lack the normal-force evidence
+required by the acceptance contract.
+
+| Static-Seed/ZMP Metric | Main, Old Grip | Selected Grip |
+| --- | ---: | ---: |
+| Address Marker RMS (mm) | 30.43 | 77.89 |
+| IK Marker RMS (mm) | 31.09 | 161.86 |
+| Tracked Marker RMS (mm), Limit 95 | 75.55 | 3000.58 |
+| Maximum Closure (mm), Limit 5 | 1.81 | 228.88 |
+| Weight Fraction Range (BW) | 0.35–2.56 | 0.00–189.87 |
+| Verdict | REJECTED | REJECTED |
+
+The new nominal and static receipts live separately under
+`ground_support/anthro_iron_grip13757/` and
+`ground_support/anthro_iron_seeds_zmp_grip13757/`. Historical receipt
+directories and their citations remain intact. Physical qualification
+and historical B requalification remain open under #18555.
 
 Regeneration uses Python 3.12.10, NumPy 2.4.4, SciPy 1.17.1 and MuJoCo 3.8.0
 on Windows, with one BLAS/OpenMP thread. The prior Linux solver stack was
@@ -144,13 +174,10 @@ for name, flags in [
     ("anthro_iron", []),
     ("anthro_iron_seeds_zmp", ["--static-seeds", "--zmp-filter", "--fix-club-markers"]),
 ]:
-    try:
-        cli.run_pipeline(cli.build_parser().parse_args(
-            common + flags + ["--out", str(scratch / name)]))
-    except ValueError as exc:
-        print(f"{name}: {exc}")
+    cli.run_pipeline(cli.build_parser().parse_args(
+        common + flags + ["--out", str(scratch / name)]))
 ```
 
-The nominal failure is recorded, not suppressed as a successful run. Only the
-calibrated JSON receipt and its final scaled model are retained in Git; no
-raw trajectory, dynamics record, capture, playback or private path is added.
+Only the JSON receipts and final scaled models are retained in Git.
+The regeneration record preserves the initial failure and raw generator
+digests before normalizing line endings to LF for Git.

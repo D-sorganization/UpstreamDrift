@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import numpy as np
@@ -17,6 +17,7 @@ from src.shared.python.motion_matching.pipeline.constants import (
     DRIVER_SOLE_CLEARANCE_MAX_M,
     DRIVER_SOLE_CLEARANCE_MIN_M,
     DRIVER_SOLE_CLEARANCE_TARGET_M,
+    TRACKING_CUTOFF_HZ,
 )
 from src.shared.python.motion_matching.tour_capture_contract import MARKER_SEGMENTS
 
@@ -122,3 +123,73 @@ def assert_driver_sole_clearance(
             f"driver sole is {height_m * 1e3:.1f} mm above ground; "
             f"the band is {low * 1e3:.1f}-{high * 1e3:.1f} mm"
         )
+
+
+def ground_floating_iron(
+    track: np.ndarray,
+    times: np.ndarray,
+    address: np.ndarray,
+    tee_height: Callable[[np.ndarray], float],
+) -> np.ndarray:
+    """Recover a floating iron from its sole-constrained calibration before replay."""
+    from scipy.optimize import brentq
+
+    from src.shared.python.model_appearance.ball import MAX_TEE_HEIGHT_M
+
+    if (
+        track.ndim != 2
+        or address.shape != track.shape[1:]
+        or times.shape != (len(track),)
+    ):
+        raise ValueError("address and times must match tracking columns and rows")
+    if not len(times) or not np.all(np.diff(times) > 0):
+        raise ValueError("expected increasing tracking times")
+    if not np.isfinite(times).all() or not np.isfinite(address).all():
+        raise ValueError("address and times must be finite")
+    if tee_height(track[0]) <= MAX_TEE_HEIGHT_M:
+        return track
+    # Foot preload can put the calibrated face slightly below ball height.
+    # Find the grounded pose along the return to the tracking reference.
+    if tee_height(address) < 0:
+        delta = track[0] - address
+        fraction = brentq(lambda x: tee_height(address + x * delta), 0, 1)
+        address = address + fraction * delta
+    # A quintic taper preserves endpoint velocity and acceleration, and
+    # vanishes after one period of the tracking low-pass cutoff.
+    u = np.clip((times - times[0]) * TRACKING_CUTOFF_HZ, 0, 1)
+    weight = 1 - u**3 * (10 - 15 * u + 6 * u**2)
+    return track + weight[:, None] * (address - track[0])
+
+
+def iron_tracking_address(
+    track: np.ndarray,
+    lane: Any,
+    sim: Any,
+    kin: Any,
+    spec: Mapping[str, Any],
+    address: np.ndarray,
+    report: dict[str, Any],
+) -> np.ndarray:
+    """Evaluate the iron face after the same foot preload used in replay."""
+    from src.shared.python.model_appearance.ball import address_tee_height_m
+    from src.shared.python.motion_matching.full_body_forward_dynamics import (
+        preload_feet,
+    )
+
+    club = spec.get("club")
+    if not isinstance(club, Mapping) or club.get("name") != "iron7":
+        return track
+
+    def tee_height(q: np.ndarray) -> float:
+        loaded = preload_feet(sim, q)
+        centre = cft.model_face_centres(kin, loaded[None, :], spec)[0]
+        return address_tee_height_m(centre, lane.ground.height_m)
+
+    fixed = ground_floating_iron(track, lane.times, address, tee_height)
+    if fixed is not track:
+        report["tracking_address"] = {
+            "original_tee_m": tee_height(track[0]),
+            "restored_tee_m": tee_height(fixed[0]),
+            "blend_duration_s": 1 / TRACKING_CUTOFF_HZ,
+        }
+    return fixed

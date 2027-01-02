@@ -45,6 +45,9 @@ from src.shared.python.motion_matching.pipeline.address import (
     search_segment_scales,
     solve_address_stage,
 )
+from src.shared.python.motion_matching.pipeline.address_club import (
+    iron_tracking_address,
+)
 from src.shared.python.motion_matching.pipeline.address_feet import (
     CANONICAL_FOOT_PROGRESSION,
     build_foot_targets,
@@ -1315,6 +1318,10 @@ def _simulate_and_receipt(
     args = ctx.args
     tracking = getattr(args, "tracking", "kkt")
     q_track = smooth_lane_into_receipt(q_ref, lane, TRACKING_CUTOFF_HZ, sim, ik_report)
+    if getattr(lane, "ball_impact", None) is not None:
+        q_track = iron_tracking_address(
+            q_track, lane, sim, kin, cal_res.scaled_spec, cal_res.address2.q, ik_report
+        )
     zmp = lane_reference_zmp(sim, lane, q_track)
     q_track, zmp, zmp_filter_report, centroidal_report = _feasibility_filters(
         args, (lane, kin, sim, ctx.log), q_track, zmp
@@ -1545,6 +1552,17 @@ def run_address_stage(args: argparse.Namespace) -> dict[str, Any]:
     angles, translations = split_address_coordinates(names, cal_res.address2.q)
     report["address_coordinates_deg"] = angles
     report["address_translations_m"] = translations
+    # Compare native coordinates directly in radians so a boundary value
+    # cannot cross its IK limit through degree conversion.
+    report["wrist_check"] = {
+        name: {
+            "angle_deg": angles[name],
+            "limits_deg": np.degrees([lo, hi]).tolist(),
+            "within_bounds": bool(lo <= cal_res.address2.q[names.index(name)] <= hi),
+        }
+        for name, (lo, hi) in wrist_bounds().items()
+        if name in angles
+    }
     out = Path(args.out) / "address_report.json"
     out.write_text(json.dumps(report, indent=2, sort_keys=True, default=str) + "\n")
     return report

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -46,7 +47,7 @@ def test_run_address_stage_writes_report_with_hip_coordinates(
     monkeypatch.setattr(
         cli, "calibrate_run", lambda a: SimpleNamespace(cal_res=cal_res)
     )
-    report = cli.run_address_stage(SimpleNamespace(out=tmp_path))
+    report = cli.run_address_stage(Namespace(out=tmp_path))
     assert report["hip_coordinates_deg"] == pytest.approx(
         {"hip_rotation_l": -12.0, "hip_adduction_l": 5.0}
     )
@@ -78,4 +79,28 @@ def test_canonical_address_enables_foot_progression_by_default() -> None:
     action = next(
         a for a in cli.build_parser()._actions if a.dest == "foot_progression"
     )
+    assert action.choices is not None
     assert tuple(action.choices) == MODES
+
+
+def test_address_wrist_check_reports_both_sides_without_clipping(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bounds = cli.wrist_bounds()
+    names = tuple(bounds)
+    q = np.zeros(len(names))
+    q[names.index("RWInputX")] = bounds["RWInputX"][1] + np.radians(1.0)
+    cal = SimpleNamespace(
+        address_report={},
+        kin=SimpleNamespace(coordinate_order=names),
+        address2=SimpleNamespace(q=q),
+    )
+    monkeypatch.setattr(cli, "calibrate_run", lambda a: SimpleNamespace(cal_res=cal))
+    cli.run_address_stage(Namespace(out=tmp_path))
+    check = json.loads((tmp_path / "address_report.json").read_text())["wrist_check"]
+    assert set(check) == set(names)
+    assert check["LWInputY"]["within_bounds"]
+    assert not check["RWInputX"]["within_bounds"]
+    assert check["RWInputX"]["angle_deg"] == pytest.approx(
+        check["RWInputX"]["limits_deg"][1] + 1.0
+    )
