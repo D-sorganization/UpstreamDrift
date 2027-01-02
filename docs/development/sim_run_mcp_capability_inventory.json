@@ -47,6 +47,13 @@
       "id": "predict_intervention",
       "kind": "agent_capability",
       "runtime_status": "available"
+    },
+    {
+      "description": "Agent API capability `render_momentum` via sim_run",
+      "id": "render_momentum",
+      "kind": "agent_capability",
+      "runtime_status": "unavailable",
+      "unavailable_reason": "module not importable (ImportError: No module named 'src.shared.python.momentum.render')"
     }
   ],
   "engines": [

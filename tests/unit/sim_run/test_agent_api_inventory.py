@@ -12,7 +12,7 @@ from src.sim_run.agent_api import (
     read_auth_token,
     read_private_mode,
 )
-from src.sim_run.mcp import SecurityPolicy
+from src.sim_run.mcp import SecurityPolicy, SimulationMcpServer
 
 
 @pytest.mark.unit
@@ -85,3 +85,37 @@ def test_inventory_generator_idempotent() -> None:
     first = build_capability_inventory()
     second = build_capability_inventory()
     assert first == second
+
+
+# Transport and run-record tools, which the inventory does not list.
+_CORE_TOOLS = {
+    "ball_flight_spin_view",
+    "describe_engines",
+    "submit_run",
+    "get_run",
+    "fetch_artifact",
+}
+
+
+@pytest.mark.unit
+def test_inventory_lists_every_non_core_mcp_tool() -> None:
+    inventory = build_capability_inventory()
+    listed = {
+        row["id"]
+        for section in ("putting_tools", "agent_capabilities")
+        for row in inventory[section]
+    }
+    served = {spec["name"] for spec in SimulationMcpServer().tool_specs()}
+    assert listed == served - _CORE_TOOLS
+
+
+@pytest.mark.unit
+def test_render_momentum_is_unavailable_without_its_renderer() -> None:
+    missing = {"src.shared.python.momentum.render.capture": None}
+    with patch.dict("sys.modules", missing):
+        inventory = build_capability_inventory()
+    row = next(
+        r for r in inventory["agent_capabilities"] if r["id"] == "render_momentum"
+    )
+    assert row["runtime_status"] == "unavailable"
+    assert "ImportError" in row["unavailable_reason"]

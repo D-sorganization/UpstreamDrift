@@ -51,3 +51,4 @@ records; public docs do not describe that surface.
 | `native_export_status` | available | — |
 | `kinetic_match` | available | — |
 | `predict_intervention` | available | — |
+| `render_momentum` | unavailable | module not importable (ImportError: No module named 'src.shared.python.momentum.render') |
