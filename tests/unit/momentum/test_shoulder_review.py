@@ -1,5 +1,7 @@
 """Synthetic archive contracts for the shoulder review renderer (#18494)."""
 
+from typing import Any, cast
+
 import numpy as np
 import pytest
 
@@ -34,7 +36,7 @@ def archive(path, **overrides):
         "ev_frames": [0, 1, 3],
     }
     values.update(overrides)
-    np.savez(path, **values)
+    np.savez(path, **cast("dict[str, Any]", values))
 
 
 def test_anatomical_mapping_and_optional_connectors(tmp_path):
