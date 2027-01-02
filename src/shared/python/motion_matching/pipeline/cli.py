@@ -1302,20 +1302,16 @@ def _maybe_replay_sensitivity(
     )
 
 
-def _simulate_and_receipt(
+def _prepare_track(
     ctx: PipelineContext,
     lane: Lane,
     kin: Any,
     sim: Any,
-    adapter: Any,
-    labels: tuple[str, ...],
     q_ref: np.ndarray,
-    cal_res: _CalibrateAndScaleResult,
-    base_spec: dict[str, Any],
     ik_report: dict[str, Any],
-    provenance: BaseSpecProvenance | None = None,
-) -> dict[str, Any]:
-    """Execute forward dynamics tracking replay, renders, and receipt generation."""
+    cal_res: _CalibrateAndScaleResult,
+) -> tuple[Any, ...]:
+    """Filter, neck-solve and replay ``q_ref``; return track and reports."""
     args = ctx.args
     tracking = getattr(args, "tracking", "kkt")
     q_track = smooth_lane_into_receipt(q_ref, lane, TRACKING_CUTOFF_HZ, sim, ik_report)
@@ -1336,16 +1332,72 @@ def _simulate_and_receipt(
     record, sim_q = replay(
         sim, lane, q_track, tracking_backend=tracking, reference_hook=hook
     )
-    if (base_spec.get("club") or {}).get("name") == "iron7":
-        order = list(kin.coordinate_order)
-        cal_res.address_report["wrist_within_bounds"] = {
-            stage: {
-                name: bool(lo <= q[order.index(name)] <= hi)
-                for name, (lo, hi) in wrist_bounds().items()
-                if name in order
-            }
-            for stage, q in (("calibrated", cal_res.address2.q), ("replay", sim_q[0]))
+    return (
+        q_track,
+        zmp,
+        record,
+        sim_q,
+        hook,
+        weld_report,
+        zmp_filter_report,
+        centroidal_report,
+        shooting_report,
+        neck_solve,
+        fd_neck,
+        tracking,
+    )
+
+
+def _record_iron_wrist_bounds(
+    cal_res: _CalibrateAndScaleResult,
+    base_spec: dict[str, Any],
+    kin: Any,
+    sim_q: np.ndarray,
+) -> None:
+    """Record calibrated/replay wrist-bound flags for iron7 runs."""
+    if (base_spec.get("club") or {}).get("name") != "iron7":
+        return
+    order = list(kin.coordinate_order)
+    cal_res.address_report["wrist_within_bounds"] = {
+        stage: {
+            name: bool(lo <= q[order.index(name)] <= hi)
+            for name, (lo, hi) in wrist_bounds().items()
+            if name in order
         }
+        for stage, q in (("calibrated", cal_res.address2.q), ("replay", sim_q[0]))
+    }
+
+
+def _simulate_and_receipt(
+    ctx: PipelineContext,
+    lane: Lane,
+    kin: Any,
+    sim: Any,
+    adapter: Any,
+    labels: tuple[str, ...],
+    q_ref: np.ndarray,
+    cal_res: _CalibrateAndScaleResult,
+    base_spec: dict[str, Any],
+    ik_report: dict[str, Any],
+    provenance: BaseSpecProvenance | None = None,
+) -> dict[str, Any]:
+    """Execute forward dynamics tracking replay, renders, and receipt generation."""
+    args = ctx.args
+    (
+        q_track,
+        zmp,
+        record,
+        sim_q,
+        hook,
+        weld_report,
+        zmp_filter_report,
+        centroidal_report,
+        shooting_report,
+        neck_solve,
+        fd_neck,
+        tracking,
+    ) = _prepare_track(ctx, lane, kin, sim, q_ref, ik_report, cal_res)
+    _record_iron_wrist_bounds(cal_res, base_spec, kin, sim_q)
     finish = finish_feasibility_report(
         sim,
         times_track=lane.times,

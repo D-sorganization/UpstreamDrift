@@ -290,11 +290,7 @@ def _run_lm_loop(
     free: NDArray[np.bool_],
     low: Array,
     high: Array,
-    *,
-    iterations: int = 60,
-    damping: float = 1e-4,
-    tolerance_m: float = 1e-7,
-    redistribute_bounds: bool = False,
+    opts: SolvePoseOptions,
 ) -> tuple[Array, int, IKTermination]:
     """Levenberg-Marquardt optimizer loop for pose fitting."""
     q = q_init.copy()
@@ -302,9 +298,9 @@ def _run_lm_loop(
     if not all(np.isfinite(x).all() for x in (q, residual, jacobian)):
         return q, 0, IKTermination.NON_FINITE
     cost = float(residual @ residual)
-    lam = max(damping, 1e-12)
+    lam = max(opts.damping, 1e-12)
     done = 0
-    while done < iterations:
+    while done < opts.iterations:
         done += 1
         gram = jacobian.T @ jacobian
         diag = np.diag(np.diag(gram) + 1e-9)
@@ -312,7 +308,7 @@ def _run_lm_loop(
             system = gram + lam * diag
             rhs = -jacobian.T @ residual
             step = np.asarray(np.linalg.solve(system, rhs), dtype=np.float64)
-            if redistribute_bounds:
+            if opts.redistribute_bounds:
                 _redistribute_step(
                     system, rhs, step, low[free] - q[free], high[free] - q[free]
                 )
@@ -336,7 +332,7 @@ def _run_lm_loop(
                 trial_cost,
             )
             lam = max(lam / 3.0, 1e-12)
-            if improvement < tolerance_m**2 and np.linalg.norm(step) < 1e-9:
+            if improvement < opts.tolerance_m**2 and np.linalg.norm(step) < 1e-9:
                 return q, done, IKTermination.CONVERGED
         else:
             lam *= 10.0
@@ -1013,10 +1009,7 @@ class BaseFullBodyIK:
                 prep.free,
                 prep.low,
                 prep.high,
-                iterations=opts.iterations,
-                damping=opts.damping,
-                tolerance_m=opts.tolerance_m,
-                redistribute_bounds=opts.redistribute_bounds,
+                opts,
             )
         return self._finalize_pose_fit(
             q,

@@ -64,6 +64,7 @@ class MujocoFrameKinematics:
     def body_poses(
         self, q: np.ndarray, frames: Sequence[str]
     ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        """World ``(rotation, translation)`` per named frame at ``q``."""
         poses = self._source.frame_poses(
             dict(zip(self._order, map(float, q), strict=True))
         )
@@ -254,6 +255,7 @@ def render_table(capture: str, records: Sequence[Mapping[str, Any]]) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Argument parser for the clubhead-speed decomposition."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--fixture", choices=sorted(FIXTURE_CAPTURES))
@@ -269,6 +271,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the selected series decomposition and print it."""
     args = build_parser().parse_args(argv)
     if args.fixture:
         capture, rows = fixture_series(args.fixture)
