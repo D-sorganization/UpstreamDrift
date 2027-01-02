@@ -35,11 +35,26 @@ class Swing:
         low, high = HEIGHT_RANGE_M
         if not low <= self.height <= high:  # also rejects NaN and infinity
             raise ValueError(f"height must be between {low} and {high} metres")
+        self._validate_mass()
+
+    def _validate_mass(self) -> float:
+        """Stored mass in kg; raises unless it is one finite positive real.
+
+        Mass scales every normalised channel, so an absent, non-scalar,
+        non-numeric or non-positive value must fail before any output exists.
+        """
+        array = np.asarray(self.data["total_mass"])
+        if array.shape != () or array.dtype.kind not in "iuf":
+            raise ValueError(f"{self.label}: total_mass must be one real mass in kg")
+        mass = float(array)
+        if not np.isfinite(mass) or mass <= 0:
+            raise ValueError(f"{self.label}: total_mass must be finite and positive, got {mass}")
+        return mass
 
     @property
     def mass(self) -> float:
-        """Golfer mass in kilograms."""
-        return float(self.data["total_mass"])
+        """Golfer mass in kilograms; finite and positive."""
+        return self._validate_mass()
 
     def over_limit(self, limit_n: float = 50.0) -> np.ndarray:
         """1.0 on frames whose stored pelvis force residual exceeds the limit.

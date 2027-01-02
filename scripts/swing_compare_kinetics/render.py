@@ -54,8 +54,9 @@ def _traces(fig, grid, package: Package, swings, frames, time) -> list:
         for column, normalised in ((2, False), (3, True)):
             axis = fig.add_subplot(grid[row, column])
             for swing, at, colour in zip(swings, frames, COLOURS, strict=True):
-                axis.plot(time, channel.sampled(swing, at, normalised), color=colour, lw=2)
-                _shade(axis, time, ~swing.valid(at), colour)
+                values = channel.sampled(swing, at, normalised)
+                axis.plot(time, values, color=colour, lw=2)
+                _shade(axis, time, ~swing.valid(at) | ~np.isfinite(values), colour)
             unit = KINDS[channel.kind][2 if normalised else 0]
             axis.set_title(f"{channel.label} [{unit}]", fontsize=12)
             axis.grid(alpha=0.3)
@@ -103,7 +104,7 @@ def render_package(
     if arrows:
         fig.text(0.02, 0.07, f"Arrow: 0.9 m = {arrows[2]:.0f} N (same for both)")
     moving = _figures(fig, grid, bones)
-    fig.text(0.98, 0.93, "Shaded: excluded, pelvis force residual over 50 N or untrusted",
+    fig.text(0.98, 0.93, "Shaded: excluded, nonfinite, residual over 50 N or untrusted",
              ha="right", fontsize=11)
     stamp = fig.text(0.98, 0.955, "", ha="right", fontsize=14)
     animated = [stamp, *cursors, *(a for *_, lines, f in moving for a in [*lines, f])]

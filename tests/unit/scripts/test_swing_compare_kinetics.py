@@ -1,6 +1,7 @@
 """Synthetic-data tests for the swing-versus-reference kinetics packages."""
 # fmt: off
 
+import csv
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -173,6 +174,122 @@ def test_summary_reports_maxima_over_valid_samples_only(case: str) -> None:
             assert row["valid_largest_difference"] == pytest.approx(1.0 / scale)
             assert row["valid_reference_peak"] == 0.0
             assert row["valid_at_reference_time_s"] == pytest.approx(0.1)
+
+_EXTREMA_KEYS = (
+    "swing_peak", "reference_peak", "largest_difference", "at_reference_time_s",
+    "valid_swing_peak", "valid_reference_peak", "valid_largest_difference",
+    "valid_at_reference_time_s",
+)
+_NONFINITE = (np.nan, np.inf, -np.inf)
+
+
+@pytest.mark.parametrize("bad", _NONFINITE)
+def test_summary_excludes_nonfinite_channel_samples(bad: float) -> None:
+    clean = synthetic() | {
+        "fit_residual_F": np.zeros((60, 3)),
+        "last_trusted": np.array(50),
+    }
+    grip_a = np.tile([1.0, 0.0, 0.0], (60, 1))
+    grip_b = np.tile([2.0, 0.0, 0.0], (60, 1))
+    grip_a[20, 0] = bad
+    grip_b[20, 0] = bad
+    swings = (
+        Swing(clean | {"grip_F": grip_a}, "A", 1.8),
+        Swing(clean | {"grip_F": grip_b}, "B", 1.8),
+    )
+    frames = np.array([10.0, 20.0, 40.0])
+    rows = cli._rows(swings, (frames, frames), frames / 100)
+    found = {r["kind"]: r for r in rows if r["channel"] == "Net force on club"}
+    for kind, scale in (("absolute", 1.0), ("normalised", 80.0 * GRAVITY_M_S2)):
+        row = found[kind]
+        assert row["valid_samples"] == 2
+        assert row["valid_swing_peak"] == pytest.approx(1.0 / scale)
+        assert row["valid_reference_peak"] == pytest.approx(2.0 / scale)
+        for key in _EXTREMA_KEYS:
+            assert np.isfinite(row[key]), key
+
+
+@pytest.mark.parametrize("bad", _NONFINITE)
+def test_summary_reports_unavailable_when_channel_is_never_finite(bad: float) -> None:
+    clean = synthetic() | {
+        "fit_residual_F": np.zeros((60, 3)),
+        "last_trusted": np.array(50),
+    }
+    grip = np.full((60, 3), bad)
+    swings = (
+        Swing(clean | {"grip_F": grip}, "A", 1.8),
+        Swing(clean | {"grip_F": grip.copy()}, "B", 1.8),
+    )
+    frames = np.array([10.0, 20.0, 40.0])
+    rows = cli._rows(swings, (frames, frames), frames / 100)
+    affected = [r for r in rows if r["channel"] == "Net force on club"]
+    assert len(affected) == 2
+    for row in affected:
+        assert row["valid_samples"] == 0
+        for key in _EXTREMA_KEYS:
+            assert row[key] == "unavailable", key
+    unaffected = [r for r in rows if r["package"] == "K00"]
+    assert unaffected
+    for row in unaffected:
+        assert row["valid_samples"] == 3
+        for key in _EXTREMA_KEYS:
+            assert np.isfinite(row[key]), key
+
+
+@pytest.mark.parametrize("mass", [0.0, -80.0, np.nan, np.inf])
+def test_cli_refuses_invalid_mass_before_writing_outputs(
+    tmp_path: Path, mass: float
+) -> None:
+    np.savez(tmp_path / "a.npz", **(synthetic() | {"total_mass": np.array(mass)}))
+    np.savez(tmp_path / "b.npz", **synthetic(80, 120.0))
+    out = tmp_path / "out"
+    argv = [str(tmp_path / "a.npz"), str(tmp_path / "b.npz"), "--out", str(out)]
+    argv += ["--heights", "1.8", "1.9", "--samples", "4", "--only", "K00"]
+    with pytest.raises(ValueError, match="mass"):
+        cli.main(argv)
+    assert not out.exists()
+
+
+def test_cli_summary_never_writes_nonfinite_values(tmp_path: Path) -> None:
+    pytest.importorskip("imageio_ffmpeg")
+    arrays = synthetic()
+    arrays["grip_F"] = arrays["grip_F"].copy()
+    arrays["grip_F"][5, 0] = np.nan
+    np.savez(tmp_path / "a.npz", **arrays)
+    np.savez(tmp_path / "b.npz", **synthetic(80, 120.0))
+    out = tmp_path / "out"
+    argv = [str(tmp_path / "a.npz"), str(tmp_path / "b.npz"), "--out", str(out)]
+    argv += ["--heights", "1.8", "1.9", "--samples", "4", "--only", "K00"]
+    assert cli.main(argv) == 0
+    assert next(out.glob("K00_*.mp4")).stat().st_size > 0
+    with (out / "summary.csv").open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    for row in rows:
+        for value in row.values():
+            assert value.lower() not in {"nan", "inf", "-inf", "infinity", "-infinity"}
+    k00 = [r for r in rows if r["package"] == "K00"]
+    assert k00
+    for row in k00:
+        assert int(row["valid_samples"]) == 4
+        for key in _EXTREMA_KEYS:
+            assert np.isfinite(float(row[key])), key
+
+
+def test_shading_marks_nonfinite_channel_samples() -> None:
+    arrays = synthetic() | {"last_trusted": np.array(50)}
+    arrays["grip_F"] = arrays["grip_F"].copy()
+    arrays["grip_F"][20, 0] = np.nan
+    swing = Swing(arrays, "A", 1.8)
+    frames = np.array([10.0, 20.0, 30.0])
+    rejected = [False, True, False]
+    for axis in _plotted(swing, frames, "K04", 0):
+        paths = [p for c in axis.collections for p in c.get_paths()]
+        inside = [[any(p.contains_point((x + step, 0.5)) for p in paths)
+                   for x in range(len(frames))] for step in (-0.25, 0.25)]
+        inside[0][0], inside[1][-1] = inside[1][0], inside[0][-1]
+        shaded = [left and right for left, right in zip(*inside, strict=True)]
+        assert shaded == rejected
+
 
 def _plotted(swing: Swing, frames: np.ndarray, key: str, channel: int) -> list:
     """Absolute and normalised axes of one channel, drawn by the renderer."""

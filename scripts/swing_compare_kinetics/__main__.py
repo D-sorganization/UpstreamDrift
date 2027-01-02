@@ -29,20 +29,27 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+EXTREMA_KEYS = ("swing_peak", "reference_peak", "largest_difference", "at_reference_time_s")
+
+
 def _extrema(a, b, clock) -> dict[str, object]:
     """Peaks and largest difference, or "unavailable" when there are no samples."""
-    keys = ("swing_peak", "reference_peak", "largest_difference", "at_reference_time_s")
     if not len(clock):
-        return dict.fromkeys(keys, "unavailable")
+        return dict.fromkeys(EXTREMA_KEYS, "unavailable")
     worst = int(np.argmax(np.abs(a - b)))
     values = (a[np.argmax(np.abs(a))], b[np.argmax(np.abs(b))], (a - b)[worst], clock[worst])
-    return dict(zip(keys, map(float, values), strict=True))
+    return dict(zip(EXTREMA_KEYS, map(float, values), strict=True))
 
 
 def _rows(swings, frames, clock) -> list[dict[str, object]]:
-    """Peaks and largest event-aligned difference, absolute and normalised."""
+    """Peaks and largest event-aligned difference, absolute and normalised.
+
+    A sample is usable for a channel only when both swings' values there are
+    finite. ``valid_*`` columns also require the trusted/residual mask. Any
+    metric with no usable or valid samples left reports ``"unavailable"``.
+    """
     rows: list[dict[str, object]] = []
-    valid = np.logical_and(*(s.valid(f) for s, f in zip(swings, frames, strict=True)))
+    trusted = np.logical_and(*(s.valid(f) for s, f in zip(swings, frames, strict=True)))
     for package in PACKAGES:
         for channel in package.channels:
             for kind, unit, normalised in (
@@ -51,17 +58,15 @@ def _rows(swings, frames, clock) -> list[dict[str, object]]:
             ):
                 a, b = (channel.sampled(s, f, normalised)
                         for s, f in zip(swings, frames, strict=True))
-                worst = int(np.argmax(np.abs(a - b)))
-                trusted = _extrema(a[valid], b[valid], clock[valid])
+                usable = np.isfinite(a) & np.isfinite(b)
+                valid = usable & trusted
                 rows.append({
                     "package": package.key, "channel": channel.label,
                     "kind": kind, "unit": unit,
-                    "swing_peak": float(a[np.argmax(np.abs(a))]),
-                    "reference_peak": float(b[np.argmax(np.abs(b))]),
-                    "largest_difference": float((a - b)[worst]),
-                    "at_reference_time_s": float(clock[worst]),
+                    **_extrema(a[usable], b[usable], clock[usable]),
                     "valid_samples": int(valid.sum()),
-                    **{f"valid_{key}": value for key, value in trusted.items()},
+                    **{f"valid_{key}": value for key, value in
+                       _extrema(a[valid], b[valid], clock[valid]).items()},
                 })
     return rows
 

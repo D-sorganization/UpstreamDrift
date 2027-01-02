@@ -19,8 +19,31 @@ def _arrays() -> dict[str, np.ndarray]:
 
 def test_swing_exposes_mass_and_validates_height() -> None:
     assert Swing(_arrays(), "A", 1.7).mass == 70.0
+    assert Swing(_arrays() | {"total_mass": np.int64(70)}, "A", 1.7).mass == 70.0
     with pytest.raises(ValueError, match="height"):
         Swing(_arrays(), "A", -1.0)
+
+
+@pytest.mark.parametrize(
+    "mass",
+    [
+        0.0,
+        -70.0,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        True,
+        "70",
+        None,
+        [70.0],
+        np.array([70.0]),
+        np.array([70.0, 80.0]),
+        70.0 + 1j,
+    ],
+)
+def test_swing_rejects_invalid_mass(mass: object) -> None:
+    with pytest.raises(ValueError, match="mass"):
+        Swing(_arrays() | {"total_mass": mass}, "A", 1.7)  # type: ignore[arg-type]
 
 
 def test_sample_interpolates_between_frames() -> None:
