@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import zipfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -58,8 +59,52 @@ _SUFFIXES = {
 }
 
 
+def _pose_times(path: Path) -> list[float]:
+    """The pose archive's clock (``t`` seconds per row), or a contract error."""
+    import numpy as np
+
+    try:
+        with np.load(path, allow_pickle=False) as data:
+            return [float(value) for value in data["t"]]
+    except (KeyError, OSError, ValueError, zipfile.BadZipFile) as exc:
+        raise ValueError(
+            f"pose must be an .npz archive carrying a t array: {exc}"
+        ) from exc
+
+
+def _payload_times(path: Path) -> list[float]:
+    """One payload's clock (``frames[].time`` seconds), or a contract error."""
+    try:
+        frames = json.loads(path.read_text(encoding="utf-8"))["frames"]
+        return [float(frame["time"]) for frame in frames]
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"payload must be JSON carrying frames[].time values: {exc}"
+        ) from exc
+
+
+def _require_same_clock(name: str, times: list[float], pose_times: list[float]) -> None:
+    """One recording means one clock: same rows, same times (within 1 us)."""
+    if len(times) != len(pose_times) or any(
+        abs(value - reference) > 1e-6
+        for value, reference in zip(times, pose_times, strict=True)
+    ):
+        raise ValueError(
+            f"{name} clock does not match the pose clock "
+            f"({len(times)} payload rows vs {len(pose_times)} pose rows); "
+            "give pose and payload from one recording"
+        )
+
+
 class MomentumControls(BaseModel):
-    """Every control. With no input files the renderers draw synthetic data."""
+    """Every control. With no input files the renderers draw synthetic data.
+
+    In single mode ``pose``, ``payload`` and the optional ``split_payload``
+    are one recording: they are given together or not at all, and every
+    payload frame time must match the pose clock row for row. Mixing a
+    recording with synthetic data, or pairing equal-length files from
+    different recordings, is refused here rather than at render time.
+    """
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
@@ -95,12 +140,28 @@ class MomentumControls(BaseModel):
         if unused := sorted(set(other) & self.model_fields_set - self._defaulted()):
             raise ValueError(f"{unused} do not apply in {self.mode} mode")
         group = ("pose", "payload") if single else _COMPARE_INPUTS
+        if single and self.split_payload and not (self.pose and self.payload):
+            raise ValueError(
+                "split_payload is a second preset for the pose+payload "
+                "recording; give pose, payload and split_payload together"
+            )
         if len({bool(getattr(self, name)) for name in group}) > 1:
             raise ValueError(f"give {', '.join(group)} together")
         for name, suffix in _SUFFIXES.items():
             value = getattr(self, name)
             if value and not (value.lower().endswith(suffix) and Path(value).is_file()):
                 raise ValueError(f"{name} must be an existing {suffix} file")
+        if single and self.pose and self.payload:
+            pose_times = _pose_times(Path(self.pose))
+            _require_same_clock(
+                "payload", _payload_times(Path(self.payload)), pose_times
+            )
+            if self.split_payload:
+                _require_same_clock(
+                    "split_payload",
+                    _payload_times(Path(self.split_payload)),
+                    pose_times,
+                )
         return self
 
     def _defaulted(self) -> set[str]:
