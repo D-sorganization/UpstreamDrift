@@ -86,6 +86,11 @@ class Swing:
             _non_negative(f"floors[{name!r}] moment", moment)
 
     @property
+    def frame_count(self) -> int:
+        """Number of source frames in the payload."""
+        return len(self.visuals.frames)
+
+    @property
     def estimated(self) -> bool:
         """True when the body scale or the payload is estimated."""
         return self.scale.estimated or self.visuals.estimated
@@ -285,7 +290,7 @@ def _trace(
     # a load missing from any frame is unavailable, even when every load
     # that is present is determinable; momentum quantities have no loads
     available = quantity not in ("force", "moment") or len(loads) == (
-        len(subject.swing.visuals.frames) + len(reference.swing.visuals.frames)
+        subject.swing.frame_count + reference.swing.frame_count
     )
     return Trace(
         f"{name}.{quantity}.{AXES[column]}",
