@@ -22,15 +22,17 @@ from ..render.layout import (
 )
 from ..render.stage import render_dimmed, render_stage
 from .data import Pair
-from .scenes import SCENES, Scene, framed, overlay
+from .scenes import SCENES, Scene, framed, overlay, posed
 
 LAYOUTS = ("side", "overlay")
 # Wider plots than the single-swing views; the notes have their own footer.
-SIDE_PX = 864
+SIDE_PX = 800
 MAIN_PX = VIEW_SIZE[0] - SIDE_PX
-FOOTER_PX = 132
+FOOTER_PX = 100
 _BODY_PX = VIEW_SIZE[1] - FOOTER_PX
-STACK_PX = 280  # ring stack under the golfer in side-by-side stack views
+LABEL_PX = 30
+LEGEND_TOP = 52  # below a status stamp in the top-right corner
+NOTE_PX = 28
 # label, subject values, reference values, colour, all over phase
 Line = tuple[str, NDArray[np.float64], NDArray[np.float64], str]
 _ANGLES = {
@@ -71,7 +73,7 @@ def _angle_lines(pair: Pair, panel: str) -> list[Line]:
 
 def plot_height(entries: int) -> int:
     """Plot height left under a legend of ``entries`` rows and above the footer."""
-    return _BODY_PX - 24 - 36 * entries - 12
+    return _BODY_PX - LEGEND_TOP - (LABEL_PX + 12) * entries - 12
 
 
 def _plot(pair: Pair, panel: str, sample: int, height: int) -> Image.Image:
@@ -84,8 +86,8 @@ def _plot(pair: Pair, panel: str, sample: int, height: int) -> Image.Image:
     if panel in _ANGLES:
         lines = _angle_lines(pair, panel)
         first, second = lines
-        top.set_title(first[0], color=FOREGROUND, fontsize=17)
-        bottom.set_title(second[0], color=FOREGROUND, fontsize=17)
+        top.set_title(first[0], color=FOREGROUND, fontsize=26)
+        bottom.set_title(second[0], color=FOREGROUND, fontsize=26)
         for axis, (_, subject, reference, colour) in zip(
             (top, bottom), lines, strict=True
         ):
@@ -93,9 +95,9 @@ def _plot(pair: Pair, panel: str, sample: int, height: int) -> Image.Image:
             axis.plot(pair.phase, reference, "--", color=FOREGROUND, linewidth=2)
     else:
         unit = "|H|" if panel == "angular_momentum" else "|p|"
-        top.set_title(f"{unit}, Absolute", color=FOREGROUND, fontsize=17)
+        top.set_title(f"{unit}, Absolute", color=FOREGROUND, fontsize=26)
         bottom.set_title(
-            f"{unit} Difference, Body-Size Normalised", color=FOREGROUND, fontsize=17
+            f"{unit} Difference, Body-Size Normalised", color=FOREGROUND, fontsize=26
         )
         for group in pair.groups:
             key, colour = f"{group}.{panel}.magnitude", hex_colour(group)
@@ -109,7 +111,7 @@ def _plot(pair: Pair, panel: str, sample: int, height: int) -> Image.Image:
     for axis in (top, bottom):
         axis.set_facecolor(BACKGROUND)
         axis.axvline(pair.phase[sample], color=FOREGROUND, linewidth=2)
-        axis.tick_params(colors=FOREGROUND, labelsize=14)
+        axis.tick_params(colors=FOREGROUND, labelsize=20)
         for spine in axis.spines.values():
             spine.set_color("#6b7280")
     bottom.set_xticks(range(len(pair.events)), pair.events, rotation=30)
@@ -134,6 +136,8 @@ def _legend(pair: Pair, panel: str, sample: int) -> list[tuple[str, str]]:
             for v in (pair.traces[key][s][sample] for s in ("subject", "reference"))
         )
         word = pair.group_cue(group, panel, sample)
+        if word in ("higher", "lower"):
+            word += " for size"
         entries.append((f"{group.title()} {values}: {word}", hex_colour(group)))
     return entries
 
@@ -146,19 +150,15 @@ def _scene_image(pair: Pair, scene: Scene, layout: str, sample: int) -> Image.Im
     half = MAIN_PX // 2
     main = Image.new("RGB", (MAIN_PX, _BODY_PX), BACKGROUND)
     draw_on = (("Subject", pair.subject), ("Reference", pair.reference))
-    parts = [(scene.golfer or scene.build, 0, _BODY_PX)]
-    if scene.stack is not None:
-        golfer_px = _BODY_PX - STACK_PX
-        parts = [(parts[0][0], 0, golfer_px), (scene.stack, golfer_px, STACK_PX)]
-    draw = render_dimmed if scene.dim else render_stage
+    plain = scene.dim and pair.golfers is None
+    draw = render_dimmed if plain else render_stage
     for column, (label, context) in enumerate(draw_on):
-        for build, top, height in parts:
-            stage = build(pair, context, pair.row(context, sample), sample)
-            camera = framed(pair, context, scene, (half, height), build=build)
-            image = draw(stage, camera=camera, size=(half, height))
-            main.paste(image, (column * half, top))
+        stage = posed(pair, context, scene, sample)
+        camera = framed(pair, context, scene, (half, _BODY_PX))
+        image = draw(stage, camera=camera, size=(half, _BODY_PX))
+        main.paste(image, (column * half, 0))
         ImageDraw.Draw(main).text(
-            (column * half + 32, 130), label, font=_font(32), fill=FOREGROUND
+            (column * half + 32, 130), label, font=_font(LABEL_PX), fill=FOREGROUND
         )
     return main
 
@@ -166,23 +166,21 @@ def _scene_image(pair: Pair, scene: Scene, layout: str, sample: int) -> Image.Im
 def _notes(pair: Pair, layout: str, panel: str) -> Sequence[str]:
     synthetic = pair.subject.payload.synthetic or pair.subject.pose.synthetic
     key = (
-        "Colour: subject. Grey: reference."
+        "Colour: subject. Blue: reference."
         if layout == "overlay"
-        else "Same scales and camera. Plots: solid subject, dashed reference."
+        else "Same scales. Plots: solid subject, dashed reference."
     )
+    if layout == "overlay" and panel == "angular_momentum":
+        key += " Rings: right subject, left reference."
     source = "Synthetic data" if synthetic else "Model-derived, estimated"
-    cues = (
-        ()
-        if panel in _ANGLES
-        else ("Yellow ring and cue words: body-size-normalised, beyond sensitivity",)
-    )
+    cues = ()
     if panel == "angular_momentum":
-        cues = (
-            *cues,
-            f"Ring scale 0.50 m: {pair.ring_ref('group_com'):.1f} N·m·s per part, "
-            f"{pair.ring_ref('system_com'):.1f} in stacks (body rings drawn small)",
-        )
-    return (key, *cues, *pair.limits, source)
+        cues = (f"Full ring {pair.ring_ref('group_com'):.0f} N·m·s. Yellow: differs",)
+    first = f"{key} {' '.join(cues)}".strip()
+    if pair.caveat and not synthetic:
+        return (first, pair.caveat)  # the caveat already says "model estimate"
+    limits = (pair.caveat,) if pair.caveat else pair.limits
+    return (first, *limits, source)
 
 
 def render(pair: Pair, name: str, layout: str, sample: int) -> Image.Image:
@@ -199,4 +197,12 @@ def render(pair: Pair, name: str, layout: str, sample: int) -> Image.Image:
     )
     main = _scene_image(pair, scene, layout, sample)
     plot = _plot(pair, scene.panel, sample, plot_height(len(text.legend)))
-    return compose_view(main, plot, text, footer_px=FOOTER_PX)
+    return compose_view(
+        main,
+        plot,
+        text,
+        footer_px=FOOTER_PX,
+        label_px=LABEL_PX,
+        note_px=NOTE_PX,
+        legend_top=LEGEND_TOP,
+    )

@@ -45,7 +45,9 @@ def test_contact_sheet_grid(tmp_path) -> None:
         Image.new("RGB", (1920, 1080)).save(path)
         paths.append(path)
     sheet = contact_sheet(paths, columns=3, thumb_width=480)
-    assert sheet.size == (3 * 480, 2 * (270 + MIN_LABEL_PX + 12))
+    cells = 2 * (270 + MIN_LABEL_PX + 12)
+    # plus a blank band on top, where an external stamp can land
+    assert sheet.size == (3 * 480, cells + max(40, cells // 30))
 
 
 def test_contact_sheet_needs_images() -> None:

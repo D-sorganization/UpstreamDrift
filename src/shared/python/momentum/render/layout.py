@@ -62,13 +62,15 @@ def _wrap(notes: Sequence[str], font: ImageFont.FreeTypeFont, width: int) -> lis
     return lines
 
 
-def _draw_footer(draw: ImageDraw.ImageDraw, notes: Sequence[str], height: int) -> None:
-    font = _font(_FOOTER_PX)
+def _draw_footer(
+    draw: ImageDraw.ImageDraw, notes: Sequence[str], height: int, size: int
+) -> None:
+    font = _font(size)
     lines = _wrap(notes, font, VIEW_SIZE[0] - 48)
-    if len(lines) * _FOOTER_LINE + 4 > height:
+    if len(lines) * (size + 4) + 4 > height:
         raise ValueError(f"notes need {len(lines)} lines, footer is {height} px")
     for row, line in enumerate(lines):
-        top = VIEW_SIZE[1] - height + 4 + row * _FOOTER_LINE
+        top = VIEW_SIZE[1] - height + 4 + row * (size + 4)
         draw.text((24, top), line, font=font, fill=_NOTE)
 
 
@@ -87,6 +89,9 @@ def compose_view(
     *,
     footer_px: int = 0,
     side_notes: bool = False,
+    label_px: int = MIN_LABEL_PX,
+    note_px: int = _FOOTER_PX,
+    legend_top: int = 24,
 ) -> Image.Image:
     """Return the labelled 1920x1080 frame.
 
@@ -113,19 +118,20 @@ def compose_view(
             )
         canvas.paste(side, (width, body - side.height))
     draw = ImageDraw.Draw(canvas)
-    label = _font(MIN_LABEL_PX)
+    label = _font(label_px)
+    line = label_px + 12
     draw.text(
         (32, 24), text.title, font=_title_font(text.title, width - 48), fill=FOREGROUND
     )
     draw.text((32, 82), text.mode, font=label, fill=FOREGROUND)
     left = width + 24
-    first = 24 + (_STAMP_PX if side_notes else 0)
+    first = legend_top + (_STAMP_PX if side_notes else 0)
     for row, (name, colour) in enumerate(text.legend):
-        top = first + row * _LINE
-        draw.rectangle((left, top + 2, left + 24, top + 26), fill=colour)
+        top = first + row * line
+        draw.rectangle((left, top + 2, left + 24, top + label_px + 2), fill=colour)
         draw.text((left + 38, top), name, font=label, fill=FOREGROUND)
     if footer_px:
-        _draw_footer(draw, text.notes, footer_px)
+        _draw_footer(draw, text.notes, footer_px, note_px)
         return canvas
     if side_notes:
         _draw_side_notes(draw, text.notes, left, first + len(text.legend) * _LINE + 8)
@@ -147,11 +153,12 @@ def contact_sheet(
     height = round(thumb_width * VIEW_SIZE[1] / VIEW_SIZE[0])
     cell = height + _LINE
     rows = -(-len(paths) // columns)
-    sheet = Image.new("RGB", (columns * thumb_width, rows * cell), BACKGROUND)
+    head = max(40, (rows * cell) // 30)  # blank band: stamps land here
+    sheet = Image.new("RGB", (columns * thumb_width, head + rows * cell), BACKGROUND)
     draw = ImageDraw.Draw(sheet)
     for index, path in enumerate(paths):
         row, column = divmod(index, columns)
-        origin = (column * thumb_width, row * cell)
+        origin = (column * thumb_width, head + row * cell)
         with Image.open(path) as image:
             thumb = image.convert("RGB").resize((thumb_width, height))
         sheet.paste(thumb, origin)

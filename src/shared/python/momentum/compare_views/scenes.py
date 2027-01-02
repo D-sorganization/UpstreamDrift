@@ -12,14 +12,20 @@ from ..geometry import glyphs, linear, style
 from ..geometry.mesh import Mesh as Glyph
 from ..geometry.mesh import circle, tube
 from ..overlays import SegmentVisibility, joint_connectors, shoulder_board
-from ..render.context import Context
+from ..render.context import Context, hex_colour
+from ..render.golfer import Surface
 from ..render.stage import Camera, Mesh, Stage, fit_camera, stage_points
-from ..render.views import _meshes, _tube, body_rings
+from ..render.views import _meshes, _tube
 from .data import Pair
 
-GHOST = "#c9ced6"
+GHOST = "#8fe3ff"
 CUE = "#ffd166"
-_GHOST_ALPHA = 0.3
+_GHOST_ALPHA = 0.45
+_SEE_THROUGH = 0.6  # golfer opacity where graphics run inside the body
+_DIMMED = 0.22
+_LIT = frozenset({"arms", "club"})
+RING_SCALE = 0.45  # column rings: full scale is 0.5 m x this
+_COLUMN_GAP_M = 0.62
 _ANGULAR = "angular_momentum"
 Build = Callable[[Pair, Context, int, int], Stage]
 
@@ -32,8 +38,8 @@ class Scene:
     build: Build
     panel: str  # trace quantity, or a pose-angle panel name
     dim: bool = False  # draw dimmed limbs at exactly their opacity
-    golfer: Build | None = None  # side layout: the golfer alone ...
-    stack: Build | None = None  # ... with the ring stack drawn below
+    see_through: bool = False  # internal graphics: draw the golfer translucent
+    rings: str = ""  # "torus", "tornado" or "gears": column beside the golfer
 
 
 def _halos(pair: Pair, context: Context, row: int, sample: int, q: str) -> list[Glyph]:
@@ -48,79 +54,74 @@ def _halos(pair: Pair, context: Context, row: int, sample: int, q: str) -> list[
     return rings
 
 
-def _tori(pair: Pair, context: Context, row: int, sample: int, mode: str) -> list:
-    items: list[Glyph] = []
-    for name, group in context.payload.frames[row].groups.items():
-        items += glyphs.torus_glyph(
-            group.angular[mode],
-            pair.ring_ref(mode),
-            group.com,
-            name,
-            2.0 * np.pi * float(pair.phase[sample]),
-            estimated=group.estimated,
-            min_radius=style.MIN_VISIBLE_RADIUS_M,
-        )
-    return items
-
-
-def _torus(pair: Pair, context: Context, row: int, sample: int) -> Stage:
-    items = _tori(pair, context, row, sample, "group_com")
-    items += _halos(pair, context, row, sample, _ANGULAR)
-    return Stage(context.limbs(row, opacity=0.5), tuple(_meshes(items)))
-
-
 def _side_axis(camera: Camera) -> np.ndarray:
     right = np.cross((0.0, 0.0, 1.0), camera.direction)
     return right / np.linalg.norm(right)
 
 
-def _stack_golfer(pair: Pair, context: Context, row: int, sample: int) -> Stage:
-    mode = "system_com"
-    phase = 2.0 * np.pi * float(pair.phase[sample])
-    groups = context.payload.frames[row].groups
-    items = body_rings(groups, pair.ring_ref(mode), mode, phase)
-    items += _halos(pair, context, row, sample, _ANGULAR)
-    return Stage(context.limbs(row, opacity=0.4), tuple(_meshes(items)))
+def _shrunk(items: list[Glyph], centre: np.ndarray) -> list[Glyph]:
+    return [
+        replace(g, vertices=centre + RING_SCALE * (np.asarray(g.vertices) - centre))
+        for g in items
+    ]
 
 
-def _column(kind: str) -> Build:
-    def build(pair: Pair, context: Context, row: int, sample: int) -> Stage:
-        mode = "system_com"
-        frame = context.payload.frames[row]
-        camera = pair.camera(context)
-        base = np.array([*camera.focus[:2], 0.25]) + 1.0 * _side_axis(camera)
-        items = glyphs.stack_glyphs(
-            frame,
-            pair.ring_ref(mode),
-            base,
-            kind=kind,
-            mode=mode,
-            order=context.groups,
-            spacing=min(0.7, 1.8 / len(frame.groups)),
-            phase=2.0 * np.pi * float(pair.phase[sample]),
+def _column(
+    pair: Pair, context: Context, row: int, sample: int, kind: str, side: float = 1.0
+) -> list[Glyph]:
+    """One ring per group, bottom to top, in a column clear of the golfer."""
+    mode = "group_com" if kind == "torus" else "system_com"
+    frame = context.payload.frames[row]
+    camera = pair.camera(context)
+    base = np.array([*camera.focus[:2], 0.0])
+    base = base + side * _COLUMN_GAP_M * _side_axis(camera)
+    levels = [(name, frame.groups[name]) for name in context.groups]
+    if kind != "torus":
+        levels.append(("whole", frame.whole))
+    heights = np.linspace(0.45, 1.65, len(levels))
+    items: list[Glyph] = []
+    for (name, group), height in zip(levels, heights, strict=True):
+        centre = base + (0.0, 0.0, float(height))
+        ref = pair.whole_ref(mode) if name == "whole" else pair.ring_ref(mode)
+        ring = glyphs.torus_glyph(
+            group.angular[mode],
+            ref,
+            centre,
+            name,
+            2.0 * np.pi * float(pair.phase[sample]),
+            estimated=group.estimated,
+            teeth=16 if kind == "gears" else 0,
             min_radius=style.MIN_VISIBLE_RADIUS_M,
-            whole_h_ref=pair.whole_ref(mode),
         )
-        return Stage(meshes=tuple(_meshes(items)), floor=False)
+        items += _shrunk(ring, centre)
+        if name != "whole":
+            items.append(glyphs.connector(group.com, centre, name))
+            if context is pair.subject and pair.group_cue(name, _ANGULAR, sample) in (
+                "higher",
+                "lower",
+            ):
+                angles = np.linspace(0, 2 * np.pi, 48)
+                path = circle(centre, camera.direction, 0.19, angles)
+                items.append(tube(path, 0.008, (1.0, 0.82, 0.4), role="cue"))
+    return items
+
+
+def _rings(kind: str) -> Build:
+    def build(pair: Pair, context: Context, row: int, sample: int) -> Stage:
+        items = _column(pair, context, row, sample, kind)
+        return Stage(context.limbs(row), tuple(_meshes(items)))
 
     return build
 
 
-def _stacked(title: str, kind: str) -> Scene:
-    column = _column(kind)
-
-    def build(pair: Pair, context: Context, row: int, sample: int) -> Stage:
-        golfer = _stack_golfer(pair, context, row, sample)
-        rings = column(pair, context, row, sample)
-        return Stage(golfer.limbs, rings.meshes + golfer.meshes)
-
-    return Scene(title, build, _ANGULAR, golfer=_stack_golfer, stack=column)
+def _ringed(title: str, kind: str) -> Scene:
+    return Scene(title, _rings(kind), _ANGULAR, rings=kind)
 
 
 def _linear(pair: Pair, context: Context, row: int, sample: int) -> Stage:
     refs = [linear.linear_refs(c.payload) for c in (pair.subject, pair.reference)]
     p_ref, rate_ref = (max(values) for values in zip(*refs, strict=True))
-    items = _halos(pair, context, row, sample, "linear_momentum")
+    items: list[Glyph] = []
     if p_ref > 0:
         for name, group in context.payload.frames[row].groups.items():
             items += linear.linear_arrow(group, name, p_ref, rate_ref)
@@ -147,7 +148,7 @@ def _shoulders(pair: Pair, context: Context, row: int, sample: int) -> Stage:
     )
     cells = np.column_stack([np.full(len(board.faces), 3), board.faces]).ravel()
     meshes = (
-        Mesh(pv.PolyData(board.vertices, cells), CUE, 0.55),
+        Mesh(pv.PolyData(board.vertices, cells), CUE, 0.3),
         Mesh(_tube(board.outline, 0.014, closed=True), CUE),
     )
     return Stage(context.limbs(row, opacity=0.6), meshes)
@@ -172,47 +173,105 @@ def _highlight(pair: Pair, context: Context, row: int, sample: int) -> Stage:
 
 
 SCENES: dict[str, Scene] = {
-    "torus": Scene("Angular Momentum Torus", _torus, _ANGULAR),
-    "tornado": _stacked("Momentum Ring Stack", "tornado"),
-    "gears": _stacked("Stack of Gears", "gears"),
-    "linear": Scene("Linear Momentum", _linear, "linear_momentum"),
-    "shoulder_plane": Scene("Shoulder Plane", _shoulders, "shoulders"),
+    "torus": _ringed("Angular Momentum Torus", "torus"),
+    "tornado": _ringed("Momentum Ring Stack", "tornado"),
+    "gears": _ringed("Stack of Gears", "gears"),
+    "linear": Scene("Linear Momentum", _linear, "linear_momentum", see_through=True),
+    "shoulder_plane": Scene(
+        "Shoulder Plane", _shoulders, "shoulders", see_through=True
+    ),
     "wrist_wheel": Scene("Wrist Steering Wheel", _wheel, "wrists"),
-    "connectors": Scene("Left to Right Connectors", _connectors, "hips"),
+    "connectors": Scene(
+        "Left to Right Connectors", _connectors, "hips", see_through=True
+    ),
     "highlight": Scene("Arms and Club Highlighted", _highlight, _ANGULAR, True),
 }
 
 
+def dressed(
+    pair: Pair, context: Context, scene: Scene, stage: Stage, row: int
+) -> Stage:
+    """``stage`` with the capsule limbs replaced by the skinned golfer."""
+    golfer = pair.golfer(context)
+    if golfer is None:
+        return stage
+    if scene.dim:
+        _, rest = golfer.split(row, context.pose, _LIT)
+        lit = tuple(
+            Mesh(piece.data, hex_colour(group))
+            for group in sorted(_LIT)
+            for piece in golfer.split(row, context.pose, frozenset({group}))[0]
+        )
+        layers = ((_DIMMED, _skin(rest)),)
+        return replace(stage, limbs=(), meshes=stage.meshes + lit, veils=layers)
+    body = _skin(golfer.surfaces(row))
+    if scene.see_through:
+        return replace(stage, limbs=(), veils=((_SEE_THROUGH, body),))
+    return replace(stage, limbs=(), meshes=stage.meshes + body)
+
+
+def _skin(surfaces: list[Surface]) -> tuple[Mesh, ...]:
+    return tuple(Mesh(piece.data, piece.colour) for piece in surfaces)
+
+
+def posed(
+    pair: Pair,
+    context: Context,
+    scene: Scene,
+    sample: int,
+    build: Build | None = None,
+) -> Stage:
+    """One swing's stage at ``sample``, golfer included."""
+    row = pair.row(context, sample)
+    stage = (build or scene.build)(pair, context, row, sample)
+    return dressed(pair, context, scene, stage, row)
+
+
+def _ghost(mesh: Mesh, offset: np.ndarray, opacity: float = 1.0) -> Mesh:
+    data = mesh.data.translate(offset, inplace=False)
+    return Mesh(data, GHOST, opacity, mesh.outline)
+
+
 def overlay(pair: Pair, scene: Scene, sample: int) -> Stage:
-    """Subject in colour over a grey reference, hips aligned at address."""
-    first, second = (
-        scene.build(pair, c, pair.row(c, sample), sample)
-        for c in (pair.subject, pair.reference)
-    )
+    """Subject in colour under a reference ghost, hips aligned at address."""
+    first = posed(pair, pair.subject, scene, sample)
+    context = pair.reference
+    row = pair.row(context, sample)
     offset = np.array(pair.camera(pair.subject).focus) - np.array(
-        pair.camera(pair.reference).focus
+        pair.camera(context).focus
     )
-    limbs = tuple(
-        replace(
-            limb,
-            start=tuple(np.asarray(limb.start) + offset),
-            end=tuple(np.asarray(limb.end) + offset),
-            colour=GHOST,
-            opacity=limb.opacity * _GHOST_ALPHA,
+    golfer = pair.golfer(context)
+    if scene.rings:
+        # The reference column goes on the other side, so neither hides the other.
+        column = _column(pair, context, row, sample, scene.rings, side=-1.0)
+        glyph_meshes = _meshes(column)
+    else:
+        glyph_meshes = list(scene.build(pair, context, row, sample).meshes)
+    ghosts = tuple(
+        _ghost(mesh, offset, 0.8) for mesh in glyph_meshes if not mesh.outline
+    )
+    limbs = ()
+    body: tuple[Mesh, ...] = ()
+    if golfer is None:
+        limbs = tuple(
+            replace(
+                limb,
+                start=tuple(np.asarray(limb.start) + offset),
+                end=tuple(np.asarray(limb.end) + offset),
+                colour=GHOST,
+                opacity=limb.opacity * _GHOST_ALPHA,
+            )
+            for limb in context.limbs(row)
         )
-        for limb in second.limbs
+    else:
+        pieces = golfer.surfaces(row)
+        if scene.dim:
+            pieces = golfer.split(row, context.pose, _LIT)[0]
+        body = tuple(_ghost(mesh, offset) for mesh in _skin(pieces))
+    veils = first.veils + (((_GHOST_ALPHA, body),) if body else ())
+    return replace(
+        first, limbs=first.limbs + limbs, meshes=first.meshes + ghosts, veils=veils
     )
-    meshes = tuple(
-        Mesh(
-            mesh.data.translate(offset, inplace=False),
-            GHOST,
-            mesh.opacity * _GHOST_ALPHA,
-            mesh.outline,
-        )
-        for mesh in second.meshes
-        if not mesh.outline
-    )
-    return Stage(first.limbs + limbs, first.meshes + meshes)
 
 
 def framed(
@@ -237,7 +296,7 @@ def framed(
     swings = (("subject", pair.subject), ("reference", pair.reference))
     for label, one in () if fits else swings:
         stages = [
-            overlay(pair, scene, s) if merged else draw(pair, one, pair.row(one, s), s)
+            overlay(pair, scene, s) if merged else posed(pair, one, scene, s, draw)
             for s in samples
         ]
         fits[label] = fit_camera(
@@ -249,4 +308,4 @@ def framed(
     return replace(camera, half_height_m=half)
 
 
-__all__ = ["CUE", "GHOST", "SCENES", "Scene", "framed", "overlay"]
+__all__ = ["CUE", "GHOST", "SCENES", "Scene", "framed", "overlay", "posed"]

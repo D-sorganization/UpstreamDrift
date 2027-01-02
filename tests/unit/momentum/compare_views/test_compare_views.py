@@ -1,6 +1,7 @@
 """Two-swing comparison views on synthetic data only (#18503, #18505)."""
 
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -74,12 +75,11 @@ def test_capture_writes_stills_sheet_and_rejects_unknown(pair, tmp_path) -> None
         capture.capture(pair, tmp_path, ["nope"])
 
 
-def test_stacks_have_no_long_leaders(pair: data.Pair) -> None:
-    sample = pair.event_sample("top")
-    row = pair.row(pair.subject, sample)
-    stage = scenes.SCENES["tornado"].build(pair, pair.subject, row, sample)
-    for mesh in stage.meshes:
-        assert mesh.opacity != 0.5  # connectors were the only half-opaque meshes
+def test_overlay_ghost_and_caveat_are_readable(pair: data.Pair) -> None:
+    stage = scenes.overlay(pair, scenes.SCENES["torus"], pair.event_sample("top"))
+    assert any(m.colour == scenes.GHOST and m.opacity >= 0.8 for m in stage.meshes)
+    noted = replace(pair, caveat="One short caveat.")
+    assert views.render(noted, "torus", "side", 0).size == (1920, 1080)
 
 
 def test_wrist_difference_is_wrapped() -> None:

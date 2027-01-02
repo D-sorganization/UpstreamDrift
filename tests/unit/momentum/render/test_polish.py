@@ -69,4 +69,8 @@ def test_comparison_plots_are_enlarged_and_end_above_the_footer() -> None:
     for entries in (2, 5):
         height = compare_views.plot_height(entries)
         assert height >= 700
-        assert 24 + entries * 36 + height <= 1080 - compare_views.FOOTER_PX
+        line = compare_views.LABEL_PX + 12
+        assert (
+            compare_views.LEGEND_TOP + entries * line + height
+            <= 1080 - compare_views.FOOTER_PX
+        )

@@ -18,6 +18,7 @@ import imageio.v2 as imageio
 import numpy as np
 
 from ..core.compare import compare, synthetic_pair, to_wire
+from ..render.golfer import Golfer
 from ..render.layout import contact_sheet
 from ..render.pose import load_pose, synthetic_pose
 from .data import Pair
@@ -92,6 +93,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--comparison", type=Path, help="local comparison (.json)")
     parser.add_argument("--subject-pose", type=Path)
     parser.add_argument("--reference-pose", type=Path)
+    for side in ("subject", "reference"):
+        parser.add_argument(
+            f"--{side}-mesh",
+            type=Path,
+            nargs=2,
+            metavar=("NPZ", "JSON"),
+            help="posed skinned golfer",
+        )
+    parser.add_argument("--caveat", help="one short line replacing the limits")
     parser.add_argument("--views", nargs="+", choices=sorted(SCENES))
     parser.add_argument("--layouts", nargs="+", choices=LAYOUTS, default=list(LAYOUTS))
     parser.add_argument("--events", nargs="+", default=list(STILLS))
@@ -101,6 +111,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     inputs = (args.comparison, args.subject_pose, args.reference_pose)
     if any(inputs) and not all(inputs):
         parser.error("give --comparison, --subject-pose and --reference-pose together")
+    meshes = (args.subject_mesh, args.reference_mesh)
+    if any(meshes) and not all(meshes):
+        parser.error("give --subject-mesh and --reference-mesh together")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.comparison:
         wire = json.loads(args.comparison.read_text(encoding="utf-8"))
@@ -109,7 +122,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         comparison = compare(*synthetic_pair())
         wire = to_wire(comparison)
         subject = reference = synthetic_pose(len(comparison.subject.frames))
-    pair = Pair.build(wire, subject, reference)
+    golfers = None
+    if all(meshes):
+        golfers = (Golfer.load(*meshes[0]), Golfer.load(*meshes[1]))
+    pair = Pair.build(wire, subject, reference, golfers=golfers, caveat=args.caveat)
     capture(
         pair, args.out, args.views, args.layouts, events=args.events, scale=args.scale
     )

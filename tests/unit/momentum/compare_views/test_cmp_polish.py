@@ -34,28 +34,23 @@ def test_long_title_stops_before_the_legend() -> None:
     assert not (frame[24:78, 32 : width - 8] == (255, 0, 0)).all()
 
 
-@pytest.mark.parametrize("name", ["tornado", "gears"])
-def test_side_stack_golfers_are_enlarged(pair, name: str) -> None:
+@pytest.mark.parametrize("name", ["torus", "tornado", "gears"])
+def test_rings_stand_clear_beside_the_golfer(pair, name: str) -> None:
     scene = scenes.SCENES[name]
-    column = views.MAIN_PX // 2
-    body = 1080 - views.FOOTER_PX
-    height = body - views.STACK_PX
-
-    def px_per_m(camera, rows: int) -> float:
-        return rows / (2 * camera.half_height_m)
-
-    golfer = scenes.framed(
-        pair, pair.subject, scene, (column, height), build=scene.golfer
-    )
-    crowded = scenes.framed(pair, pair.subject, scene, (column, body))
-    assert px_per_m(golfer, height) >= 1.2 * px_per_m(crowded, body)
-    stack = scene.stack(pair, pair.subject, pair.subject_rows[0], 0)
-    assert stack.meshes and not stack.limbs and not stack.floor
+    row = pair.row(pair.subject, pair.event_sample("impact"))
+    stage = scene.build(pair, pair.subject, row, pair.event_sample("impact"))
+    camera = pair.camera(pair.subject)
+    right = np.cross((0.0, 0.0, 1.0), camera.direction)
+    right /= np.linalg.norm(right)
+    middle = np.array([*camera.focus[:2], 0.0]) @ right
+    rings = [m for m in stage.meshes if m.data.length > 0.15]
+    centres = [np.asarray(m.data.center) @ right - middle for m in rings]
+    assert stage.limbs and sum(offset > 0.4 for offset in centres) >= 2
 
 
-def test_only_stack_views_are_split() -> None:
-    split = {name for name, s in scenes.SCENES.items() if s.stack is not None}
-    assert split == {"tornado", "gears"}
+def test_ring_views_are_the_three_momentum_ring_views() -> None:
+    ringed = {name for name, s in scenes.SCENES.items() if s.rings}
+    assert ringed == {"torus", "tornado", "gears"}
 
 
 def test_contact_sheet_collects_both_capture_runs(pair, tmp_path) -> None:

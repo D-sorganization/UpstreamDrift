@@ -14,6 +14,7 @@ from ..core import MomentumVisuals
 # The v1 loader only reads files; reuse its frame decoder for the nested dicts.
 from ..render.payload import _frame
 from ..render.context import Context
+from ..render.golfer import Golfer
 from ..render.pose import PoseTrack
 from ..render.stage import Camera
 
@@ -49,10 +50,18 @@ class Pair:
     cameras: dict[Hashable, dict[str, Camera]] = field(
         default_factory=dict, compare=False
     )
+    golfers: tuple[Golfer, Golfer] | None = None  # subject, reference
+    caveat: str | None = None  # one short line replacing the limits
 
     @classmethod
     def build(
-        cls, wire: Mapping[str, Any], subject: PoseTrack, reference: PoseTrack
+        cls,
+        wire: Mapping[str, Any],
+        subject: PoseTrack,
+        reference: PoseTrack,
+        *,
+        golfers: tuple[Golfer, Golfer] | None = None,
+        caveat: str | None = None,
     ) -> Pair:
         """Build from a wire comparison (version 1) and one pose per swing."""
         if wire.get("version") != 1:
@@ -66,7 +75,15 @@ class Pair:
             tuple(wire["reference_frame"]),
             {t["key"]: t for t in wire["traces"]},
             tuple(wire["limits"]),
+            golfers=golfers,
+            caveat=caveat,
         )
+
+    def golfer(self, context: Context) -> Golfer | None:
+        """Skinned golfer of ``context``, when one was given."""
+        if self.golfers is None:
+            return None
+        return self.golfers[0 if context is self.subject else 1]
 
     @property
     def groups(self) -> tuple[str, ...]:

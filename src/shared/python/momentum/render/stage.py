@@ -58,6 +58,8 @@ class Stage:
     limbs: tuple[Limb, ...] = ()
     meshes: tuple[Mesh, ...] = ()
     floor: bool = True
+    # (alpha, meshes): translucent layers, each exactly alpha over the scene
+    veils: tuple[tuple[float, tuple[Mesh, ...]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -77,7 +79,8 @@ def stage_points(*stages: Stage) -> Any:
             if limb.opacity > 0.0:
                 ends = np.array([limb.start, limb.end])
                 clouds += [ends - limb.radius_m, ends + limb.radius_m]
-        clouds += [np.asarray(mesh.data.points) for mesh in stage.meshes]
+        veiled = [mesh for _, layer in stage.veils for mesh in layer]
+        clouds += [np.asarray(m.data.points) for m in (*stage.meshes, *veiled)]
     return np.concatenate(clouds) if clouds else np.empty((0, 3))
 
 
@@ -106,6 +109,8 @@ def render_stage(
     size: tuple[int, int] = (MAIN_WIDTH, VIEW_SIZE[1]),
 ) -> Image.Image:
     """Render ``stage`` off screen and return an RGB image of ``size``."""
+    if stage.veils:
+        return _veiled(stage, camera, size)
     view = camera or Camera()
     plotter = pv.Plotter(off_screen=True, window_size=list(size))
     try:
@@ -144,6 +149,18 @@ def render_stage(
         return Image.fromarray(pixels)
     finally:
         plotter.close()
+
+
+def _veiled(stage: Stage, camera: Camera | None, size: tuple[int, int]) -> Image.Image:
+    solid = replace(stage, veils=())
+    base = np.asarray(render_stage(solid, camera=camera, size=size), np.float32)
+    image = base.copy()
+    for alpha, layer in stage.veils:
+        top = replace(solid, meshes=solid.meshes + layer)
+        seen = np.asarray(render_stage(top, camera=camera, size=size), np.float32)
+        touched = np.abs(seen - base).max(axis=2) > 2
+        image[touched] += alpha * (seen[touched] - image[touched])
+    return Image.fromarray(image.round().astype(np.uint8))
 
 
 def render_dimmed(
