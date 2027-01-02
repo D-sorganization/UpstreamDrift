@@ -1,21 +1,30 @@
 """Build a dedicated showcase directory using a synchronous, trusted renderer."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import os
 import re
 import shutil
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+from src.shared.python.showcase import preset_07_registry as p07
+
+if TYPE_CHECKING:
+    from src.shared.python.playback.parkland_fairway_scene import ParklandSceneGeometry
 
 SCHEMA_VERSION = "1.0"
 CANONICAL_PRESET_COUNT = 9
 MAX_MANIFEST_DEPTH = 16
 SHAFT_FLEX_RUNS = ("L", "A", "R", "S", "rigid_twin")
 SHOWCASE_VIEWS = ("FO", "DTL")
+_ID_07 = p07.CANONICAL_PRESET_07_ID
+_DESCRIPTOR_07 = f"src/shared/python/showcase/presets/{_ID_07}.json"
 
 
 class ShowcaseRegeneratorError(ValueError):
@@ -47,6 +56,26 @@ class PresetEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class Preset07Evidence:
+    manifest_id: str
+    descriptor_sha256: str
+    script_sha256: str
+    scene_source_sha256: str
+    plate_id: str
+    plate_sha256: str
+    benchmark: p07.BenchmarkRecord
+
+
+@dataclass(frozen=True, slots=True)
+class Preset07Entry(PresetEntry):
+    project_root: Path
+    script_path: Path
+    plan: p07.RegeneratorDryRunPlan
+    plate: ParklandSceneGeometry
+    evidence: Preset07Evidence
+
+
+@dataclass(frozen=True, slots=True)
 class RenderedAsset:
     preset_id: str
     run_id: str
@@ -63,6 +92,7 @@ class ShowcaseManifest:
     preset_ids: tuple[str, ...]
     assets: tuple[RenderedAsset, ...]
     manifest_sha256: str
+    preset_07: Preset07Evidence | None = None
 
 
 class FleetRenderRunner(Protocol):
@@ -132,6 +162,12 @@ def validate_preset_set(
         _relative(p.preset_relpath)
         _unique(p.runs)
         _unique(p.views)
+        if p.preset_id == _ID_07 or isinstance(p, Preset07Entry):
+            if not isinstance(p, Preset07Entry) or p != preset_07_entry(
+                p.evidence.benchmark, project_root=p.project_root
+            ):
+                raise PresetSetError("Expected a verified preset 07 plan")
+            _check_predecessor(p.evidence.benchmark, ids)
     return tuple(sorted(entries, key=lambda p: p.preset_id))
 
 
@@ -163,6 +199,103 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def preset_07_entry(
+    benchmark: p07.BenchmarkRecord, *, project_root: Path | None = None
+) -> Preset07Entry:
+    """Bind the registered script, signed-load plan, plate and measured timings."""
+    from src.shared.python.playback.parkland_fairway_scene import (
+        build_parkland_fairway_scene,
+    )
+
+    from .preset_registry import PROJECT_ROOT, load_registry, read_json
+
+    catalog = load_registry(PROJECT_ROOT if project_root is None else project_root)
+    root, row = catalog.root, catalog.resolve(_ID_07)
+    ref = row.receipt_ref
+    if (
+        row.status != "canonical"
+        or row.family != "showcase-07"
+        or row.script_path != "scripts/showcase07.py"
+        or row.runs
+        or ref is None
+        or ref.path != _DESCRIPTOR_07
+    ):
+        raise PresetSetError("Invalid preset 07 registration")
+    script = root / row.script_path
+    descriptor = _inside(root, root / ref.path)
+    source = _inside(
+        root, root / "src/shared/python/playback/parkland_fairway_scene.py"
+    )
+    plate = build_parkland_fairway_scene()
+    locks = {path.name: _digest(path) for path in (script, source)}
+    if (
+        row.dependency_locks != locks
+        or ref.sha256 != _digest(descriptor)
+        or row.asset_locks != {p07.CANONICAL_PLATE_ID: plate.scene_sha256}
+    ):
+        raise ManifestHashMismatchError("Preset 07 input lock mismatch")
+    spec = p07.parse_preset_spec(read_json(descriptor))
+    registry = p07.PresetRegistry()
+    registry.register(spec)
+    plan = p07.build_regenerator_dry_run_plan(registry, _ID_07, benchmark=benchmark)
+    if (
+        spec.preset_index != 7
+        or plan.output_relpath != p07.CANONICAL_PRESET_07_OUTPUT
+        or plan.benchmark is None
+        or not plan.reuses_parkland_fairway_plate
+    ):
+        raise PresetSetError("Invalid preset 07 plan")
+    evidence = Preset07Evidence(
+        plan.manifest_id,
+        ref.sha256,
+        locks[script.name],
+        locks[source.name],
+        plan.plate_id,
+        plate.scene_sha256,
+        plan.benchmark,
+    )
+    return Preset07Entry(
+        _ID_07, ref.path, ("default",), ("FO_DTL",), root, script, plan, plate, evidence
+    )
+
+
+def _check_predecessor(
+    benchmark: p07.BenchmarkRecord, canonical: Collection[str]
+) -> None:
+    previous = [p for p in canonical if re.fullmatch(r"(?:preset_)?06(?:[_-].+)?", p)]
+    if _ID_07 not in canonical or previous != [benchmark.previous_preset_id]:
+        raise PresetSetError(
+            "Expected canonical preset 07 and its unique 06 predecessor"
+        )
+
+
+def _verify_07(
+    record: object,
+    nine: set[str],
+    assets: tuple[RenderedAsset, ...],
+    expected: Preset07Entry | None,
+) -> Preset07Evidence:
+    if not isinstance(record, dict):
+        raise PresetSetError("Missing preset 07 evidence")
+    entry = preset_07_entry(
+        p07.BenchmarkRecord(**record["benchmark"]),
+        project_root=expected.project_root if expected else None,
+    )
+    _check_predecessor(entry.evidence.benchmark, nine)
+    if record != asdict(entry.evidence) or (expected and entry != expected):
+        raise ManifestHashMismatchError("Preset 07 evidence changed")
+    matches = [a for a in assets if a.preset_id == _ID_07]
+    if (
+        len(matches) != 1
+        or matches[0].rel_path != entry.plan.output_relpath
+        or matches[0].run_id != entry.runs[0]
+        or matches[0].view != entry.views[0]
+        or matches[0].byte_size <= 0
+    ):
+        raise PresetSetError("Expected preset 07 composite and canonical filename")
+    return entry.evidence
+
+
 def verify_showcase_manifest(
     manifest_path: Path,
     *,
@@ -170,6 +303,7 @@ def verify_showcase_manifest(
     root_dir: Path,
     expected_canonical_ids: Iterable[str] | None = None,
     expected_comparison_ids: Iterable[str] | None = None,
+    expected_preset_07: Preset07Entry | None = None,
 ) -> ShowcaseManifest:
     """Check package integrity and each supplied set of trusted preset IDs.
 
@@ -214,8 +348,13 @@ def verify_showcase_manifest(
                 or _digest(path) != asset.sha256
             ):
                 raise ManifestHashMismatchError(asset.rel_path)
+        evidence = None
+        if _ID_07 in ids or "preset_07" in body or expected_preset_07 is not None:
+            evidence = _verify_07(
+                body.get("preset_07"), nine, assets, expected_preset_07
+            )
         return ShowcaseManifest(
-            SCHEMA_VERSION, _commit(body["commit_sha"]), ids, assets, digest
+            SCHEMA_VERSION, _commit(body["commit_sha"]), ids, assets, digest, evidence
         )
     except RecursionError as exc:
         raise CyclicManifestError("Excessive JSON nesting") from exc
@@ -245,6 +384,7 @@ def regenerate_showcase_package(
         presets, canonical_ids=canonical, comparison_ids=extra
     )
     ids = tuple(p.preset_id for p in entries)
+    seven = next((p for p in entries if isinstance(p, Preset07Entry)), None)
     out = _inside(root_dir.resolve(), output_dir)
     name = _relative(manifest_filename)
     _commit(commit_sha)
@@ -281,6 +421,8 @@ def regenerate_showcase_package(
         }
         if extra:
             body["comparison_ids"] = sorted(extra)
+        if seven is not None:
+            body["preset_07"] = asdict(seven.evidence)
         body["manifest_sha256"] = hashlib.sha256(_encode(body)).hexdigest()
         target = _inside(stage, stage / name)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -294,6 +436,7 @@ def regenerate_showcase_package(
             root_dir=root_dir,
             expected_canonical_ids=canonical,
             expected_comparison_ids=extra,
+            expected_preset_07=seven,
         )
         backup = stage.with_name(stage.name + ".previous")
         if out.exists():

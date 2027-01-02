@@ -119,8 +119,9 @@ no evidence of measured wrist accuracy, subject calibration or forward dynamics.
 `anatomical_angles.wrist_passive` reuses the coupled envelope above and tags
 every limit with a `SourceTag`. The axis intervals, coupling `0.6` and onset
 `0.8` are the #17982 engineering defaults from panel `th_02079bb7e437`, not
-measured or literature values; cited model-coordinate ranges live separately
-in `motion_matching.wrist_scapula_rom` under another convention.
+measured or literature values. The matcher's `*WInput*` bounds in
+`motion_matching.wrist_scapula_rom` are derived from the same table by
+`wrist_rom.matcher_box_deg` (see "One Range Table" below).
 `engineering_envelope().labelled_limits()` returns all fourteen limits with
 that source. Every interval must straddle neutral
 (`hard_low < free_low < 0 < free_high < hard_high`), matching the sign-split
@@ -142,9 +143,109 @@ is the torque at the hard bound and `k_c` the scale at `Q = 1`.
 
 `classify_sensitivity(sweep, rtol=..., atol=...)` labels a result
 `limit_determined` when its range across at least two variants exceeds
-`atol + rtol * max|value|`, else `limit_independent`. Run
-`python -m pytest tests/unit/anatomical_angles/test_wrist_passive.py tests/unit/anatomical_angles/test_wrist_rom.py`.
+`atol + rtol * max|value|`, else `limit_independent`.
+`audit_envelope_violations(angles_rad, envelope=...)` flags frames outside
+hard axis bounds or the coupled ellipse (`Q > 1`) with exact frame indices
+and excess magnitudes without clipping inputs. `sweep_envelope_limits`,
+`sweep_passive_params`, and `run_sensitivity_sweep` run sweeps over sourced
+limit envelopes and caller-supplied stiffness/damping parameters (no defaults
+invented), returning `SensitivitySweepReport` where each `SweepResult` reports
+per-variant whole-trajectory peak magnitudes (`max |τ_i|` per axis, `max ‖τ‖`
+for `total_nm`) and carries its `limit_determined`/`limit_independent` verdict,
+`envelope_sources`, `param_sources`, and per-variant `EnvelopeViolationReport`
+flags. Verdicts are classified from per-frame torque differences across
+variants (any frame exceeding `atol + rtol * max|value|`, and for `total_nm`
+also any axis being `limit_determined`), so a frame where damping dominates
+cannot mask changes at other frames. Run
+`python3 -m pytest tests/unit/anatomical_angles/test_wrist_passive.py tests/unit/anatomical_angles/test_wrist_rom.py`.
 Tests use synthetic data and caller-labelled synthetic parameters. Nothing is
 wired into a solver or MJCF; a tendon-limit backstop, measured tissue
 calibration and the compliant trail-hand pivot (kept only if held-out data
 improves) remain outside this slice.
+
+## One Range Table
+
+`HARD_LIMITS_DEG` is the only numeric wrist range. The full-body model's
+coordinates use other signs and another sequence, so the matcher's box is
+derived. With x = `*WInputX` and y = `*WInputY` the hand turns Rx(x) Rz(y), and
+on both hands the ISB wrist read-out is
+
+- radial deviation = asin(sin x cos y)
+- flexion = −atan(tan y / cos x)
+
+Positive x is radial and positive y is extension. Deviation bounds carry over
+unchanged. At 35° ulnar, 70° of y would read as 73.4° of extension, so the y
+bounds are drawn in until the worst corner meets the flexion limit:
+y = ±atan(tan(limit) cos 35°), rounded inward to 0.01°.
+
+| Coordinate | Audit-Derived Bounds (degrees) | Before #18297 |
+| ---------- | ------------------------------ | ------------- |
+| `*WInputX` | [−35, 20]                      | [−60, 45]     |
+| `*WInputY` | [−77.85, 66.04]                | [−80, 80]     |
+
+The cost is that a straight-sided wrist stops at 66.04° of extension where the
+audit allows 70°. The box cannot state the coupled ellipse: its ulnar-extended
+and radial-flexed corners have Q = 1.38 and 1.13. Score every frame with
+`evaluate_rom` and report what it flags.
+
+The mapping needs the anatomical wrist zero of `zero_wrists_on_hand_anatomy`.
+On the cuff zero the same driver reads up to 88° of axial turn at x = y = 0, so
+the bounds do not apply there. An excess may therefore be a zero, sign or grip
+error; never clip it or widen the table for it. The limits remain engineering
+defaults, not a measured range. Run
+`python3 -m pytest tests/unit/motion_matching/test_wrist_range_single_source_18297.py`.
+
+## Independent Paired Landmark Check
+
+For a single simultaneous observation call
+`anatomical_angles.wrist.landmark_wrist` with world XYZ in metres, side and
+a receipt identifying landmark provenance. Supply the elbow midpoint,
+radial and ulnar styloids, index and little metacarpal heads, and a
+separately determined model hinge. A lone wrist marker or a fitted grip
+cannot supply these observations. The existing RW3 sensor pathway is unchanged.
+
+The origin C is the styloid midpoint. Proximal Y points from C to the
+elbow for the radius and from the metacarpal midpoint to C for the hand.
+The transverse vector points from ulnar to radial and from little to index
+respectively, reversed on the left. Normalize Y cross transverse for volar
+X, then form Z as X cross Y. This assumes coincident frames at anatomical
+neutral and applies no fitted offset. Use the existing Wu intrinsic ZXY
+decomposition of radius transpose times hand, including its side signs.
+Axial wrist rotation cannot establish forearm pronation. Common rotation
+of both frames cancels.
+
+Flag hinge distance from C above 10 mm independently of the angles.
+Screen flexion and negative ulnar deviation (radial positive, radians)
+against both independent #17982 bounds and the coupled ellipse from
+`wrist_rom.evaluate_rom`. Its dimensionless `coupled_q` above one sets
+`range_flag` even inside the axis box. For example, 60 degrees flexion
+and 15 degrees radial give 1.4625. The score uses only these two angles.
+The third column placeholder never supplies a pronation observation.
+Undefined flexion sets the flag and leaves the score absent.
+No angle is changed. These engineering targets do not establish measured
+anatomy or validate a fit. The synthetic tests require neutral within
+1 degree, isolated 30 degree motions with error and cross-talk below
+0.5 degrees, bilateral symmetry and invariance under common forearm roll.
+Run `python -m pytest tests/unit/anatomical_angles/test_landmark_wrist.py`.
+
+## Anatomical Neutral in Swing Bundles
+
+Express the unit wrist-to-elbow vector in the joint base and reject an
+absolute projection above 1e-6 on either hinge at neutral (numerical
+orthogonality check). The native Ry roll fails this test. No saved axes change.
+
+For skinned hands, calibrate on a copy with the middle metacarpal aligned
+along the forearm and thumb side toward elbow flexion, using
+`zero_wrists_on_hand_anatomy` (#18437). Use the original spec and original
+radians for every posed frame. Calibrating against the original zero hid a
+synthetic grip offset at zero coordinates. Other supported models retain
+the declared HRG-00 thumb-up reference. See the
+[Wrist and Forearm Frame Map](wrist_frame_map.md) for the chain.
+The humerus-to-forearm ISB ZXY first and third angles give elbow flexion
+and pronation. Radius-to-hand ZXY gives flexion then ulnar deviation.
+Left-side second and third signs reverse. These estimates are inferred
+and depend on the grip. They do not qualify observed bone motion,
+grip closure or forward dynamics.
+
+Reproduce the bilateral compiled-model and seated-hand checks with
+`python -m pytest tests/unit/motion_matching/test_wrist_frame_audit_18293.py tests/unit/motion_matching/test_hand_anatomy_zero_18390.py`.

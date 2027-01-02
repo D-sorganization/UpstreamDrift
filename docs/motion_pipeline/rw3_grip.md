@@ -38,8 +38,8 @@ rotations with flexion and radial positive. The raw hinge signs differ.
 
 ## Checks and Limitations
 
-Use the driver axial range (±90°) and wrist_scapula_rom ranges from #14795
-(−60° to 45° X, ±80° Y). Signed margin is min(q−lower, upper−q) in degrees.
+Use the driver axial range (±90°) and wrist_scapula_rom ranges from #18297
+(−35° to 20° X, −77.85° to 66.04° Y). Signed margin is min(q−lower, upper−q) in degrees.
 Flag margins ≤2°. Count |q| above 20° and 30° for telemetry only.
 
 Run `python3 -m pytest tests/unit/engines/mujoco/test_rw3_grip.py`.

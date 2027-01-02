@@ -8,12 +8,13 @@ node src/motion_capture/swinglab_viewer/build.mjs SwingLab_Viewer.html
 ```
 
 The [RW3 viewer](rw3_quickstart.md) remains the tool for channel plots, statistics
-and CSV export. Both read files with the same parser.
+and CSV export. Both use the same RW3 parser.
 
 ## Reading a Swing
 
-- Open or drop an `.rw3` file with X, Y, Z channels and known units. A failed import
-  keeps the previous swing on screen.
+- Open or drop an `.rw3` file with X, Y, Z channels and known units or an Intel
+  `.c3d` file (integer or floating-point POINT data in mm, cm or m, up to 32 MiB).
+  The C3D reader skips analog samples. A failed import keeps the previous swing on screen.
 - Drag to orbit and scroll to zoom. Head and foot markers set Up automatically, with Y_SCREEN then +Z as fallbacks. Check Up and Target before confirming.
 - Camera presets are placed from the shoulder line over the first tenth of the
   recording. **DTL** looks from the trail side, taken from the club's direction at its
@@ -31,6 +32,85 @@ and CSV export. Both read files with the same parser.
 | H             | Hide or show the full controls |
 
 - Hover a trace or the status rail to see the frame, time, position or gap.
+
+## Motion Layers
+
+Open **Motion Layers** on the playback toolbar. On a phone, choose **Controls**
+first. Start with the synthetic demo and pause at a frame you want to hold.
+
+1. Choose **Chest Held, Arms and Club Move**, **Pivot Moves, Arms Held to
+   Chest**, or **Full Swing**. Freeze at the current source frame or a P1–P10
+   pin. Guide pins divide the recording and edited pins use your own frames.
+2. Choose **Add take**. Each preset plays the whole recording once at its
+   native rate. **Takes** adds another pass, jumps to a take, or removes the
+   last one. The existing scrubber, speed, step keys and status rail follow
+   the replay. A rewind starts a hard cut. The trace never joins two takes.
+3. Toggle **Source ghost** to compare the pink source with the recomposed
+   motion. The ghost follows the moving clock at the nearest recorded frame.
+   If both clocks move it follows the arms. It hides when the clocks agree.
+   The hand and club traces start selected where those labels are available.
+4. **Export JSON** saves a labelled, `kinematic_replay: true` marker record
+   with both clocks, the take index, cut flags, registration result and
+   display positions in metres, Z up. Source status codes are 0 for tracked,
+   1 for gap-filled, 2 for an unfilled short gap and 3 for a dropout. Missing
+   positions are `null`. **Exit replay** restores the original frame, pins,
+   traces and comparison. Loading a new capture discards the takes.
+
+### Understanding the Split
+
+The pivot clock controls legs, pelvis, trunk and head. The arms clock
+controls recognized shoulder, arm, hand and club markers. These include
+`LUprArm`, `RShoulder`, `LElb`, `RForeArm`, `LWRA`, `RHand`, `Club`,
+`Clubhead`, `Shaft`, `Grip` and `Hosel`. Other markers stay with the pivot.
+Check the source labels first. The source must have a rate and at least two
+frames. This view applies the [Python pose rule](motion_layers.md) to points.
+For a thorax pose H, a distal point at time d moves by `H(p) × inverse(H(d))`,
+where p is pivot time. Between samples the viewer interpolates positions
+linearly and thorax rotations along the shortest arc.
+
+RW3 can provide the measured `UprBody` position and its X/Y direction columns.
+For marker-only data the viewer labels the thorax **estimate** and registers
+each frame to the same centred first-frame cluster. Use at least three
+non-collinear markers from C7, T10, CLAV, STRN, Sternum, Thorax1–4 or Chest1–4.
+The viewer uses every recognized chest marker. All must be measured in every
+frame. At least one thorax marker must sit 50 mm or more from the line
+through the farthest pair in every frame. This fivefold margin over the
+residual limit rejects narrow clusters where a small error can rotate the
+arms substantially. It does not establish an angular accuracy bound.
+Unknown marker labels disable the split so an unassigned arm or club marker
+cannot silently follow the body clock. Each marker's registration error and any reported tracking residual
+must stay within 10 mm. This conservative screening threshold is a viewer
+choice. A failure disables both splits and gives the reason, including the
+frame when known. Full Swing still works on a valid clock.
+
+### Loading a Python Replay
+
+The [v1 archive](motion_layers.md) stores coordinates and clocks. It omits
+the recording identity, marker geometry and video rate. Convert it locally
+with the frame rate used to schedule the replay. For a 30 fps replay run
+
+```bash
+python -m src.motion_capture.swinglab_viewer.replay_json OUT.npz clocks.json --fps 30
+```
+
+Open the **matching source recording**, then choose **Motion Layers → Load
+v1 clocks** and select `clocks.json`. The converter preserves the manifest and
+all six arrays. The browser checks the v1 contract and clock bounds, applies
+the two clocks to the loaded recording, and shows the fitted grip residual
+with a warning above 5 mm. Verify the source yourself. The viewer cannot
+identify a different capture of the same duration. Imported schedules are
+read-only. Exit replay to start a new list.
+
+The viewer accepts ordinary thorax splits, including the named `thorax` cut
+from `MotionLayerReplay.build_golfer`. A lumbar cut, a released grip, or a
+thorax position hold requires fitted-model information the marker viewer
+cannot reproduce from the two clocks. The dialog explains why it cannot
+load such a replay and keeps the current view.
+
+The display is a **Kinematic replay**. The fitted joint vector stays in the
+input record. The viewer computes no dynamics, collision checks or marker grip
+residuals. Exported display points are for inspection only and cannot replace
+the Python joint archive.
 
 ## Studio Figure
 
@@ -90,6 +170,19 @@ lines and amber joints, and hover text calls them interpolated.
   pose. It falls with distance from a measurement. It is a display weight, not a
   probability.
 - **Limitation:** the limits are engineering defaults, checked on synthetic paths only.
+
+## Club Display
+
+For an RW3 Club sensor, SwingLab interprets zero-based Digitize Points slots
+0 and 1 as the grip and shaft end and slots 2 through 5 as face corners.
+A zero offset is valid for a shaft endpoint and means unset for a face corner.
+C3D uses named landmarks. Three distinct, non-collinear corners are needed
+to draw a face. The connector runs from the shaft end to the nearest corner.
+
+**Shaft + face** shows both features. **Shaft only** omits the face and
+connector. **Face markers** shows a face without a usable shaft, and
+**Markers only** leaves just the available markers. Stroke widths are
+illustrative. These display landmarks add no exported channels.
 
 ## Rigid Club Fit
 
@@ -291,7 +384,7 @@ file dropped on the reference view replaces the reference.
 - ISP force components, unavailable until a force source exists (#17936).
 
 A dash means the recording does not support the value. Reference files are
-`.rw3` only; the browser viewer has no C3D reader yet.
+`.rw3` only. The main view also accepts Intel C3D files.
 
 ## Calibrating Club Delivery
 
@@ -482,3 +575,50 @@ Convert Intel C3D positions to RW3 (+Z up, gaps and sample rate retained, no ana
 ```bash
 python3 -m src.motion_capture.swinglab_coaching swing.c3d swing.rw3
 ```
+
+## Mixing Body and Arm Clocks
+
+Choose **Mix** and clear **Link** to hold either clock while moving the other.
+Playback and the transport follow the last clock moved. Use arrow keys while a
+slider has focus. **Reset** restores both clocks to that source frame.
+Teal marks the body and amber marks arms carried by the thorax. Arms-only
+display retains the thorax attachment. **Save pose** exports one labelled
+kinematic replay sample in display metres with both source times in seconds.
+The same thorax gate and rigid carry as Motion Layers apply. Source samples
+and annotations remain unchanged. A failed split leaves full playback available.
+
+## Local Swing Library
+
+Double-click `Open-SwingLab.cmd` beside the bundled HTML with Python 3.10+
+installed. In a source checkout, build the page first with the command above
+and put it beside the launcher. Put RW3 and Intel C3D files in `references`
+beside the launcher or set `SWINGLAB_REFERENCES` to an external directory.
+Restart the launcher to refresh the available files. Close the console to
+stop the loopback server. Each session uses opaque slots, no-store responses,
+and a new URL. Keep that URL and any local exports private.
+
+Select a swing and a reference. Pick **Overlay** or **Side by side**.
+Drag in additional captures or use **Open swing**. Unsupported or unreadable
+files are reported separately. With no usable library the viewer supplies
+two synthetic examples. Files above 32 MiB are excluded by the launcher.
+
+### Comparison Timing and Frames
+
+Each recording uses its inferred display axes, in metres with Z up. Subtract
+the difference between the two display centres to align the overlay.
+Anatomical left and right, stance and target orientation still need inspection.
+There is no avatar fitting, rescaling or force calculation.
+
+Without manually edited pins, the display estimates P7 from the largest
+valid consecutive club displacement, leaving room for all ten events. P4
+uses the highest valid prior club sample at least three frames earlier.
+These guides assume uniform sampling and can be wrong with gaps, outliers,
+multiple swings or a misplaced club sensor. Missing evidence falls back to
+the evenly spaced guides. Any manual event edit takes precedence for that
+recording. The estimates never set confirmed report or metric inputs.
+
+At each primary frame, interpolate its fraction between adjacent event pins
+onto the corresponding reference interval and round to a native frame.
+Playback outside the reference window hides the ghost. Verify the estimates
+and set pins in **Analysis** before interpreting differences.
+Reproduce with the synthetic library and `node --test tests/unit/motion_capture/swinglab_library.test.mjs`.

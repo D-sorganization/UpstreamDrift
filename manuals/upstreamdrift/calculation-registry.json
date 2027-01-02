@@ -6,6 +6,11 @@
   "inventory_commit": null,
   "blockers": [
     {
+      "id": "UP-D1-lineage-parity-admission-inventory",
+      "owner": "UpstreamDrift issue #14756, PR #17172",
+      "resolution": "Inventory motion_matching/lineage_parity_admission_gate.py and chapter 16's lineage admission marker statistic: aligned finite SI marker arrays in z_up_rh, maximum across markers of time-RMS Euclidean XYZ residuals, and the final 20 percent time window. Existing ceilings remain 1.0e-4 m whole-horizon and 1.5e-4 m terminal. The pooled statistic admitted a synthetic 10.9 mm marker among 4000 markers; failing-first regressions now require rejection, bound XYZ distance and isolate each unchanged ceiling. Synthetic software admission checks do not establish native replay, pointwise bounds, continuous-time convergence or physical qualification."
+    },
+    {
       "id": "UP-D1-native-muscle-asset-admission-inventory",
       "owner": "UpstreamDrift issues #11819 and #12148, F07 #11791",
       "resolution": "Inventory tour_matching/model_admission.py, _native_model_inventory.py and model_variants.py with provisional chapters 18-native-model-admission.qmd and 61-opensim-native-muscle-capability.qmd. Pinned XML declarations and native initialize/component/state observations remain structurally observed and scientifically unqualified. The legacy eight-name muscle target list is not executable support: actuator/state/capability claims require source-bound native readback; unavailable SDK is unknown and the shipped golf source currently reads back zero muscles. Effective muscle options, recursive component inventories and caller-declared attachment/coordinate maps do not prove anatomy, capacity, complete resources, licensing, equilibrium, contact physics or independent replay. Loaded serialization/runtime hashes do not close compiled binary/resource provenance. Synthetic native and 520-declaration source tests do not qualify an external full-body model. F07/F08 and all-model six-engine matching remain open."
@@ -124,6 +129,11 @@
       "id": "UP-D1-same-input-parity-inventory",
       "owner": "UpstreamDrift issue #11614",
       "resolution": "Inventory the epic #11605 same-input parity pathway in src/shared/python/motion_matching/same_input (plant, closure, integrator, bundle, reference, scoring), documented provisionally in chapters/16-same-input-parity.qmd with the calculation reference docs/research/same_input_parity/same_input_parity.tex: exact weld KKT solve with MuJoCo kkt_regularization set to 0, convention-free closest-point closure projection (Newton stop max|r| <= 1e-13, 25-iteration cap, ArithmeticError otherwise), zero-order-hold RK4 with 1 ms steps and 8 substeps and an opt-in effort hold of 1, 2, 4 or 8 holds per step recorded in the bundle manifest (#12279; default 1 ms; measured once on one host and not a cross-engine receipt), zero root efforts, the same-input-bundle/v1 schema, and the L0-L3 levels against the MuJoCo reference. F09c also records source-bound full-body state-dependent generalized efforts once per fixed interval and replays the ordinary T01 frozen bundle without the callback; chapter13 documents detached state snapshots, exact root-zero checks, 32 held-effort acceleration stages per interval and diagnostic-only initial closure. tests/unit/motion_matching/same_input and the committed pointwise receipt establish cross-engine software consistency of the spec-built models on two bundles; they do not qualify the model against capture data, the full-horizon open-loop swing (perturbation growth 39-41 1/s), Simscape (P-8 #11613, pending), bounded control, physical support/grip or any uncertainty."
+    },
+    {
+      "id": "UP-D1-capacity-weighted-id",
+      "owner": "UpstreamDrift issue #18079",
+      "resolution": "Review the optional inverse metric and damping assumptions in chapters/16-same-input-parity.qmd and src/shared/python/motion_matching/id_regularization.py. The analytic and native tests establish solver behavior only. Subject-specific capacity validation and any change of default remain open."
     },
     {
       "id": "UP-D1-impact-parameters-inventory",
@@ -376,6 +386,11 @@
       "resolution": "Inventory provisional chapter58 and native_contact_policy.py: exact source-bound HuntCrossleyForce/SmoothSphereHalfSpaceForce and ContactSphere/ContactHalfSpace closures, shared native wrench sampler implementation identity including opensim_force_torque.py, constrained replay policy binding, default rejection and native source/component mutation checks. A defused namespace-disabled XML parser accepts OpenSim C++-qualified names without rewriting source bytes while retaining DTD, entity, external-resource and prefixed-resource rejection. OpenSim 4.6 synthetic fixtures exercise both declared force types and finite native wrench replay for both constrained contact laws; legacy fixtures exercise both laws through the shared sampler. This does not authorize capture contact, establish calibrated support/grip, qualify either contact law physiologically, prove a full-body Moco solve or full-horizon replay, or establish all-model parity. Strict NativeMocoRequest JSON parsing, preparation closure, export identity, and fresh-replay declaration matching are integrated; an actual HuntCrossley request audit blocks on a mutated declaration; keep calculation inventory empty and publication blocked."
     },
     {
+      "id": "UP-CAP-normalized-acceleration-ratios",
+      "owner": "UpstreamDrift issue #18158",
+      "resolution": "Inventory the fixed-state analytic acceleration examples in chapter 69-interface-capability-ellipsoids.qmd. The declared normalized disk is an illustration only and provides no subject-specific actuation or reachability evidence."
+    },
+    {
       "id": "UP-D1-native-path-work-inventory",
       "owner": "UpstreamDrift issue #11856",
       "resolution": "Inventory original native PathActuator fixed/moving-point force-length diagnostic in scripts/diagnostics/native_path_work.py and chapters/24-native-path-work.qmd. Actual native unit-tension acceleration agrees with native moment arm while the moving same-body segment produces a persistent geometric derivative difference. Existing consistency gate rejects nonfinite and numerically unresolved evidence; original native tests retain the difference rather than changing runtime or donor anatomy. Exact source and runtime identities are separate and source-to-binary verification is unavailable. Physiological fitting, donor path/input-domain validation, contact, complete-state full-capture replay, and manual release remain blocked."
@@ -396,6 +411,11 @@
       "resolution": "Inventory provisional chapter63 and src/shared/python/motion_matching/analytic_muscle_replay_spec.py: the strict standard-library decoder, exact schema/profile, SI unit labels, bounded record sizes, exact clock grid and raw excitation slew bounds, initial constant-moment-arm length-domain check, immutable decoded records, and syntactic-only producer metadata. Decoding proves only input conformance; there is no execution worker, force or activation evaluation, plant integration, native replay, implementation/runtime receipt, or qualification evidence. Keep calculations empty and publication blocked until the worker, complete state/output contract, independent runtime provenance, validation, and review are inventoried separately."
     },
     {
+      "id": "UP-DRIFT-signed-transfer-replay",
+      "owner": "UpstreamDrift issue #18155",
+      "resolution": "Inventory the synthetic planar event selection and achieved-state signed work replay in 73-signed-transfer-replay.qmd. Model qualification, source rights and publication approval remain open."
+    },
+    {
       "id": "UP-NSX-loop-nullspace-exploration",
       "owner": "UpstreamDrift epic #12593, NSX-00 #12549",
       "resolution": "Inventory the closed-loop null-space exploration pathway (src/shared/python/loop_nullspace, to be created by children NSX-10 to NSX-62) with provisional chapter 65-loop-null-space.qmd and the standalone reference docs/research/loop_nullspace/loop_nullspace.tex. NSX-00 delivers specification, sympy goldens and a hypothesis registry seed only; there is no production code and no registered calculation. The allocation equation, rank accounting, three-case zero-side analysis, grasp-map kernel, c-plus/minus identity and envelope geometry are derived, not qualified. Hypotheses are priors, torque capacities are empty until NSX-04, and every allocation-dependent output is family dependent. No golfer result, hand-split claim, stiffness inference or physiological validation exists; external validation stays deferred. Phase 8 variability sensitivity (NSX-80 to NSX-101) is documented in the chapter section Variability Sensitivity as a first-order software specification; its claims are blocked or deferred in docs/research/loop_nullspace/publication_gate.md and no real-engine provider or golfer measurement exists. Keep calculations empty and publication blocked until implementation, UP-D1 inventory, independent validation and review."
@@ -414,6 +434,11 @@
       "id": "UP-CAP-interface-capability-ellipsoids",
       "owner": "UpstreamDrift issue #14052, epic #14038",
       "resolution": "Inventory the operational-space capability ellipsoids at the hand-club interfaces (src/shared/python/spatial_algebra/operational_space.py, capability sources in MuJoCo, Drake, Pinocchio, and display builders in force_overlay) with provisional chapter 69-interface-capability-ellipsoids.qmd. The capability framework defines operational-space mobility (W = J\u00b7A\u00b7J\u1d40), effective mass (W\u207b\u00b9), acceleration capacity (J\u00b7A\u00b7S\u00b7T\u00b2\u00b7S\u1d40\u00b7A\u1d40\u00b7J\u1d40 with drift offset c_a = J\u00b7A\u00b7(\u2212h) + J\u0307q\u0307), and force capacity ((J\u00b7S\u00b7T\u207b\u00b2\u00b7S\u1d40\u00b7J\u1d40)\u207b\u00b9). Torque-limit provider protocols and cross-engine qualification parity tests verify grip coordinates, mobility eigenvalues, and capacity semi-axes within 1% and 2 degrees across MuJoCo, Drake, and Pinocchio. OpenSim integration remains held under HX6 #13763. Keep calculations empty and publication blocked until full UP-D1 inventory and review."
+    },
+    {
+      "id": "UP-GEO-regional-trunk-replay",
+      "owner": "UpstreamDrift issue #18151",
+      "resolution": "Inventory the opt-in motion_matching/de_leva_trunk.py conversion in chapter 70-trunk-girdle-volume.qmd. The Table 4 endpoint scaling, shoulder mass allocation and inferred rotation distribution remain unvalidated. Retain the regional motion and power assumptions through export pending independent marker evidence."
     },
     {
       "id": "UP-GEO-trunk-girdle-volume",

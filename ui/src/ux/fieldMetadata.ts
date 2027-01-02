@@ -147,8 +147,8 @@ export const FIELD_METADATA: FieldMetadata[] = [
   {
     "id": "ball_flight.spin_axis_tilt",
     "label": "Spin-axis tilt",
-    "shortHelp": "Spin-axis tilt in degrees; positive tilts produce a fade/slice.",
-    "longHelp": "Tilt of the spin axis from horizontal, in degrees.  0 is pure backspin;\npositive tilt curves the ball right (fade/slice), negative curves it left\n(draw/hook).  Valid range is [-90, 90] deg.\n",
+    "shortHelp": "Spin-axis tilt in degrees; positive tilts curve the ball left (draw/hook).",
+    "longHelp": "Tilt of the spin axis from horizontal, in degrees.  0 is pure backspin;\npositive tilt adds sidespin about +Z and curves the ball toward +Y (left,\ndraw/hook for a right-handed golfer); negative tilt curves it right\n(fade/slice), matching the flight models. Valid range is [-90, 90] deg.\n",
     "units": "deg",
     "validRange": [
       -90.0,

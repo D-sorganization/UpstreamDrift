@@ -27,7 +27,7 @@ pytestmark = pytest.mark.unit
 
 _RUST_SKIP = unittest.skipIf(
     not is_rust_available(),
-    "upstream-physics Rust kernel not installed (pip install upstream-drift[rust])",
+    "upstream-physics Rust kernel not installed (see CONTRIBUTING.md)",
 )
 
 

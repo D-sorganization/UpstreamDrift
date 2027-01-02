@@ -22,6 +22,36 @@ dynamically identical and that remaining differences come from documented
 numerical policy. It says nothing about whether the model matches a human
 golfer.
 
+## Optional Inverse Dynamics Metric
+
+The default `id_regularization="legacy"` retains singular values strictly above
+0.01. To opt in, call `sim.configure_inverse_dynamics(id_regularization="capacity_weighted", options=IDOptions(subject=subject, projection="mass"))`.
+Supply a `CapacitySubject` with mass in kg and stature in metres or a
+`capacity_provider(q, v)` returning an ordered `CapacityVector`. The run record
+stores the selected mode. Calling the configurator without arguments restores legacy.
+
+For the actuated rows in specification order let $d$ be requested angular
+acceleration minus the fixed-state affine bias (rad/s²), and $A$ the torque
+response. The diagonal $C$ contains mean positive and negative torque
+magnitudes (N·m) from the loop-nullspace registry. They set the effort metric
+$C^{-1}$ and can include assumed priors. They do not enforce torque bounds.
+Root and passive torques remain zero.
+
+With $R=I$ for Euclidean projection or $R^T R=M_{aa}$ for the actuated
+principal inertia block (kg·m²), compute $RAC=U S V^T$. Keep modes above
+$c=10^{-12} S_{11}$ by default. The exact projected increment is
+$R^{-1}U_k U_k^T R d$. The torque is $C V_k G U_k^T R d$, with
+$G_i=s_i/(s_i^2+\lambda^2)$ and default $\lambda=10^{-6}$ in scaled response
+units. Between $c$ and $2c$, multiply the gain by $3t^2-2t^3$ for $t=s_i/c-1$.
+Damping can change the realized acceleration. A singular inertia block
+invalidates the metric even when roundoff allows a Cholesky factorization.
+
+Reproduce the closed-loop split, orthogonality, cutoff continuity and frozen
+legacy check with `python3 -m pytest tests/unit/motion_matching/test_id_regularization.py tests/unit/motion_matching/test_legacy_id_trajectory.py`.
+These tests use synthetic inputs and the reference model. They establish
+numerical behavior only. Subject calibration and flag retirement remain open
+under #18079.
+
 ## Lazy Package Facade
 
 The `same_input` package preserves its existing public exports through lazy
@@ -187,6 +217,33 @@ and their 16 receipts are reproduced with `scripts/same_input_bundle.py`
 (`export`, `replay`, `closed-loop`), as listed in the LaTeX reference. The
 opt-in finer effort hold is `export --effort-hold-ms 0.125`; its engine-free
 test is `tests/unit/motion_matching/same_input/test_effort_hold.py`.
+
+## Lineage Admission Marker Statistic (#14756)
+
+`EngineFitSubmissionV1.compute_pairwise_metrics` compares aligned marker arrays
+of shape `(time, marker, XYZ)` in metres, in the common `z_up_rh` frame. Shapes,
+finite samples, strictly increasing clocks and timestamp skew are validated;
+marker order must already correspond. No interpolation or calibration is done.
+For marker j and sample i, let d(i,j) be candidate position minus reference
+position. The whole-horizon statistic is
+`max_j sqrt(mean_i(sum_XYZ(d(i,j)**2)))`; the terminal statistic uses only
+samples at or after `t[0] + 0.8 * (t[-1] - t[0])`. Thus each marker's Euclidean
+RMS is bounded separately. Time samples have equal weight, including on a
+nonuniform clock; this is not a continuous-time integral or a pointwise maximum.
+
+The unchanged whole-horizon and terminal ceilings are `1.0e-4 m` and
+`1.5e-4 m`, respectively, with equality allowed and stricter policies permitted.
+Receipt fields `pos_pairwise_rms_m` and `terminal_pos_rms_m` carry the largest
+per-marker RMS. The former pooled XYZ/marker mean was rejected: one sustained
+10.9 mm marker residual among 4,000 markers yielded only `9.9503e-5 m` and
+was admitted. The corrected statistic reports `0.0109 m` and rejects it.
+
+Reproduce the synthetic regression and unchanged lineage/torque contracts with
+`python3 -m pytest -q tests/unit/motion_matching/test_lineage_parity_admission_gate_14756.py tests/unit/motion_matching/test_lineage_parity_admission_gate_contracts_14756.py tests/unit/motion_matching/test_lineage_parity_admission_audit_16886.py`.
+Fixtures cover whole-horizon and terminal dilution, one versus 4,000 markers,
+XYZ distance, and values immediately below and above both existing ceilings.
+These are software admission checks; no physical or native replay acceptance
+is established.
 
 ## Assumptions and Limitations
 

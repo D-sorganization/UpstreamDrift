@@ -184,7 +184,10 @@ def test_opt_in_never_widens_the_bind(backend: Probe) -> None:
         "API_HOST": "0.0.0.0",
         "UPSTREAMDRIFT_LOCAL_ALLOW_REMOTE_BIND": "1",
     }
-    with patch("uvicorn.run") as run:
+    with (
+        patch("uvicorn.run") as run,
+        patch("platform.system", return_value="Linux"),
+    ):
         profile.run_profile(backend, env=env)
         run.assert_called_once()
         assert ip_address(run.call_args.kwargs["host"]).is_loopback

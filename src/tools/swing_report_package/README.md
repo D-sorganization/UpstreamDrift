@@ -134,7 +134,9 @@ its settings and the results file's hash still match.
 ## Advanced Plots
 
 `report_plots.write_plots(data, folder)` draws the kinematic
-sequence, energy and power flow, work and impulse, and forces along the hand path. Each plot
+sequence, energy and power flow, work and impulse, forces along the hand path,
+ground reaction, drift and control, screw axis, phase plots and a comparison
+with the reference. Each plot
 is an SVG, a PNG and a JSON file with the same numbers for interactive charts,
 listed in `index.json`. `PlotData` takes the channels under their report data
 dictionary names, on one clock. Time runs from impact when that event is given.
@@ -143,6 +145,13 @@ A plot with missing channels is `unavailable` and names them. At most six lines
 are drawn per panel; the rest are named under the plot. The line under each plot
 also states the source class of its data and marks made-up data. Work and
 impulse use the grip force at the midhands and leave out the grip couple.
+
+The reference band appears only when `tour_low_deg` and `tour_high_deg` are
+given. Without them the plot says so and draws no band. The swing, reference
+mean and supplied band edges must have matching raw shapes, one scalar per
+angle, and identical labels in the same order. Incompatible shapes, resolved
+axes or labels make only the comparison unavailable and name the channel;
+other plots still export. Unlabelled band edges do not inherit angle labels.
 
 ## Report Data
 

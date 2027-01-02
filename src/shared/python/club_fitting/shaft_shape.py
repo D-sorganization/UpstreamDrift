@@ -42,17 +42,21 @@ class ShaftShape:
 
     @property
     def along_m(self) -> np.ndarray:
+        """Position of each point along the shaft, grip to tip (m)."""
         return self.points_m[:, 0]
 
     @property
     def lead_m(self) -> np.ndarray:
+        """Lead deflection of each point (m)."""
         return self.points_m[:, 1]
 
     @property
     def droop_m(self) -> np.ndarray:
+        """Droop deflection of each point (m)."""
         return self.points_m[:, 2]
 
     def to_dict(self) -> dict[str, list[list[float]]]:
+        """JSON-ready points keyed by ``points_m``; see :meth:`from_dict`."""
         return {SHAPE_KEY: self.points_m.tolist()}
 
     @classmethod
@@ -95,7 +99,5 @@ def shaft_shape_from_run(
     """
     if run.impact_chain_club_m is None:
         return None
-    keep = run.times_s <= impact_time_s
-    if not np.any(keep):
-        raise ValueError("impact_time_s is before the run starts")
+    keep = run.index_mask_until(impact_time_s)
     return shaft_shape(run.impact_chain_club_m, head, run.rigid_rotation[keep][-1])

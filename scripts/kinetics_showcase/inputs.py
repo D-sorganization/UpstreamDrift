@@ -17,8 +17,9 @@ import zlib
 
 import numpy as np
 
+from scripts.kinetics_showcase import CASES as CASES
+
 Arrays: TypeAlias = Mapping[str, np.ndarray]
-CASES = {"": "Total", "_ztcf": "ZTCF", "_zvcf": "ZVCF"}
 #: Field name -> shape; letters are sizes shared by the whole file.
 FIELDS: dict[str, tuple[str | int, ...]] = {
     "t": ("T",),

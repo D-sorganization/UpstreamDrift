@@ -114,10 +114,11 @@ def _require_asset(condition: bool, message: str, value: Any = None) -> None:
 
 def _match(expected: object, actual: object, label: str) -> None:
     """Require one probed ABI field to equal what the manifest expects."""
-    if expected != actual:
+    if type(actual) is not type(expected) or expected != actual:
+        # Do not format arbitrary objects or unbounded integers from a probe.
         raise OpenSimAbiMismatchError(
-            f"{label} mismatch: manifest expects {expected!r}, plugin reports {actual!r}",
-            actual,
+            f"{label} mismatch: expected {expected!r} ({type(expected).__name__}), "
+            f"received incompatible {type(actual).__name__}"
         )
 
 
@@ -150,14 +151,17 @@ def verify_zero_fork_plugin_admission(
         f"plugin sha256 mismatch for {path.name}: disk bytes are {digest}",
         digest,
     )
-    probed_version = f"{probed_abi.opensim_major}.{probed_abi.opensim_minor}"
-    _match(f"{OPENSIM_46_MAJOR}.{OPENSIM_46_MINOR}", probed_version, "OpenSim version")
+    version_label = f"OpenSim version {OPENSIM_46_MAJOR}.{OPENSIM_46_MINOR}"
+    _match(OPENSIM_46_MAJOR, probed_abi.opensim_major, version_label + " major")
+    _match(OPENSIM_46_MINOR, probed_abi.opensim_minor, version_label + " minor")
     _match(REAL_SIZEOF_BYTES, probed_abi.sizeof_real, "sizeof_real")
-    _match(manifest.expected_abi_major, probed_abi.abi_major, "ABI major")
-    _match(
-        manifest.expected_stdlib_abi_tag, probed_abi.stdlib_abi_tag, "stdlib ABI tag"
-    )
-    if not probed_abi.uses_upstream_unpatched_core:
+    _match(UD_OSIM_ABI_MAJOR, manifest.expected_abi_major, "manifest ABI major")
+    _match(UD_OSIM_ABI_MAJOR, probed_abi.abi_major, "ABI major")
+    tag = manifest.expected_stdlib_abi_tag
+    if not isinstance(tag, str) or not tag.strip():
+        raise OpenSimAbiMismatchError("manifest needs a non-empty stdlib ABI tag")
+    _match(tag, probed_abi.stdlib_abi_tag, "stdlib ABI tag")
+    if probed_abi.uses_upstream_unpatched_core is not True:
         raise OpenSim46PluginIsolationError(
             "plugin reports a patched opensim-core; the zero-fork contract binds "
             "unmodified upstream 4.6 only",

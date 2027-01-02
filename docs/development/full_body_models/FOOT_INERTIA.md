@@ -53,3 +53,12 @@ fallback tensor is applied.
 Closure holds at zero subtalar and toe angles. Articulation changes the
 composite inertia. Refit and compare dynamics before adopting this split
 in a production model. No trajectory or subject-specific validation was run.
+
+## Opt-In Spec Copy (`with_foot_inertias`)
+
+`foot_inertia_partition.with_foot_inertias(spec)` returns a deep copy of the
+spec with `mass_kg`, `com_m` and `inertia_com_kg_m2` replaced on the talus,
+calcaneus and toe solids of both feet. Nothing calls it by default and no
+stored model changes. The values are the unvalidated generic estimate above,
+not a measurement of any golfer. On the public iron and driver fixtures total
+mass falls by 1.1640908 kg, so trajectory refits must precede any adoption.

@@ -127,14 +127,17 @@ class WristAngles:
 
     @property
     def flexion_deg(self) -> np.ndarray:
+        """Return wrist flexion in degrees, preserving indeterminate NaNs."""
         return np.rad2deg(self.flexion_rad)
 
     @property
     def ulnar_deviation_deg(self) -> np.ndarray:
+        """Return ulnar deviation in degrees, preserving indeterminate NaNs."""
         return np.rad2deg(self.ulnar_deviation_rad)
 
     @property
     def axial_rotation_deg(self) -> np.ndarray:
+        """Return wrist axial rotation in degrees, preserving indeterminate NaNs."""
         return np.rad2deg(self.axial_rotation_rad)
 
 
@@ -153,6 +156,7 @@ class ForearmAngles:
 
     @property
     def pronation_deg(self) -> np.ndarray:
+        """Return forearm pronation in degrees, preserving indeterminate NaNs."""
         return np.rad2deg(self.pronation_rad)
 
 
@@ -289,3 +293,73 @@ def wu_wrist_frame(
     y = y / np.linalg.norm(y)
     rot = np.column_stack([x, y, np.cross(x, y)])
     return AnatomicalFrame(rot, np.asarray(origin_world, float), calibration_id)
+
+
+@dataclass(frozen=True)
+class LandmarkWrist:
+    """One paired-landmark sample and independent diagnostic flags."""
+
+    angles: WristAngles
+    centre_error_m: float
+    range_flag: bool
+    coupled_q: float | None = None
+
+    @property
+    def centre_flag(self) -> bool:
+        """Return whether the independent hinge offset exceeds 10 millimetres."""
+        return self.centre_error_m > 0.010
+
+
+def landmark_wrist(
+    side: str,
+    *,
+    elbow: object,
+    radial: object,
+    ulnar: object,
+    index: object,
+    little: object,
+    hinge: object,
+    receipt_path: str,
+) -> LandmarkWrist:
+    """Read one world-space sample in metres. See docs/motion_pipeline/rw3_wrist.md.
+
+    Require elbow midpoint, paired styloids, index and little metacarpal
+    heads and an independently located model hinge. A grip is insufficient.
+    """
+    from dataclasses import replace
+
+    from .wrist_rom import evaluate_rom, wrist_array
+
+    sign = SIDE_SIGN[check_side(side)][1]
+    points = [
+        wrist_array(p, "landmark") for p in (elbow, radial, ulnar, index, little, hinge)
+    ]
+    if any(p.shape != (3,) for p in points):
+        raise ValueError("Expected world XYZ for each landmark")
+    e, r, u, i, pinky, pivot = points
+    centre = (r + u) / 2
+
+    def frame(y: np.ndarray, across: np.ndarray, name: str) -> AnatomicalFrame:
+        # Cross proximal with anatomical right to obtain volar.
+        return wu_wrist_frame(side, np.cross(y, sign * across), y, centre, name)
+
+    radius = frame(e - centre, r - u, "styloids")
+    hand = frame(centre - (i + pinky) / 2, i - pinky, "metacarpals")
+    result = wrist_angles(radius, hand, side, receipt_path=receipt_path)
+    # #17982 uses radial positive. Its third column is forearm pronation,
+    # which cannot be inferred from the third wrist angle.
+    flex, radial_dev = result.flexion_rad[0], -result.ulnar_deviation_rad[0]
+    # A singular frame has no defined ellipse score. Only the first two
+    # columns enter q, and we never report or test a pronation estimate.
+    q = None
+    flagged = True
+    if np.isfinite([flex, radial_dev]).all():
+        rom = evaluate_rom(np.array([[flex, radial_dev, 0.0]]))
+        q = float(rom.q[0])
+        flagged = bool(q > 1 or np.any(rom.axis_excess_deg[0, :2] > 0))
+    return LandmarkWrist(
+        replace(result, observability="paired_landmarks"),
+        float(np.linalg.norm(pivot - centre)),
+        flagged,
+        q,
+    )

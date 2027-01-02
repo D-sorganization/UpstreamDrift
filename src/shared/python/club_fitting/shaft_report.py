@@ -28,7 +28,15 @@ from src.shared.python.club_fitting.bend_rate_check import (
     load_bend_rate_settings,
 )
 from src.shared.python.club_fitting.bend_trace import BendTrace
+from src.shared.python.club_fitting.flex_sweep import (
+    DISCLOSURES,
+    LEAD_IN_ALLOWANCE_MPS,
+    ei_disclosure,
+)
 from src.shared.python.club_fitting.flight_trace import FlightTrace
+from src.shared.python.club_fitting.shaft_flex_comparison_gate import (
+    verify_ei_provenance,
+)
 from src.shared.python.club_fitting.grip_motion import _positive
 from src.shared.python.club_fitting.shaft_shape import ShaftShape
 
@@ -170,6 +178,16 @@ def load_sweep_result(path: Path) -> SweepResult:
     ``ei_profile_provenance`` and ``disclosures`` (absent from sweeps written
     before #15684's provenance contract) are optional."""
     data = json.loads(path.read_text(encoding="utf-8"))
+    provenance = data.get("ei_profile_provenance", "")
+    disclosures = data.get("disclosures", {})
+    if "ei_profile_provenance" in data:
+        verify_ei_provenance(provenance)
+    if not isinstance(disclosures, dict):
+        raise ValueError("disclosures must be a mapping")
+    if "ei_profile_disclosure" in data and (
+        not provenance or data["ei_profile_disclosure"] != ei_disclosure(provenance)
+    ):
+        raise ValueError("EI disclosure contradicts the sweep provenance")
     traces = {k: BendTrace.from_dict(v) for k, v in data.get("traces", {}).items()}
     flights = {k: FlightTrace.from_dict(v) for k, v in data.get("flights", {}).items()}
     shapes = {k: ShaftShape.from_dict(v) for k, v in data.get("shapes", {}).items()}
@@ -178,8 +196,8 @@ def load_sweep_result(path: Path) -> SweepResult:
         traces,
         flights,
         shapes,
-        str(data.get("ei_profile_provenance", "")),
-        dict(data.get("disclosures", {})),
+        provenance,
+        disclosures,
     )
 
 
@@ -324,6 +342,54 @@ def markdown_table(
     return "\n".join(lines) + "\n"
 
 
+@dataclass(frozen=True)
+class ReportLimits:
+    """Short visible caption and complete notes for each detached export."""
+
+    caption: str
+    notes: str
+
+
+def report_limits(result: SweepResult, *, allow_legacy: bool = False) -> ReportLimits:
+    """Require the CLI's limits before publication, preserving legacy previews."""
+    provenance = result.ei_profile_provenance
+    if (
+        allow_legacy
+        and provenance == ""
+        and result.disclosures == {}
+        and all("ei_profile_provenance" not in row for row in result.rows)
+    ):
+        warning = "Legacy sweep. EI source and modeling limits unknown. Regenerate before use."
+        return ReportLimits(warning, f"\n\n{warning}\n")
+    if any(
+        row["ei_profile_provenance"] != provenance
+        for row in result.rows
+        if "ei_profile_provenance" in row
+    ):
+        raise ValueError(
+            "all rows must share one ei_profile_provenance with the sweep "
+            "before a single sweep-level EI note can be published"
+        )
+    verify_ei_provenance(provenance)
+    for row in result.rows:
+        if "ei_profile_provenance" in row:
+            verify_ei_provenance(row["ei_profile_provenance"])
+    if not isinstance(result.disclosures, dict) or any(
+        result.disclosures.get(key) != text for key, text in DISCLOSURES.items()
+    ):
+        raise ValueError(
+            "Missing or inconsistent sweep disclosures. Regenerate with the fitting CLI."
+        )
+    caption = (
+        "Open-loop replay fixes hand motion. The golfer cannot adapt.\n"
+        "Captured bend can overstate the flex-versus-rigid difference.\n"
+        f"EI {provenance} (generic). Reference lead-in allowance {LEAD_IN_ALLOWANCE_MPS:.3f} m/s."
+    )
+    notes = f"\n\nEI Profile Provenance: `{provenance}`\n{ei_disclosure(provenance)}\n"
+    notes += "".join(f"- {key}: {text}\n" for key, text in result.disclosures.items())
+    return ReportLimits(caption, notes)
+
+
 def write_report(
     result: SweepResult, out_dir: Path, settings: ReportSettings | None = None
 ) -> list[Path]:
@@ -333,13 +399,9 @@ def write_report(
     a sweep without a provenance is refused, so no report can omit them.
 
     Raises:
-        ValueError: ``result`` carries no ``ei_profile_provenance``.
+        ValueError: missing or inconsistent EI provenance or disclosures.
     """
-    if not result.ei_profile_provenance:
-        raise ValueError(
-            "the sweep result has no ei_profile_provenance; regenerate it with "
-            "the #15684 fitting CLI so the report can state its EI source"
-        )
+    limits = report_limits(result)
     s = settings or load_report_settings()
     out_dir.mkdir(parents=True, exist_ok=True)
     records = summary_rows(result, s)
@@ -349,27 +411,24 @@ def write_report(
         flex = record["flex"]
         fig = render_page(record, result.traces.get(flex), s, checks[flex])
         path = out_dir / f"{s.page_stem}_{_UNSAFE.sub('_', str(record['flex']))}.png"
-        fig.savefig(path)
+        fig.text(
+            0.5, 0.945, limits.caption, ha="center", va="top", fontsize=s.font_size
+        )
+        fig.savefig(path, metadata={"Description": limits.notes})
         paths.append(path)
     lines = {f: bend_rate_lines(c, s.bend_rate)[0] for f, c in checks.items()}
     rate = {f: {"flagged": None if c is None else c.flagged, "lines": lines[f]}
             for f, c in checks.items()}  # fmt: skip
     table = {"columns": ["flex", *(m.key for m in s.metrics)], "rows": records,
              "ei_profile_provenance": result.ei_profile_provenance,
+             "ei_profile_disclosure": ei_disclosure(result.ei_profile_provenance),
              "disclosures": result.disclosures,
              "bend_rate": rate}  # fmt: skip
     json_path, md_path = out_dir / f"{s.page_stem}.json", out_dir / f"{s.page_stem}.md"
     json_path.write_text(json.dumps(table, indent=2), encoding="utf-8")
     notes = "".join(f"\n- {f}: " + " ".join(t) for f, t in lines.items())
-    provenance = f"\n\nEI profile provenance: `{result.ei_profile_provenance}`\n"
-    disclosures = "".join(
-        f"- {key}: {text}\n" for key, text in result.disclosures.items()
-    )
     md_path.write_text(
-        markdown_table(records, s.metrics, s.missing_text)
-        + notes
-        + provenance
-        + disclosures,
+        markdown_table(records, s.metrics, s.missing_text) + notes + limits.notes,
         encoding="utf-8",
     )
     return [*paths, json_path, md_path]

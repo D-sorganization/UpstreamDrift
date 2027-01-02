@@ -189,10 +189,7 @@ class MotionMatchingController:
             return disp
 
         if request.neural_mode == "classical":
-            commands = (
-                pipeline.build_command(request),
-                pipeline.match_command(request),
-            )
+            commands = self._commands(request)
             disp = RunDisposition(
                 status="classical_executed",
                 mode="classical",
@@ -246,6 +243,9 @@ class MotionMatchingController:
                 is_preview=is_preview,
             )
 
+        if is_preview and request.checkpoint_path is not None:
+            return self._preview_regressor_disposition(request)
+
         def _classical_fn(target: Any, _budget_s: float) -> dict[str, Any]:
             return {
                 "controls": np.zeros(2),
@@ -279,10 +279,7 @@ class MotionMatchingController:
                 neural_report=report.as_dict(),
             )
 
-        commands = (
-            pipeline.build_command(request),
-            pipeline.match_command(request),
-        )
+        commands = self._commands(request)
         return RunDisposition(
             status="classical_fallback",
             mode=request.neural_mode,
@@ -292,6 +289,45 @@ class MotionMatchingController:
             reason=rejection_reason,
             fallback_reason=rejection_reason,
             neural_report=report.as_dict(),
+            commands=commands,
+        )
+
+    @staticmethod
+    def _commands(request: pipeline.MatchRequest) -> tuple[list[str], ...]:
+        """Build-document and match-capture command lines for a disposition."""
+        return (pipeline.build_command(request), pipeline.match_command(request))
+
+    def _preview_regressor_disposition(
+        self, request: pipeline.MatchRequest
+    ) -> RunDisposition:
+        """Gate a preview run whose named source is an inverse-regressor checkpoint.
+
+        Only a loadable checkpoint is accepted, and the disposition names the
+        regressor source (not the roster model) as the model that seeds the
+        run. An unloadable checkpoint falls back, or is rejected when fallback
+        is disabled.
+        """
+        from src.shared.python.motion_matching.inverse.ood_rejection import (
+            try_load_regressor_initializer,
+        )
+
+        initializer, error = try_load_regressor_initializer(
+            str(request.checkpoint_path)
+        )
+        if initializer is None:
+            return self._build_refused_or_fallback(
+                request,
+                reason=error or "invalid regressor checkpoint",
+                is_preview=True,
+            )
+        commands = self._commands(request)
+        return RunDisposition(
+            status="neural_accepted",
+            mode=request.neural_mode,
+            model_id=initializer.source_id,
+            allow_fallback=request.allow_fallback,
+            is_preview=True,
+            reason="",
             commands=commands,
         )
 
@@ -312,10 +348,7 @@ class MotionMatchingController:
                 is_preview=is_preview,
                 reason=reason,
             )
-        commands = (
-            pipeline.build_command(request),
-            pipeline.match_command(request),
-        )
+        commands = self._commands(request)
         return RunDisposition(
             status="classical_fallback",
             mode=request.neural_mode,

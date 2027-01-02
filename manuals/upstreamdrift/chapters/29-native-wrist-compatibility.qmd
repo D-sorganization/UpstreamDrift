@@ -154,6 +154,50 @@ contact/grip readiness, frozen real-capture protocol, coupled identification and
 full-horizon independently restored excitation replay under model-owned contact.
 The accepted milestone DAG and model/engine denominator are unchanged.
 
+## Wrist Zero on the Seated Hand's Anatomy
+
+For a model that draws skinned hands, `zero_wrists_on_hand_anatomy` sets both
+wrist followers so that zero means a straight anatomical hand. Lining up only
+the forearm *direction* with the hand's cuff leaves the turn about that line
+arbitrary, and a hand drawn twisted on its forearm reports one bend as another.
+The zero therefore needs two complete triads.
+
+The hand triad $A_h$ has columns distal (wrist joint to middle knuckle), radial
+(little to index knuckle, made perpendicular to distal) and dorsal (away from
+the curled middle fingertip), from the posed skeleton in metres. The forearm
+triad $A_f$ has columns distal (elbow joint to wrist joint), radial (the side
+the elbow flexes to) and dorsal (lateral). With the authored base rotation $B$
+and the chain $R = B R_x(c) R_z(f) F^T$ taking hand axes to the forearm body,
+the follower is $F = A_h A_f^T B$, so $R A_h = A_f$ at $c = f = 0$. The trail
+hand is first carried through the fixed weld. Opposite handedness of the two
+triads is rejected.
+
+`seated_wrist_angles_rad` reads flexion, ulnar deviation and the axial turn
+from $A_f^T R A_h$ with the ISB wrist sequence, whatever zero the document has.
+The model's two wrist coordinates bend in the other sequence. They equal the
+ISB values for a single bend only; combined bends differ and carry an axial
+part. Bounds placed on the coordinates are therefore not bounds on the ISB
+angles. Report both the convention and the axial turn with any comparison.
+
+The matcher's coordinate bounds are derived from the audit's axis limits, which
+are an engineering default and not a measured range. For $R = R_x(c) R_z(f)$ the
+ISB radial deviation is $\arcsin(\sin c \cos f)$ and flexion is
+$-\arctan(\tan f / \cos c)$ on either arm. Deviation limits carry over to $c$.
+The $f$ limits are $\arctan(\tan\theta \cos c_{\max})$ for each flexion limit
+$\theta$, with $c_{\max}$ the larger deviation limit, rounded inward to 0.01
+degrees. No pose in that box passes an axis limit. The coupled flexion and
+deviation ellipse is not a box and is scored per frame, without clipping. The
+bounds hold only on the zero defined here (`matcher_box_deg`,
+`test_wrist_range_single_source_18297.py`).
+
+Changing the zero moves the hand at fixed coordinates: solve the arms again
+against the markers. No marker observes the hand's turn on the grip, so the
+angles inherit the seat of the grip specification and remain model estimates.
+Synthetic checks impose known bends at several forearm turns on both arms and
+recover a known 40-degree twist. They do not validate a captured swing.
+Reproduce with
+`python3 -m pytest tests/unit/motion_matching/test_hand_anatomy_zero_18390.py`.
+
 ## Verification and Reproduction
 
 Use an installed native OpenSim Python provider and run serially:
@@ -173,3 +217,39 @@ so the `Coupled` enum alone does not explain the donor disagreement. Tests skip
 native cases when OpenSim is unavailable; skips do not qualify the provider.
 The engineering-manual release remains blocked pending governed inventory,
 rendering, evidence and review.
+
+## Rolled Wrist Refit After Cuff Calibration
+
+For a skinned anthropometric chain, changing the wrist follower at fixed
+coordinates rotates the hand. Moving a wrist pivot alone leaves the previous
+zero in place. Neither operation preserves both the new zero and the fitted
+grip pose. The opt-in inverse kinematics function
+`refit_cuff_trajectory` pairs a revised model with a new position series.
+Use the original specification order, metres and radians. Rebuild the model
+before replay. Recompute velocities, efforts and any forward simulation.
+
+With the forearm twist, cock and extension coordinates $p,c,f$, rolled base
+$B$ and hand-to-joint transform expressed by follower axes $F$ in the hand,
+the physical rotation is $H = B R_y(-p) R_x(c) R_z(f) F^T$.
+The mirrored base and forearm sign changes cancel. The neutral reference is
+the straight hand of `zero_wrists_on_hand_anatomy`: the third metacarpal
+continues the forearm and the thumb side faces the elbow flexion side. It is
+read from the drawn hands, so it establishes neither a measured anatomical
+neutral nor finger contact.
+
+Decompose $B^T H F_{new}$ in intrinsic YXZ order and negate the first
+angle. Reject a middle-angle absolute cosine below $10^{-7}$. At every sample
+take the equivalent branch, shifted by full turns, nearest the previous output
+sample; the first sample is taken nearest the initial coordinates. This
+assumes adjacent rotations on each Euler channel differ by less than a quarter
+turn. The middle angle may therefore cross 90 degrees without a half-turn jump.
+Reconstructed physical rotation entries must agree within $10^{-8}$ at
+every sample. The method assumes coaxial twist through the wrist and fixed
+joint centres. It applies no range limits and does not change the elbow path.
+Assess range violations, grip closure and landmark residuals independently.
+An unchanged physical bend can persist after recalibration.
+
+Reproduce the mirrored, twist, singularity, branch and coordinate-order
+checks with `python -m pytest tests/unit/motion_matching/test_wrist_refit.py`.
+See the rolled chain derivation in `motion_matching/grip_fit.py` and the
+zero in `motion_matching/execution/hand_anatomy_zero.py`.
