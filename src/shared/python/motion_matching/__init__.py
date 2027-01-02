@@ -273,6 +273,14 @@ _LAZY_EXPORTS = {
     "validate_named_state_conformance": ".named_state",
 }
 
+_GRIP_EXPORTS = (
+    "GripSpec",
+    "UnilateralGripContactConfig",
+    "build_staged_procedural_grip",
+)
+_LAZY_EXPORTS.update(dict.fromkeys(_GRIP_EXPORTS, ".grip_contact_contract"))
+__all__.extend(_GRIP_EXPORTS)
+
 
 def compute_total_work(*args: Any, **kwargs: Any) -> float:
     from .compute_total_work import compute_total_work as _compute_total_work
