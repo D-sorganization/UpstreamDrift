@@ -102,3 +102,56 @@ def test_swing_answers_for_its_own_error_inputs():
     assert floored.loads("missing") == []
     guessed = replace(subject, scale=BodyScale(80.0, 1.8, True))
     assert guessed.estimated
+
+
+@pytest.mark.parametrize(
+    ("bad", "error"),
+    [
+        (True, TypeError),
+        (np.True_, TypeError),
+        ("1", TypeError),
+        (None, TypeError),
+        (float("nan"), ValueError),
+        (float("inf"), ValueError),
+        (-1.0, ValueError),
+    ],
+)
+def test_public_numbers_reject_bad_values(bad, error):
+    subject, reference = synthetic_pair()
+    events = dict(subject.events)
+    calls = (
+        lambda: BodyScale(bad, 1.8, False),
+        lambda: BodyScale(80.0, bad, False),
+        lambda: replace(subject, timing_sigma_s=bad),
+        lambda: replace(subject, floors={"hands": (bad, 0.0)}),
+        lambda: replace(subject, floors={"hands": (0.0, bad)}),
+        lambda: synthetic_pair(gain=bad),
+        lambda: synthetic_pair(stretch=bad),
+    )
+    for call in calls:
+        with pytest.raises(error):
+            call()
+    # a sample count must be an integer, so every bad float is a wrong type
+    with pytest.raises(TypeError):
+        compare(subject, reference, samples_per_phase=bad)
+    if bad != -1.0:  # a negative time is legal when the events still increase
+        with pytest.raises(error):
+            replace(subject, events={**events, "address": bad})
+
+
+def test_public_numbers_ranges_and_numpy_scalars():
+    subject, reference = synthetic_pair()
+    for call in (
+        lambda: BodyScale(80.0, 0.0, False),
+        lambda: compare(subject, reference, samples_per_phase=0),
+        lambda: compare(subject, reference, samples_per_phase=-1),
+        lambda: synthetic_pair(gain=0.0),
+        lambda: replace(subject, floors={"hands": (1.0,)}),
+    ):
+        with pytest.raises(ValueError):
+            call()
+    with pytest.raises(TypeError):
+        compare(subject, reference, samples_per_phase=2.0)
+    BodyScale(np.float32(80.0), np.int64(2), False)
+    replace(subject, timing_sigma_s=0, floors={"hands": (0, np.float64(1.0))})
+    compare(subject, reference, samples_per_phase=np.int64(2))

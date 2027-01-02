@@ -4,8 +4,10 @@ Swings are aligned by shared events, sampled on one phase axis and differenced
 (subject minus reference) in world SI and in body-size-normalised units.
 """
 
+import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
+from numbers import Integral, Real
 
 import numpy as np
 
@@ -17,6 +19,26 @@ AXES = ("x", "y", "z", "magnitude")
 Series = tuple[float | None, ...]
 
 
+def _finite(name: str, value: object) -> float:
+    """Value as a float; booleans and non-numbers are not numbers here."""
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise TypeError(f"{name} must be a real number, not {type(value).__name__}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite")
+    return number
+
+
+def _positive(name: str, value: object) -> None:
+    if _finite(name, value) <= 0:
+        raise ValueError(f"{name} must be positive")
+
+
+def _non_negative(name: str, value: object) -> None:
+    if _finite(name, value) < 0:
+        raise ValueError(f"{name} must not be negative")
+
+
 @dataclass(frozen=True)
 class BodyScale:
     mass_kg: float
@@ -24,8 +46,8 @@ class BodyScale:
     estimated: bool
 
     def __post_init__(self) -> None:
-        if not (self.mass_kg > 0 and self.height_m > 0):
-            raise ValueError("mass and height must be positive")
+        _positive("mass_kg", self.mass_kg)
+        _positive("height_m", self.height_m)
 
 
 @dataclass(frozen=True)
@@ -43,12 +65,17 @@ class Swing:
     floors: Mapping[str, tuple[float, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if set(self.events) != set(EVENTS) or np.any(
-            np.diff([self.events[k] for k in EVENTS]) <= 0
-        ):
-            raise ValueError(f"events must be increasing times for {EVENTS}")
-        if not self.timing_sigma_s >= 0:
-            raise ValueError("timing_sigma_s must not be negative")
+        message = f"events must be increasing times for {EVENTS}"
+        if set(self.events) != set(EVENTS):
+            raise ValueError(message)
+        times = [_finite(f"events[{k}]", self.events[k]) for k in EVENTS]
+        if np.any(np.diff(times) <= 0):
+            raise ValueError(message)
+        _non_negative("timing_sigma_s", self.timing_sigma_s)
+        for name, floor in self.floors.items():
+            force, moment = floor
+            _non_negative(f"floors[{name}] force", force)
+            _non_negative(f"floors[{name}] moment", moment)
 
     @property
     def estimated(self) -> bool:
@@ -231,6 +258,10 @@ def compare(
 
     Postcondition: every series has len(phase) samples and ranking is sorted.
     """
+    if isinstance(samples_per_phase, bool) or not isinstance(
+        samples_per_phase, Integral
+    ):
+        raise TypeError("samples_per_phase must be an integer")
     if samples_per_phase < 1:
         raise ValueError("samples_per_phase must be positive")
     first, second = (s.visuals.frames[0].groups for s in (subject, reference))
@@ -274,8 +305,8 @@ def to_wire(comparison: Comparison) -> dict:
 
 def synthetic_pair(gain: float = 1.25, stretch: float = 1.0) -> tuple[Swing, Swing]:
     """Analytic subject and reference: momentum scaled by gain, time by stretch."""
-    if not (gain > 0 and stretch > 0):
-        raise ValueError("gain and stretch must be positive")
+    _positive("gain", gain)
+    _positive("stretch", stretch)
     base = synthetic_fixture()
 
     def scaled(frame: Frame) -> Frame:
