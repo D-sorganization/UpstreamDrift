@@ -167,7 +167,7 @@ def _both(
             line, across = divmod(number, columns)
             draw.text(
                 (24 + across * round(size[0] * 0.58), 88 + _LINE_PX * line),
-                f"{name.title()}: {angle}",
+                f"{name.title()}: {angle.replace(' (points down)', ' ↓')}",
                 font=_font(24),
                 fill=hex_colour(name),
             )
@@ -190,7 +190,7 @@ def _still(
     draw.text(
         (24, VIEW_SIZE[1] - 72),
         f"Same camera for both, ring scale: 0.50 m = {pair.ring_ref(mode):.1f} N·m·s. "
-        "Angles: ring axis from vertical. Model-derived, estimated.",
+        "Angles: ring axis from vertical (↓ points down). Model-derived, estimated.",
         font=_font(24),
         fill="#ffd166",
     )
