@@ -16,6 +16,41 @@ Every figure is visibly stamped **PROVISIONAL INERTIA**. Missing joints,
 nonfinite coordinates, invalid event indices and degenerate shoulder planes
 fail before any figure is created. Matplotlib is an optional render dependency.
 
+The layout from #18572 fills each sheet with the event row across the full
+width and gives the event stills a tighter fixed world framing. Each vertical
+event line on the trace is labelled with its event name above the trace panel;
+events that round to the same sample share one label. The time-axis label and
+the two footer lines each keep their own vertical band.
+
+## Shoulder Openness Check at Impact
+
+After rendering, the CLI prints a local shoulder-openness check (#18572). It
+reads the fitted archive: a data check, not a renderer defect test, and it
+never changes what the sheets draw. Its convention matches the spec frame
+(world Z up, golfer faces -X, target line -Y, anatomical left toward -Y), so
+positive turn is open toward the target for a right-handed golfer.
+
+- `shoulder_openness_at_impact` reports shoulder-line and hip-line openness at
+  the impact event relative to the first input frame, and their absolute
+  separation (the line X-factor convention).
+- `check_shoulder_openness` compares that separation with the cited tour row
+  `x_factor_impact` (Meister et al. 2011, Table 3 hard swings: 33 +/- 6 deg,
+  ten male professionals with their own 5-iron) through the swing report
+  package's reference table (`metric_flags`), whose 95% prediction interval
+  here is about 18.8 to 47.2 deg.
+- `--club` selects the club; only clubs with their own row in
+  `reference_ranges.csv` have a range, and another club reports
+  `no_reference` instead of borrowing the 5-iron row.
+- Meister et al. report the pelvis leading through the downswing and the upper
+  torso at impact relatively parallel to the intended line of flight (Figure 3
+  professional mean near square). A near-square shoulder line at impact is
+  therefore consistent with the cited tour data; the separation and the hip
+  line carry the check. Archive joint centres (upper-arm and thigh origins)
+  are proxies for the acromion and ASIS landmarks of the cited definition.
+- The printed numbers are private capture measurements: keep them in the local
+  terminal, never in issues, pull requests or figures. Without an impact
+  event the CLI prints "unavailable".
+
 ## Input and Geometry Contract
 
 Inputs use the dynamics archive's `t`, `joint_child`, `joint_pos`, `ev_names`
@@ -40,8 +75,11 @@ The first frame need not equal the named address event; the trace says so.
 
 `tests/unit/momentum/test_shoulder_review.py` uses synthetic archives only:
 anatomical mapping, finite/shape/time/event contracts, optional connector
-selection and headless image dimensions plus stamp metadata. Open the rendered
-images for visual review; image existence does not qualify model dynamics.
+selection, headless image dimensions plus stamp metadata, labelled trace event
+lines, separated header, time-axis label and footer bands, unclipped larger
+event stills, and the openness check against the cited Meister et al. (2011)
+range. Open the rendered images for visual review; image existence does not
+qualify model dynamics.
 Private captures, figures, source paths and derived values stay outside Git
 and PRs. Fitted joint centres are labelled adjusted; the shoulder plane is
 labelled inferred. Independent wrist and clubface angles are absent.

@@ -1,7 +1,9 @@
 """Headless shoulder-plane review from a dynamics NPZ, using shared overlays.
 
 Run as ``python3 -m scripts.render_shoulder_review --help``. Inputs and outputs
-may contain private capture data; keep both outside version control.
+may contain private capture data; keep both outside version control. The CLI
+also prints a local shoulder-openness check at impact (#18572); its numbers
+belong in the terminal, never in issues or pull requests.
 """
 
 from __future__ import annotations
@@ -20,6 +22,11 @@ from src.shared.python.momentum.overlays import (
     joint_connectors,
     shoulder_board,
     shoulder_series,
+)
+from src.tools.swing_report_package.metric_flags import (
+    Finding,
+    MetricValue,
+    check_metrics,
 )
 
 JOINT_BODIES = {
@@ -43,6 +50,24 @@ COLORS = dict(
         strict=True,
     )
 )
+#: Cited tour reference for the impact shoulder-to-hip separation (Meister et al.
+#: 2011, Table 3 hard swings, ten male professionals, own 5-iron): 33 +/- 6 deg.
+TOUR_REFERENCE_METRIC = "x_factor_impact"
+TOUR_REFERENCE_CLUB = "5-iron"
+#: Fixed world-framing pad around the event joint cloud, in metres. It also
+#: clears the translucent oval, which reaches 0.247 shoulder widths past the
+#: shoulder centres for shoulders up to about half a metre apart.
+_FRAME_PAD_M = 0.13
+#: 3D box zoom: larger event stills that stay inside the panel cell, so no
+#: joint or oval vertex is clipped in either camera.
+_PANEL_ZOOM = 1.27
+_FIGSIZE_IN = (12.0, 7.0)
+_DPI = 200
+_TITLE_Y = 0.988
+_STAMP_Y = 0.921
+_CONNECTORS_Y = 0.882
+_PROVENANCE_Y = 0.080
+_CAVEAT_Y = 0.034
 FloatArray: TypeAlias = NDArray[np.float64]
 
 
@@ -173,7 +198,8 @@ def _sheet_layout(track: ShoulderTrack, rows: Mapping[str, int]) -> _SheetLayout
     cloud = np.concatenate(
         [value[list(rows.values())] for value in track.joints.values()]
     )
-    low, high = cloud.min(axis=0) - 0.16, cloud.max(axis=0) + 0.16
+    low = cloud.min(axis=0) - _FRAME_PAD_M
+    high = cloud.max(axis=0) + _FRAME_PAD_M
     # Derive face-on from address hips toward hands, matching the pose frame.
     address = track.events.get("address", 0)
     forward = _midpoint(track, "wrists", address) - _midpoint(track, "hips", address)
@@ -234,17 +260,22 @@ def _draw_event_panel(
         zlim=(layout.low[2], layout.high[2]),
         title=event.title(),
     )
-    ax.set_box_aspect(layout.span, zoom=1.3)
+    ax.set_box_aspect(layout.span, zoom=_PANEL_ZOOM)
     ax.set_proj_type("ortho")
     ax.view_init(elev=12, azim=spec.azim)
     ax.set_axis_off()
     ax.set_facecolor("#111923")
 
 
-def _draw_trace_panel(
-    fig: Any, grid: Any, track: ShoulderTrack, layout: _SheetLayout
-) -> None:
-    ax = fig.add_subplot(grid[1, :])
+def _event_line_labels(rows: Mapping[str, int]) -> list[tuple[int, str]]:
+    """``(frame row, label)`` per trace event line; coincident events share one."""
+    grouped: dict[int, list[str]] = {}
+    for name, row in rows.items():
+        grouped.setdefault(row, []).append(name.title())
+    return [(row, " / ".join(names)) for row, names in grouped.items()]
+
+
+def _draw_trace_panel(ax: Any, track: ShoulderTrack, layout: _SheetLayout) -> None:
     ax.plot(
         track.time_s,
         track.turn_deg,
@@ -257,10 +288,23 @@ def _draw_trace_panel(
         color="#6fd3ee",
         label="Left Shoulder Elevation (deg)",
     )
-    for row in layout.rows.values():
+    for row, label in _event_line_labels(layout.rows):
         ax.axvline(track.time_s[row], color="#ffffff", alpha=0.2, lw=0.7)
+        ax.annotate(
+            label,
+            xy=(track.time_s[row], 1.0),
+            xycoords=("data", "axes fraction"),
+            xytext=(0, 4),
+            textcoords="offset points",
+            ha="left",
+            va="center",
+            rotation=90,
+            rotation_mode="anchor",
+            fontsize=10,
+            color="#d6e0ea",
+        )
     ax.set_facecolor("#111923")
-    ax.set_xlabel("Time (s)", fontsize=12)
+    ax.set_xlabel("Time (s)", fontsize=12, labelpad=6)
     ax.set_ylabel("Angle (deg)", fontsize=12)
     ax.legend(loc="upper left", fontsize=12, ncols=2)
     ax.tick_params(labelsize=12)
@@ -268,54 +312,68 @@ def _draw_trace_panel(
 
 def _add_sheet_labels(fig: Any, spec: _SheetSpec) -> None:
     camera_title = "Face On" if spec.camera == "face_on" else "Down the Line"
-    fig.suptitle(
-        f"{spec.label} | Surfing the Shoulders | {camera_title}", fontsize=16, y=0.965
+    title = fig.suptitle(
+        f"{spec.label} | Surfing the Shoulders | {camera_title}",
+        fontsize=16,
+        y=_TITLE_Y,
     )
-    fig.text(
-        0.5, 0.905, STAMP, ha="center", color="#ffd166", fontsize=15, weight="bold"
+    title.set_gid("title")
+    stamp = fig.text(
+        0.5, _STAMP_Y, STAMP, ha="center", color="#ffd166", fontsize=15, weight="bold"
     )
-    fig.text(
+    stamp.set_gid("stamp")
+    connectors = fig.text(
         0.5,
-        0.855,
+        _CONNECTORS_Y,
         "  /  ".join(name.title() for name in spec.connectors) or "Connectors Off",
         ha="center",
         fontsize=12,
     )
-    fig.text(
+    connectors.set_gid("connectors")
+    provenance = fig.text(
         0.035,
-        0.065,
+        _PROVENANCE_Y,
         spec.provenance + "; Shoulder Plane Inferred from Shoulder Line and Mid-Hips.",
         fontsize=12,
     )
-    fig.text(
+    provenance.set_gid("provenance-footer")
+    caveat = fig.text(
         0.035,
-        0.035,
+        _CAVEAT_Y,
         "Joint-Centre Study; Nearest-Sample Events; Wrist/Face Angles Unavailable; Dynamics Unqualified.",
         fontsize=12,
     )
+    caveat.set_gid("caveat-footer")
+
+
+def _build_sheet(
+    track: ShoulderTrack, layout: _SheetLayout, spec: _SheetSpec, plotting: _Plotting
+) -> Any:
+    """Build the event and trace sheet figure; the caller saves and closes it."""
+    fig = plotting.plt.figure(figsize=_FIGSIZE_IN, dpi=_DPI, facecolor="#111923")
+    events = fig.add_gridspec(
+        1,
+        len(layout.rows),
+        left=0.004,
+        right=0.996,
+        bottom=0.39,
+        top=0.84,
+        wspace=0.0,
+    )
+    trace = fig.add_gridspec(1, 1, left=0.072, right=0.992, bottom=0.185, top=0.305)
+    for column, (event, row) in enumerate(layout.rows.items()):
+        ax = fig.add_subplot(events[0, column], projection="3d")
+        _draw_event_panel(ax, track, event, row, layout, spec, plotting)
+    _draw_trace_panel(fig.add_subplot(trace[0, 0]), track, layout)
+    _add_sheet_labels(fig, spec)
+    return fig
 
 
 def _render_sheet(
     track: ShoulderTrack, layout: _SheetLayout, spec: _SheetSpec, plotting: _Plotting
 ) -> Path:
-    fig = plotting.plt.figure(figsize=(12, 7), dpi=200, facecolor="#111923")
+    fig = _build_sheet(track, layout, spec, plotting)
     try:
-        grid = fig.add_gridspec(
-            2,
-            len(layout.rows),
-            height_ratios=(3.6, 1),
-            left=0.09,
-            right=0.98,
-            bottom=0.15,
-            top=0.82,
-            wspace=0.08,
-            hspace=0.24,
-        )
-        for column, (event, row) in enumerate(layout.rows.items()):
-            ax = fig.add_subplot(grid[0, column], projection="3d")
-            _draw_event_panel(ax, track, event, row, layout, spec, plotting)
-        _draw_trace_panel(fig, grid, track, layout)
-        _add_sheet_labels(fig, spec)
         path = spec.out / f"shoulders_{spec.camera}.png"
         fig.savefig(path, metadata={"Description": STAMP + "; " + spec.provenance})
         return path
@@ -386,6 +444,80 @@ def render_review(
     return results
 
 
+@dataclass(frozen=True)
+class ShoulderOpenness:
+    """Horizontal shoulder and hip line openness at impact, in degrees.
+
+    Turns are relative to the first frame in the spec frame (world Z up, golfer
+    faces -X, target line -Y, anatomical left toward -Y), so positive is open
+    toward the target for a right-handed golfer. ``separation_deg`` is the
+    absolute shoulder-to-hip angle: the line convention behind the cited
+    X-factor at impact.
+    """
+
+    shoulder_deg: float
+    hip_deg: float
+    separation_deg: float
+
+
+@dataclass(frozen=True)
+class ShoulderOpennessCheck:
+    """Openness at impact beside its comparison with the cited tour range."""
+
+    openness: ShoulderOpenness
+    finding: Finding
+
+
+def shoulder_openness_at_impact(track: ShoulderTrack) -> ShoulderOpenness:
+    """Shoulder and hip openness at the impact event, relative to frame 0.
+
+    Raises ValueError when the track has no ``impact`` event or its hip line
+    is degenerate. This reads fitted joint centres; a near-square shoulder line
+    is a data question, never a renderer defect.
+    """
+    if "impact" not in track.events:
+        raise ValueError("shoulder openness check needs an impact event")
+    row = track.events["impact"]
+    shoulder = float(track.turn_deg[row])
+    try:
+        hips = shoulder_series(track.joints["left_hips"], track.joints["right_hips"])
+    except ValueError as exc:
+        raise ValueError(f"hip line unavailable for the openness check: {exc}") from exc
+    hip = float(hips.turn_deg[row])
+    return ShoulderOpenness(shoulder, hip, abs(shoulder - hip))
+
+
+def check_shoulder_openness(
+    track: ShoulderTrack, club: str = TOUR_REFERENCE_CLUB
+) -> ShoulderOpennessCheck:
+    """Compare the impact shoulder-to-hip separation with the cited tour range.
+
+    The ``x_factor_impact`` row (Meister et al. 2011, 5-iron, ten male
+    professionals, hard swings) lives in the swing report package's reference
+    table. A club without its own row reports ``no_reference`` rather than
+    borrowing the 5-iron range. This checks the fit's data against published
+    tour ranges; it does not change what the sheets draw.
+    """
+    openness = shoulder_openness_at_impact(track)
+    finding = check_metrics(
+        [MetricValue(TOUR_REFERENCE_METRIC, openness.separation_deg, "deg")], club
+    )[0]
+    return ShoulderOpennessCheck(openness, finding)
+
+
+def _print_openness_check(check: ShoulderOpennessCheck) -> None:
+    """Print the local check; keep its private measurements out of Git."""
+    values, finding = check.openness, check.finding
+    print(
+        "Shoulder openness at impact (first frame = 0 deg, positive = open): "
+        f"shoulders {values.shoulder_deg:+.1f} deg, hips {values.hip_deg:+.1f} deg, "
+        f"separation {values.separation_deg:.1f} deg"
+    )
+    print(
+        f"Cited tour range, {finding.metric}: {finding.status.value} - {finding.detail}"
+    )
+
+
 def main() -> None:
     """CLI: local input paths are never embedded in the output figures."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -395,10 +527,24 @@ def main() -> None:
     parser.add_argument(
         "--connectors", nargs="*", choices=CONNECTOR_PAIRS, default=CONNECTOR_PAIRS
     )
-    args = parser.parse_args()
-    render_review(
-        load_track(args.pose), args.out, args.label, connectors=args.connectors
+    parser.add_argument(
+        "--club",
+        default=TOUR_REFERENCE_CLUB,
+        help=(
+            "Club for the cited impact range; only clubs in reference_ranges.csv "
+            f"have one (currently {TOUR_REFERENCE_CLUB})."
+        ),
     )
+    args = parser.parse_args()
+    track = load_track(args.pose)
+    check = (
+        check_shoulder_openness(track, args.club) if "impact" in track.events else None
+    )
+    render_review(track, args.out, args.label, connectors=args.connectors)
+    if check is None:
+        print("Shoulder openness at impact: unavailable (no impact event).")
+    else:
+        _print_openness_check(check)
 
 
 if __name__ == "__main__":
