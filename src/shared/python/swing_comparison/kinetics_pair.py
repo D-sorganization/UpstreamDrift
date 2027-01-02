@@ -3,9 +3,11 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from numbers import Real
 
 import numpy as np
 
+HEIGHT_RANGE_M = (0.5, 2.5)  # plausible golfer body height
 ALIGN_EVENTS = ("address", "top", "delivery", "impact")
 REQUIRED = (  # noqa: SIM905 - one readable field list
     "t ev_names ev_frames last_trusted total_mass fsp_normal body_names body_parent "
@@ -28,8 +30,11 @@ class Swing:
         missing = [key for key in REQUIRED if key not in self.data]
         if missing:
             raise ValueError(f"dynamics file lacks: {', '.join(missing)}")
-        if not self.height > 0:
-            raise ValueError("height must be positive")
+        if isinstance(self.height, bool) or not isinstance(self.height, Real):
+            raise TypeError("height must be a real number of metres")
+        low, high = HEIGHT_RANGE_M
+        if not low <= self.height <= high:  # also rejects NaN and infinity
+            raise ValueError(f"height must be between {low} and {high} metres")
 
     @property
     def mass(self) -> float:
