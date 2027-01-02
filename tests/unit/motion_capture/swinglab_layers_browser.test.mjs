@@ -1,3 +1,4 @@
+import { readyViewer } from './swinglab_browser_controls.mjs';
 /** Drive the generated, single-file viewer without a network or a native GUI. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -37,6 +38,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   page.on('pageerror', error => errors.push(String(error)));
   await page.route('http://localhost/viewer', route => route.fulfill({contentType:'text/html', body}));
   await page.goto('http://localhost/viewer');
+  await readyViewer(page);
   const el = id => page.locator('#' + id);
   const click = id => el(id).click();
   const text = id => el(id).innerText();
@@ -237,6 +239,7 @@ test('local library compares uploads, reports failures and falls back offline', 
     return route.fulfill({body:html,contentType:'text/html'});
   });
   await page.goto('http://127.0.0.1/#library');
+  await readyViewer(page);
   await page.locator('#primarySwing').waitFor();
   assert.equal(await page.locator('#primarySwing option').count(),2);
   assert.match(await page.innerText('#libraryStatus'),/unreadable/i);
@@ -299,6 +302,7 @@ test('local library compares uploads, reports failures and falls back offline', 
   assert.equal(await page.locator('#clearGhost').evaluate(e=>e.hidden),false);
   slots=['1.rw3','3.rw3'];
   await page.reload();
+  await readyViewer(page);
   await page.locator('#primarySwing').waitFor();
   assert.equal(await page.inputValue('#referenceSwing'),'');
   assert.ok(await page.isDisabled('#layout'));
@@ -314,6 +318,7 @@ test('local library compares uploads, reports failures and falls back offline', 
   assert.ok(await page.locator('#referenceSwing option[value="0"]').evaluate(o=>o.disabled));
   slots=[];
   await page.reload();
+  await readyViewer(page);
   await page.locator('#primarySwing').waitFor();
   assert.match(await page.innerText('#primarySwing'),/Synthetic/);
   await page.selectOption('#layout','split');

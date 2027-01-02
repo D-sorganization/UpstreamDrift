@@ -1,3 +1,4 @@
+import { readyViewer, settleViewer } from './swinglab_browser_controls.mjs';
 /** Side-by-side compare page: deltas, two views and no leaked GPU buffers (#17937). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -34,6 +35,7 @@ test('load the reference, compare side by side and remove it without leaks', { s
     page.setDefaultTimeout(4000);
     await page.addInitScript(countGpu);
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await page.locator('#events summary').click();
     const cycle = async () => {
       await page.locator('#reference17937').click();
@@ -58,12 +60,17 @@ test('load the reference, compare side by side and remove it without leaks', { s
     await page.click('#events summary');
     await page.click('#coach summary');
     await page.selectOption('#coachKind', 'plane');
-    const halves = () => page.locator('#scene').evaluate(source => {
+    // Keep the guide inside the visible body frame, independent of club framing.
+    await page.selectOption('#coachStart', 'Pelvis');
+    const halves = async () => {
+      await settleViewer(page);
+      return page.locator('#scene').evaluate(source => {
       document.getElementById('frame').dispatchEvent(new Event('input'));
       const copy = Object.assign(document.createElement('canvas'), { width: source.width / 2, height: source.height });
       const read = x => { copy.getContext('2d').drawImage(source, x, 0); return copy.toDataURL(); };
       return [read(0), read(-copy.width)];
-    });
+      });
+    };
     const [player, reference] = await halves();
     await page.click('#addCoach');
     const [marked, other] = await halves();
