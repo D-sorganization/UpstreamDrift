@@ -103,7 +103,10 @@ def _appearance(value: Any, golfer_id: str) -> dict[str, Any]:
     if "body_build" in given:
         document["body_build"] = given["body_build"]
     chosen = {key: given[key] for key in _OVERRIDE_KEYS & set(given)}
-    return resolve_appearance(AppearanceOverrides(**chosen), document)
+    try:
+        return resolve_appearance(AppearanceOverrides(**chosen), document)
+    except TypeError as error:  # e.g. a list where a preset name belongs
+        raise ValueError(f"appearance: {error}") from error
 
 
 def parse_avatar(data: Any) -> AvatarParameters:

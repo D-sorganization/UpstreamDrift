@@ -103,6 +103,9 @@ def test_face_likeness_and_unlisted_fields_are_refused(
         {"build": []},
         {"appearance": {"clothing": "no_such_preset"}},
         {"appearance": {"head": []}},
+        {"appearance": {"clothing": []}},
+        {"appearance": {"clothing": {}}},
+        {"appearance": {"head": {"cap_style": []}}},
     ],
 )
 def test_malformed_files_are_refused(changes: dict[str, Any]) -> None:
