@@ -119,7 +119,7 @@ def compare(
         f"{'Left' if left else 'Right'}-Handed Golfer   ·   Golfer does not adapt   ·   Assumed variability   ·   Seed {seed}   ·   {count} attempts per group   ·   Setup {'on' if setup else 'off'}   ·   Residual {'on' if residual else 'off'}",
     )
     for index, key in enumerate(("neutral", name)):
-        s = preset(key, left=left)
+        s = preset(key, left=False)
         nominal = simulate(s)
         if nominal is None:
             raise ValueError("preset requires contact")
