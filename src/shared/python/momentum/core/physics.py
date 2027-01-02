@@ -58,6 +58,15 @@ class _Samples:
         )
 
 
+def _region_override(name: str, key: str) -> str:
+    """Region of a non-club body from its lower-case name, else ``key``."""
+    if key == "pelvis" or any(s in name for s in ("lumbar", "lower_abdomen")):
+        return "hips"
+    if any(s in name for s in ("scapula", "clavicle", "shoulder")):
+        return "torso"
+    return "legs" if "heel" in name else key
+
+
 def preset(names: tuple[str, ...], choice: str = "A") -> Partition:
     """Refine the shared catalog at the shoulder and lumbar boundaries."""
     catalog = infer_segment_group_catalog(names).as_mapping()
@@ -66,14 +75,9 @@ def preset(names: tuple[str, ...], choice: str = "A") -> Partition:
     }
     for name in names:
         key = next((k for k, v in catalog.items() if name in v), "")
-        if key == "pelvis" or any(
-            s in name.lower() for s in ("lumbar", "lower_abdomen")
-        ):
-            key = "hips"
-        elif any(s in name.lower() for s in ("scapula", "clavicle", "shoulder")):
-            key = "torso"
-        elif "heel" in name.lower():
-            key = "legs"
+        # Name overrides refine body regions; they never reclassify a club body.
+        if key != "club":
+            key = _region_override(name.lower(), key)
         if key not in groups:
             raise ValueError(f"unmapped body {name}")
         groups[key].append(name)
@@ -109,6 +113,8 @@ def _check_inputs(
     gravity: Vec,
 ) -> None:
     n, b = len(t), len(names)
+    if any(np.asarray(x).dtype == bool for x in (t, mass, r, rotation, inertia)):
+        raise TypeError("numeric SI inputs required, not bool")
     if (
         n < 7
         or not b
@@ -252,7 +258,7 @@ def _interfaces(
         _, moment = wrench(center - point, force, torque)
         for i in range(valid[0], valid[1] + 1):
             loads[i][label] = Interface(
-                vec(point[i]), vec(force[i]), vec(moment[i]), determinate, True
+                vec(point[i]), vec(force[i]), vec(moment[i]), bool(determinate), True
             )
     return loads
 
@@ -261,6 +267,8 @@ def _valid_range(
     n: int, trusted: tuple[int, int] | None, external_moment: np.ndarray | None
 ) -> tuple[int, int]:
     valid = trusted if trusted is not None else (0, n - 1)
+    if any(isinstance(v, (bool, np.bool_)) for v in valid):
+        raise TypeError("trusted bounds must be integers, not bool")
     if not 0 <= valid[0] <= valid[1] < n:
         raise ValueError("invalid trusted interval")
     if external_moment is not None and (
@@ -321,7 +329,7 @@ def compute(
         tuple(frames),
         refs,
         window,
-        options["synthetic"],
+        bool(options["synthetic"]),
         True,
-        fixed_point=fixed_point,
+        fixed_point=None if fixed_point is None else vec(fixed_point),
     )
