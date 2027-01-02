@@ -23,6 +23,12 @@ def _write(path: Path, text: str | bytes) -> Path:
     return path
 
 
+def _add_shared_copy(repo: Path, relative: str) -> None:
+    """Add one new path to both trees, which the inventory has to record."""
+    _write(repo / inv.DEFAULT_UD_ROOT / relative, "n = 1\n")
+    _write(repo / inv.DEFAULT_TOOLS_ROOT / relative, "n = 1\n")
+
+
 @pytest.fixture
 def fake_repo(tmp_path: Path) -> Path:
     ud = tmp_path / inv.DEFAULT_UD_ROOT
@@ -107,11 +113,76 @@ def test_write_then_check_roundtrip(fake_repo: Path) -> None:
     assert sum(1 for r in records if r["classification"] == "diverged") == 1
     assert inv.main(["--repo-root", str(fake_repo), "--check"]) == 0
 
-    # A new UD-only file makes the inventory stale.
-    _write(fake_repo / inv.DEFAULT_UD_ROOT / "ai/new_module.py", "n = 1\n")
+    # A new file that Tools also ships makes the inventory stale.
+    _add_shared_copy(fake_repo, "ai/new_module.py")
     assert inv.main(["--repo-root", str(fake_repo), "--check"]) == 1
     errors = inv.check_inventory(fake_repo, fake_repo / json_path)
     assert any("ai/new_module.py" in error for error in errors)
+
+
+def test_check_accepts_a_new_ud_only_path_without_an_entry(fake_repo: Path) -> None:
+    """A file with no Tools counterpart cannot drift, so it needs no paperwork."""
+    assert inv.main(["--repo-root", str(fake_repo), "--write", "--no-authorship"]) == 0
+    committed = (fake_repo / inv.DEFAULT_JSON).read_bytes()
+    _write(fake_repo / inv.DEFAULT_UD_ROOT / "ai/new_module.py", "n = 1\n")
+
+    assert inv.main(["--repo-root", str(fake_repo), "--check"]) == 0
+    assert (
+        inv.shard_inventory(
+            fake_repo, fake_repo / inv.DEFAULT_JSON, _fragments(fake_repo)
+        )
+        == []
+    )
+    assert (fake_repo / inv.DEFAULT_JSON).read_bytes() == committed
+
+
+@pytest.mark.parametrize(
+    ("drift", "path", "expected"),
+    [
+        ("edit-copy", "theme/__init__.py", "identical -> diverged"),
+        ("drop-tools-side", "theme/__init__.py", "identical -> ud-only"),
+        ("drop-tools-side", "ai/gui/panel.py", "diverged -> ud-only"),
+        ("add-ud-side", "safe_eval.py", "tools-only -> diverged"),
+        ("drop-ud-side", "movement_optimizer/core.py", "path no longer exists"),
+        ("add-tools-side", "ai/brand_new.py", "new path not in inventory"),
+        ("add-tools-side", "ai/unlisted.py", "new path not in inventory"),
+    ],
+)
+def test_check_still_fails_on_drift_from_tools(
+    fake_repo: Path, drift: str, path: str, expected: str
+) -> None:
+    """Accepting unlisted UD-only files must not hide any change against Tools.
+
+    ``ai/unlisted.py`` is the case the relaxation creates: accepted while only
+    UpstreamDrift holds it, reported as soon as Tools ships the same path.
+    """
+    ud = fake_repo / inv.DEFAULT_UD_ROOT / path
+    tools = fake_repo / inv.DEFAULT_TOOLS_ROOT / path
+    assert inv.main(["--repo-root", str(fake_repo), "--write", "--no-authorship"]) == 0
+    _write(fake_repo / inv.DEFAULT_UD_ROOT / "ai/unlisted.py", "n = 1\n")
+    assert inv.main(["--repo-root", str(fake_repo), "--check"]) == 0
+
+    if drift in ("edit-copy", "add-ud-side"):
+        _write(ud, "changed = True\n")
+    elif drift == "drop-tools-side":
+        tools.unlink()
+    elif drift == "drop-ud-side":
+        ud.unlink()
+    else:
+        _write(tools, "t = 1\n")
+
+    errors = inv.check_inventory(fake_repo, fake_repo / inv.DEFAULT_JSON)
+    assert len(errors) == 1, errors
+    assert path in errors[0] and expected in errors[0]
+    assert inv.main(["--repo-root", str(fake_repo), "--check"]) == 1
+
+    # --shard writes the one entry --check asks for, and nothing for ai/unlisted.py
+    # unless that is the path that drifted.
+    written = inv.shard_inventory(
+        fake_repo, fake_repo / inv.DEFAULT_JSON, _fragments(fake_repo)
+    )
+    assert [item.name for item in written] == [inv.fragment_filename(path)]
+    assert inv.main(["--repo-root", str(fake_repo), "--check"]) == 0
 
 
 def test_check_reports_missing_inventory(fake_repo: Path) -> None:
@@ -440,19 +511,19 @@ def test_shard_leaves_the_base_file_untouched(git_repo: Path) -> None:
     assert inv.load_merged(base, _fragments(git_repo)) == inv.load_committed(base)
     assert inv.load_merged(base, None) == inv.load_committed(base)
     assert _shard(git_repo) == [], "an up-to-date base must not gain fragments"
-    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    _add_shared_copy(git_repo, "pkg03/new.py")
     assert [path.name for path in _shard(git_repo)] == [
         inv.fragment_filename("pkg03/new.py")
     ]
     assert base.read_bytes() == before, "--shard must never rewrite the base file"
-    assert _merged_by_path(git_repo)["pkg03/new.py"]["classification"] == "ud-only"
+    assert _merged_by_path(git_repo)["pkg03/new.py"]["classification"] == "identical"
     assert inv.main(["--repo-root", str(git_repo), "--check"]) == 0
 
 
 def test_shard_is_idempotent_and_rewrites_only_the_changed_entry(
     git_repo: Path,
 ) -> None:
-    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    _add_shared_copy(git_repo, "pkg03/new.py")
     _shard(git_repo)
     assert _shard_writes(git_repo) == [], "--shard must not rewrite an unchanged entry"
     # Converging pkg06 (diverged in the base) yields exactly one fragment for it.
@@ -487,10 +558,10 @@ def test_shard_tombstones_a_removed_path(git_repo: Path) -> None:
 
 
 def test_write_compacts_the_fragment_directory(git_repo: Path) -> None:
-    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    _add_shared_copy(git_repo, "pkg03/new.py")
     fragment = _shard(git_repo)[0]
     assert inv.main(["--repo-root", str(git_repo), "--write"]) == 0
-    assert _merged_by_path(git_repo)["pkg03/new.py"]["classification"] == "ud-only"
+    assert _merged_by_path(git_repo)["pkg03/new.py"]["classification"] == "identical"
     assert not fragment.exists(), "--write folds fragments into the base"
     assert inv.main(["--repo-root", str(git_repo), "--check"]) == 0
 
@@ -538,7 +609,7 @@ def test_load_fragments_rejects_a_foreign_entry_id(tmp_path: Path) -> None:
 
 
 def test_check_reports_a_broken_fragment_instead_of_raising(git_repo: Path) -> None:
-    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    _add_shared_copy(git_repo, "pkg03/new.py")
     fragment = _shard(git_repo)[0]
     fragment.write_text("{}", encoding="utf-8")
     errors = inv.check_inventory(git_repo, git_repo / inv.DEFAULT_JSON)
@@ -552,7 +623,7 @@ def test_sharded_branches_adding_adjacent_entries_merge_cleanly(
 
     def _branch(branch: str, relative: str, mode: str) -> None:
         _git(git_repo, "checkout", "-q", "-b", branch, "main")
-        _write(git_repo / inv.DEFAULT_UD_ROOT / relative, "n = 1\n")
+        _add_shared_copy(git_repo, relative)
         assert inv.main(["--repo-root", str(git_repo), mode]) == 0
         _git(git_repo, "add", "-A")
         _git(git_repo, "commit", "-q", "-m", f"{mode} {relative}")
@@ -580,14 +651,15 @@ def test_check_recommends_shard_for_path_drift_and_write_for_tools_pin_drift(
     capsys.readouterr()
 
     # Path drift with unchanged tools_pin -> recommend --shard, not --write.
-    new_mod = _write(fake_repo / inv.DEFAULT_UD_ROOT / "ai/new_module.py", "n = 1\n")
+    _add_shared_copy(fake_repo, "ai/new_module.py")
     assert inv.main(["--repo-root", str(fake_repo), "--check"]) == 1
     path_out = capsys.readouterr().out
     assert "--shard" in path_out
     assert "regenerate with --write" not in path_out
 
     # Restore shared tree and simulate tools_pin drift -> recommend --write.
-    new_mod.unlink()
+    for root in (inv.DEFAULT_UD_ROOT, inv.DEFAULT_TOOLS_ROOT):
+        (fake_repo / root / "ai/new_module.py").unlink()
     json_path = fake_repo / inv.DEFAULT_JSON
     lines = json_path.read_text(encoding="utf-8").splitlines()
     header = json.loads(lines[0])
