@@ -38,6 +38,17 @@ pip install -e ".[dev,engines,analysis]"
 
 ## Common Issues
 
+### Missing or Stale Physics Kernel
+
+The Ball Flight Simulator needs the compiled Rust kernel at
+`PHYSICS_REVISION >= 3`; there is no pure-Python fallback. A Rust toolchain is
+required. From the repository root, in the activated virtual environment:
+
+```bash
+python -m pip install maturin
+python -m maturin develop --release --features python -m rust_core/upstream-physics/Cargo.toml
+```
+
 ### 1. MuJoCo Import Fails
 
 **Symptom:**

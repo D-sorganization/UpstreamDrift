@@ -324,8 +324,11 @@ class BallFlightWidget(QWidget):
 
         self._results_text = HoverCopyTextBrowser()
         self._results_text.setReadOnly(True)
+        from src.shared.python.physics.rust_kernel import kernel_problem
+
         self._results_text.setPlainText(
-            "Configure launch conditions and click 'Simulate Flight'.\n\n"
+            kernel_problem()
+            or "Configure launch conditions and click 'Simulate Flight'.\n\n"
             "Aerodynamic forces modeled:\n"
             "  - Drag (Reynolds-dependent Cd)\n"
             "  - Magnus lift (spin-induced)\n"
