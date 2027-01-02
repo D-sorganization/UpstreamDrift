@@ -45,6 +45,10 @@ runs:
       shell: bash
       run: python3 scripts/check_doc_size_budget.py
 
+    - name: Validate generated shared-infrastructure index
+      shell: bash
+      run: python3 scripts/shared_infrastructure_index.py --check
+
     - name: Validate document claims against JSON receipts
       shell: bash
       run: python3 scripts/check_doc_truth_gate.py
@@ -67,4 +71,5 @@ runs:
         tests/scripts/test_doc_governance_checks.py
         tests/scripts/test_doc_truth_gate.py
         tests/scripts/test_design_manual_governance_contract.py
+        tests/scripts/test_shared_infrastructure_index.py
         tests/scripts/test_document_title_case.py -q
