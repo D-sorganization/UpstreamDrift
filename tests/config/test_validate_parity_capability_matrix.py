@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import copy
+import importlib
+import json
+import socket
+import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.validate_parity_capability_matrix import (
     MATRIX_PATH,
@@ -14,6 +19,7 @@ from scripts.validate_parity_capability_matrix import (
     validate_matrix,
     validate_paths,
 )
+from src.config.parity_tolerances_loader import require_within_registered_budget
 
 pytestmark = pytest.mark.unit
 
@@ -274,3 +280,87 @@ def test_cli_rejects_a_broken_matrix(tmp_path: Path) -> None:
         )
         == 1
     )
+
+
+def _git_run(repo: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
+
+
+def _init_parity_baseline_repo(repo: Path) -> tuple[Path, Path, Path]:
+    cfg = repo / "src" / "config"
+    cfg.mkdir(parents=True, exist_ok=True)
+    m, t, c = (
+        cfg / "engine_capability_matrix.v2.json",
+        cfg / "parity_tolerances.yaml",
+        cfg / "parity_capability_changelog.yaml",
+    )
+    m.write_text(json.dumps(_matrix()), encoding="utf-8")
+    t.write_text(yaml.safe_dump(_tolerances()), encoding="utf-8")
+    c.write_text(yaml.safe_dump(_changelog()), encoding="utf-8")
+    for cmd in (
+        ("init",),
+        ("config", "user.email", "test@example.com"),
+        ("config", "user.name", "Test"),
+        ("add", "."),
+        ("commit", "-m", "baseline"),
+        ("update-ref", "refs/remotes/origin/main", "HEAD"),
+    ):
+        _git_run(repo, *cmd)
+    return m, t, c
+
+
+def test_raising_both_tolerance_and_ceiling_to_1e6_fails_against_origin_main_baseline(
+    tmp_path: Path,
+) -> None:
+    """FC-032: raising both caller tolerance and YAML ceiling to 1e6 fails the gate."""
+    m, t, c = _init_parity_baseline_repo(tmp_path)
+    looser = _tolerances()
+    looser["regimes"]["prescribed_kinematics"]["bounds"]["landmark_error_mm"]["max"] = (
+        1.0e6
+    )
+    t.write_text(yaml.safe_dump(looser), encoding="utf-8")
+    assert (
+        require_within_registered_budget(
+            1.0e6, "prescribed_kinematics", "landmark_error_mm", path=t
+        )
+        == 1.0e6
+    )
+    assert "tolerance_loosened:prescribed_kinematics.landmark_error_mm" in (
+        validate_paths(m, t, c)
+    )
+    cli = ["--matrix", str(m), "--tolerances", str(t), "--changelog", str(c)]
+    assert main(cli) == 1
+
+    approved = _changelog()
+    approved["entries"].append(
+        {
+            "kind": "tolerance_loosening",
+            "regime": "prescribed_kinematics",
+            "bound": "landmark_error_mm",
+            "codeowners_approval": True,
+        }
+    )
+    c.write_text(yaml.safe_dump(approved), encoding="utf-8")
+    assert validate_paths(m, t, c) == [] and main(cli) == 0
+
+    tighter = _tolerances()
+    tighter["regimes"]["prescribed_kinematics"]["bounds"]["landmark_error_mm"][
+        "max"
+    ] = 0.05
+    t.write_text(yaml.safe_dump(tighter), encoding="utf-8")
+    c.write_text(yaml.safe_dump(_changelog()), encoding="utf-8")
+    assert validate_paths(m, t, c) == [] and main(cli) == 0
+
+
+def test_baseline_read_performs_no_network_call_at_import_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Importing validate_parity_capability_matrix makes zero subprocess/network calls."""
+    import scripts.validate_parity_capability_matrix as mod
+
+    def _forbid(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"unexpected call at import time: {args} {kwargs}")
+
+    monkeypatch.setattr(subprocess, "run", _forbid)
+    monkeypatch.setattr(socket, "create_connection", _forbid)
+    importlib.reload(mod)
