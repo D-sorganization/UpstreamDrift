@@ -27,7 +27,8 @@ class FlaskAdapter:
 
         for route in self.api.get_routes():
             clean_path = route.path.replace("/", "_").replace("{", "").replace("}", "")
-            endpoint = f"{route.method.value.lower()}_{clean_path}"
+            verb = route.method.value
+            endpoint = f"{verb.lower()}_{clean_path}"
 
             def make_handler(r: Route) -> Callable[..., Any]:
                 def handler(**kwargs: Any) -> Any:
