@@ -156,23 +156,24 @@ class Context:
             framing,
         )
 
-    def camera_for(
-        self,
-        row: int,
-        size: tuple[int, int] = (MAIN_WIDTH, VIEW_SIZE[1]),
-        drawn: NDArray[np.float64] | None = None,
-    ) -> Camera:
-        """Camera for ``row``: fitted to the pose at a named event, else fixed.
+    def _event_fit(self, row: int, size: tuple[int, int]) -> Camera:
+        """Camera fitted to the pose at ``row`` alone."""
+        ends = [track[row] for track in self.pose.segments.values()]
+        return fit_camera(np.concatenate(ends), self.camera.direction, size, fill=0.72)
 
-        At an event ``drawn`` (rings, arrows) is kept inside the frame too.
+    def camera_for(
+        self, row: int, size: tuple[int, int] = (MAIN_WIDTH, VIEW_SIZE[1])
+    ) -> Camera:
+        """Camera for ``row``: centred on the pose at a named event, else fixed.
+
+        All event stills share one scale, that of the widest event pose.
         """
-        points = self.framing
-        if self.event_framing and row in self.pose.events.values():
-            ends = [track[row] for track in self.pose.segments.values()]
-            if drawn is not None and len(drawn):
-                ends.append(drawn)
-            points = np.concatenate(ends)
-        camera = fit_camera(points, self.camera.direction, size, fill=0.72)
+        events = self.pose.events.values()
+        if self.event_framing and row in events:
+            half = max(self._event_fit(r, size).half_height_m for r in events)
+            camera = replace(self._event_fit(row, size), half_height_m=half)
+        else:
+            camera = fit_camera(self.framing, self.camera.direction, size, fill=0.72)
         # Nudge the golfer up, clear of the notes along the bottom edge.
         x, y, z = camera.focus
         return replace(camera, focus=(x, y, z - 0.03 * camera.half_height_m))

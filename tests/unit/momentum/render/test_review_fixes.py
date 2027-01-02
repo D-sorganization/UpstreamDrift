@@ -15,12 +15,10 @@ from src.shared.python.momentum.render.pose import synthetic_pose
 from src.shared.python.momentum.render.stage import (
     Camera,
     Limb,
-    Mesh,
     Stage,
     fit_camera,
     render_dimmed,
     render_stage,
-    stage_points,
 )
 
 pytestmark = pytest.mark.unit
@@ -106,13 +104,6 @@ def test_stills_are_framed_tighter_than_the_fixed_clip_camera(context) -> None:
     still = context.camera_for(row)
     fixed = replace(context, event_framing=False).camera_for(row)
     assert still.half_height_m <= fixed.half_height_m
-
-
-def test_event_stills_keep_drawn_rings_inside_the_frame(context) -> None:
-    row = context.pose.events["impact"]
-    ring = Mesh(pv.Sphere(radius=3.0, center=context.camera.focus), "#ffffff")
-    drawn = stage_points(Stage(meshes=(ring,)))
-    assert context.camera_for(row, drawn=drawn).half_height_m >= 3.0
 
 
 def test_whole_ring_has_its_own_scale_in_the_stack(context) -> None:

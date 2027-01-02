@@ -14,7 +14,7 @@ from ..geometry.mesh import circle, tube
 from ..overlays import SegmentVisibility, joint_connectors, shoulder_board
 from ..render.context import Context
 from ..render.stage import Camera, Mesh, Stage, fit_camera, stage_points
-from ..render.views import _meshes, _tube
+from ..render.views import _meshes, _tube, body_rings
 from .data import Pair
 
 GHOST = "#c9ced6"
@@ -91,7 +91,8 @@ def _stack(kind: str) -> Build:
             min_radius=style.MIN_VISIBLE_RADIUS_M,
             whole_h_ref=pair.whole_ref(mode),
         )
-        items += _tori(pair, context, row, sample, mode)
+        phase = 2.0 * np.pi * float(pair.phase[sample])
+        items += body_rings(frame.groups, pair.ring_ref(mode), mode, phase)
         items += _halos(pair, context, row, sample, _ANGULAR)
         return Stage(context.limbs(row, opacity=0.4), tuple(_meshes(items)))
 
@@ -222,14 +223,12 @@ def framed(
             for s in samples
         ]
         fits[label] = fit_camera(
-            stage_points(*stages), pair.camera(one).direction, size, fill=0.66
+            stage_points(*stages), pair.camera(one).direction, size, fill=0.8
         )
     pair.cameras[key] = fits
     camera = fits["subject" if context is pair.subject else "reference"]
     half = max(c.half_height_m for c in fits.values())
-    x, y, z = camera.focus
-    # Nudge up: the notes take the bottom of the frame.
-    return replace(camera, focus=(x, y, z - 0.08 * half), half_height_m=half)
+    return replace(camera, half_height_m=half)
 
 
 __all__ = ["CUE", "GHOST", "SCENES", "Scene", "framed", "overlay"]

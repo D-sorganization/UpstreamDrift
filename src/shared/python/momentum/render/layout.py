@@ -17,6 +17,9 @@ BACKGROUND = "#15181d"
 FOREGROUND = "#f2f2f2"
 _TITLE_PX = 44
 _LINE = MIN_LABEL_PX + 12
+_FOOTER_PX = 20
+_FOOTER_LINE = _FOOTER_PX + 4
+_NOTE = "#ffd166"
 
 
 @dataclass(frozen=True)
@@ -38,36 +41,73 @@ def _font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(font_manager.findfont("DejaVu Sans"), size)  # type: ignore[operator]
 
 
+def _wrap(notes: Sequence[str], font: ImageFont.FreeTypeFont, width: int) -> list[str]:
+    """Notes run together, broken at spaces into lines no wider than ``width``."""
+    lines: list[str] = []
+    for word in "  |  ".join(notes).split(" "):
+        longer = f"{lines[-1]} {word}" if lines else word
+        if lines and font.getlength(longer) <= width:
+            lines[-1] = longer
+        else:
+            lines.append(word)
+    return lines
+
+
+def _draw_footer(draw: ImageDraw.ImageDraw, notes: Sequence[str], height: int) -> None:
+    font = _font(_FOOTER_PX)
+    lines = _wrap(notes, font, VIEW_SIZE[0] - 48)
+    if len(lines) * _FOOTER_LINE + 4 > height:
+        raise ValueError(f"notes need {len(lines)} lines, footer is {height} px")
+    for row, line in enumerate(lines):
+        top = VIEW_SIZE[1] - height + 4 + row * _FOOTER_LINE
+        draw.text((24, top), line, font=font, fill=_NOTE)
+
+
 def compose_view(
-    main: Image.Image, side: Image.Image | None, text: PanelText
+    main: Image.Image,
+    side: Image.Image | None,
+    text: PanelText,
+    *,
+    footer_px: int = 0,
 ) -> Image.Image:
     """Return the labelled 1920x1080 frame.
 
     Args:
-        main: golfer render, 1248x1080.
-        side: side-panel plot, 672 wide and bottom-aligned; may be ``None``.
+        main: golfer render, 1248x1080; with a footer, any width and
+            ``1080 - footer_px`` high.
+        side: side-panel plot, filling the width beside ``main`` and
+            bottom-aligned above the footer; may be ``None``.
         text: title, mode, legend and provenance notes.
+        footer_px: height of a full-width notes band; 0 writes the notes
+            over the bottom-left of ``main``.
     """
-    if main.size != (MAIN_WIDTH, VIEW_SIZE[1]):
-        raise ValueError(f"main must be {MAIN_WIDTH}x{VIEW_SIZE[1]}, got {main.size}")
+    body = VIEW_SIZE[1] - footer_px
+    width = main.width if footer_px else MAIN_WIDTH
+    if main.size != (width, body):
+        raise ValueError(f"main must be {width}x{body}, got {main.size}")
     canvas = Image.new("RGB", VIEW_SIZE, BACKGROUND)
     canvas.paste(main, (0, 0))
     if side is not None:
-        if side.width != SIDE_WIDTH or side.height > VIEW_SIZE[1]:
-            raise ValueError(f"side must be {SIDE_WIDTH} wide, got {side.size}")
-        canvas.paste(side, (MAIN_WIDTH, VIEW_SIZE[1] - side.height))
+        if side.width != VIEW_SIZE[0] - width or side.height > body:
+            raise ValueError(
+                f"side must be {VIEW_SIZE[0] - width} wide, got {side.size}"
+            )
+        canvas.paste(side, (width, body - side.height))
     draw = ImageDraw.Draw(canvas)
     label = _font(MIN_LABEL_PX)
     draw.text((32, 24), text.title, font=_font(_TITLE_PX), fill=FOREGROUND)
     draw.text((32, 82), text.mode, font=label, fill=FOREGROUND)
-    left = MAIN_WIDTH + 24
+    left = width + 24
     for row, (name, colour) in enumerate(text.legend):
         top = 24 + row * _LINE
         draw.rectangle((left, top + 2, left + 24, top + 26), fill=colour)
         draw.text((left + 38, top), name, font=label, fill=FOREGROUND)
+    if footer_px:
+        _draw_footer(draw, text.notes, footer_px)
+        return canvas
     for row, note in enumerate(reversed(text.notes)):
         top = VIEW_SIZE[1] - 44 - row * _LINE
-        draw.text((32, top), note, font=label, fill="#ffd166")
+        draw.text((32, top), note, font=label, fill=_NOTE)
     return canvas
 
 

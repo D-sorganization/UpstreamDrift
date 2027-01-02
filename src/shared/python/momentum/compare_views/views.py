@@ -15,8 +15,6 @@ from ..render.context import Context, hex_colour
 from ..render.layout import (
     BACKGROUND,
     FOREGROUND,
-    MAIN_WIDTH,
-    SIDE_WIDTH,
     VIEW_SIZE,
     PanelText,
     _font,
@@ -27,7 +25,11 @@ from .data import Pair
 from .scenes import SCENES, Scene, framed, overlay
 
 LAYOUTS = ("side", "overlay")
-_PANEL_HEIGHT = 760
+# Wider plots than the single-swing views; the notes have their own footer.
+SIDE_PX = 864
+MAIN_PX = VIEW_SIZE[0] - SIDE_PX
+FOOTER_PX = 132
+_BODY_PX = VIEW_SIZE[1] - FOOTER_PX
 # label, subject values, reference values, colour, all over phase
 Line = tuple[str, NDArray[np.float64], NDArray[np.float64], str]
 _ANGLES = {
@@ -66,18 +68,23 @@ def _angle_lines(pair: Pair, panel: str) -> list[Line]:
     ]
 
 
-def _plot(pair: Pair, panel: str, sample: int) -> Image.Image:
+def plot_height(entries: int) -> int:
+    """Plot height left under a legend of ``entries`` rows and above the footer."""
+    return _BODY_PX - 24 - 36 * entries - 12
+
+
+def _plot(pair: Pair, panel: str, sample: int, height: int) -> Image.Image:
     """Traces (subject solid, reference dashed) above subject minus reference."""
     figure = Figure(
-        figsize=(SIDE_WIDTH / 100, _PANEL_HEIGHT / 100), dpi=100, facecolor=BACKGROUND
+        figsize=(SIDE_PX / 100, height / 100), dpi=100, facecolor=BACKGROUND
     )
     canvas = FigureCanvasAgg(figure)
     top, bottom = figure.subplots(2, 1, sharex=True)
     if panel in _ANGLES:
         lines = _angle_lines(pair, panel)
         first, second = lines
-        top.set_title(first[0], color=FOREGROUND)
-        bottom.set_title(second[0], color=FOREGROUND)
+        top.set_title(first[0], color=FOREGROUND, fontsize=17)
+        bottom.set_title(second[0], color=FOREGROUND, fontsize=17)
         for axis, (_, subject, reference, colour) in zip(
             (top, bottom), lines, strict=True
         ):
@@ -85,8 +92,10 @@ def _plot(pair: Pair, panel: str, sample: int) -> Image.Image:
             axis.plot(pair.phase, reference, "--", color=FOREGROUND, linewidth=2)
     else:
         unit = "|H|" if panel == "angular_momentum" else "|p|"
-        top.set_title(f"{unit}, Absolute", color=FOREGROUND)
-        bottom.set_title(f"{unit} Difference, Body-Size Normalised", color=FOREGROUND)
+        top.set_title(f"{unit}, Absolute", color=FOREGROUND, fontsize=17)
+        bottom.set_title(
+            f"{unit} Difference, Body-Size Normalised", color=FOREGROUND, fontsize=17
+        )
         for group in pair.groups:
             key, colour = f"{group}.{panel}.magnitude", hex_colour(group)
             top.plot(pair.phase, pair.series(key, "subject"), color=colour, lw=3)
@@ -99,7 +108,7 @@ def _plot(pair: Pair, panel: str, sample: int) -> Image.Image:
     for axis in (top, bottom):
         axis.set_facecolor(BACKGROUND)
         axis.axvline(pair.phase[sample], color=FOREGROUND, linewidth=2)
-        axis.tick_params(colors=FOREGROUND)
+        axis.tick_params(colors=FOREGROUND, labelsize=14)
         for spine in axis.spines.values():
             spine.set_color("#6b7280")
     bottom.set_xticks(range(len(pair.events)), pair.events, rotation=30)
@@ -131,18 +140,16 @@ def _legend(pair: Pair, panel: str, sample: int) -> list[tuple[str, str]]:
 def _scene_image(pair: Pair, scene: Scene, layout: str, sample: int) -> Image.Image:
     if layout == "overlay":
         stage = overlay(pair, scene, sample)
-        camera = framed(
-            pair, pair.subject, scene, (MAIN_WIDTH, VIEW_SIZE[1]), merged=True
-        )
-        return render_stage(stage, camera=camera)
-    half = MAIN_WIDTH // 2
-    main = Image.new("RGB", (MAIN_WIDTH, VIEW_SIZE[1]), BACKGROUND)
+        camera = framed(pair, pair.subject, scene, (MAIN_PX, _BODY_PX), merged=True)
+        return render_stage(stage, camera=camera, size=(MAIN_PX, _BODY_PX))
+    half = MAIN_PX // 2
+    main = Image.new("RGB", (MAIN_PX, _BODY_PX), BACKGROUND)
     draw_on = (("Subject", pair.subject), ("Reference", pair.reference))
     for column, (label, context) in enumerate(draw_on):
         stage = scene.build(pair, context, pair.row(context, sample), sample)
-        camera = framed(pair, context, scene, (half, VIEW_SIZE[1]))
+        camera = framed(pair, context, scene, (half, _BODY_PX))
         draw = render_dimmed if scene.dim else render_stage
-        image = draw(stage, camera=camera, size=(half, VIEW_SIZE[1]))
+        image = draw(stage, camera=camera, size=(half, _BODY_PX))
         main.paste(image, (column * half, 0))
         ImageDraw.Draw(main).text(
             (column * half + 32, 130), label, font=_font(32), fill=FOREGROUND
@@ -167,7 +174,7 @@ def _notes(pair: Pair, layout: str, panel: str) -> Sequence[str]:
         cues = (
             *cues,
             f"Ring scale 0.50 m: {pair.ring_ref('group_com'):.1f} N·m·s per part, "
-            f"{pair.ring_ref('system_com'):.1f} in stacks",
+            f"{pair.ring_ref('system_com'):.1f} in stacks (body rings drawn small)",
         )
     return (key, *cues, *pair.limits, source)
 
@@ -185,4 +192,5 @@ def render(pair: Pair, name: str, layout: str, sample: int) -> Image.Image:
         tuple(_notes(pair, layout, scene.panel)),
     )
     main = _scene_image(pair, scene, layout, sample)
-    return compose_view(main, _plot(pair, scene.panel, sample), text)
+    plot = _plot(pair, scene.panel, sample, plot_height(len(text.legend)))
+    return compose_view(main, plot, text, footer_px=FOOTER_PX)

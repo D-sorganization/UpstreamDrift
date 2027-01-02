@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 
 import numpy as np
 import pyvista as pv
@@ -43,6 +44,10 @@ _TREND_NOTE = "Arrows: green gaining, white steady, red losing"
 _LOAD_KEY = "White: force, cyan: moment (proximal on distal); hatched: combined"
 # The ring stack fills the side panel below the legend.
 _STACK_HEIGHT = 870
+# Rings drawn on the golfer next to the side stack are small, so they do not
+# bury the body.
+BODY_RING_SHRINK = 0.45
+_BODY_MIN_RADIUS_M = 0.08
 
 
 def _tube(points: NDArray[np.float64], radius: float, closed: bool = False) -> object:
@@ -95,7 +100,7 @@ def _frame(
     )
     text = PanelText(title, mode, legend, _notes(context, notes))
     if isinstance(main, Stage):
-        camera = context.camera_for(row, drawn=stage_points(main))
+        camera = context.camera_for(row)
         main = render_stage(main, camera=camera)
     return compose_view(main, side, text)
 
@@ -183,6 +188,36 @@ def _tori(context: Context, row: int, mode: str) -> list[Mesh]:
     return _meshes(items)
 
 
+def body_rings(
+    groups: Mapping[str, Group], h_ref: float, mode: str, phase: float
+) -> list[Glyph]:
+    """Small rings at the group centres, lifted where the floor would cut them.
+
+    ``h_ref`` is the momentum of a full-size ring; these are drawn at
+    ``BODY_RING_SHRINK`` of that size.
+    """
+    scale = h_ref / BODY_RING_SHRINK
+    items: list[Glyph] = []
+    for name, group in groups.items():
+        radius = max(
+            style.ring_radius(_size(group.angular[mode].vector), scale),
+            _BODY_MIN_RADIUS_M,
+        )
+        x, y, z = group.com
+        clear = max(1.5 * radius, 0.8 * radius + 0.08) + 0.02
+        lifted = replace(group, com=(x, y, max(z, clear)))
+        items += glyphs.torus_glyph(
+            lifted.angular[mode],
+            scale,
+            lifted.com,
+            name,
+            phase,
+            estimated=group.estimated,
+            min_radius=_BODY_MIN_RADIUS_M,
+        )
+    return items
+
+
 def _live(context: Context, row: int, mode: str) -> dict[str, str]:
     groups = context.payload.frames[row].groups
     return {n: f"{_size(g.angular[mode].vector):.1f}" for n, g in groups.items()}
@@ -254,7 +289,9 @@ def _stack(kind: str, title: str) -> Builder:
     def build(context: Context, row: int) -> Image.Image:
         mode = "system_com"
         side = _stack_image(context, row, kind, mode)
-        stage = Stage(context.limbs(row, opacity=0.4), tuple(_tori(context, row, mode)))
+        groups = context.payload.frames[row].groups
+        rings = body_rings(groups, context.ring_ref(mode), mode, _phase(context, row))
+        stage = Stage(context.limbs(row, opacity=0.4), tuple(_meshes(rings)))
         return _frame(
             context,
             stage,
@@ -265,7 +302,8 @@ def _stack(kind: str, title: str) -> Builder:
             notes=(
                 f"Grey top ring ({style.WHOLE_CAPTION}): "
                 f"0.50 m = {_whole_ref(context, mode):.1f} N·m·s",
-                _ring_note(context, mode),
+                f"Side stack: 0.50 m = {context.ring_ref(mode):.1f} N·m·s; "
+                f"body rings {style.MAX_RADIUS_M * BODY_RING_SHRINK:.2f} m",
                 _TREND_NOTE,
             ),
             row=row,
@@ -335,7 +373,7 @@ def _side_by_side(context: Context, row: int) -> Image.Image:
     shown = context.load_row(row)
     half = (MAIN_WIDTH // 2, VIEW_SIZE[1])
     stages = (_linear_stage(context, shown), _load_stage(context, shown))
-    camera = context.camera_for(row, half, drawn=stage_points(*stages))
+    camera = context.camera_for(row, half)
     main = Image.new("RGB", (MAIN_WIDTH, VIEW_SIZE[1]))
     for column, stage in enumerate(stages):
         image = render_stage(stage, camera=camera, size=half)
