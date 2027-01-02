@@ -289,19 +289,25 @@ class MJCFConverter:
         else:
             xml_string = source
 
-        self._rust_structural_precheck(xml_string)
-
-        # Parse MJCF
-        root = DefusedET.fromstring(xml_string)
-        model = self._parse_mjcf(root)
-
-        # Convert to URDF
-        urdf_xml = model.to_urdf()
+        urdf_xml = self.mjcf_string_to_urdf(xml_string)
 
         if output_path:
             Path(output_path).write_text(urdf_xml)
 
-        return str(urdf_xml)
+        return urdf_xml
+
+    def mjcf_string_to_urdf(self, xml_string: str) -> str:
+        """Convert MJCF document content to URDF XML.
+
+        Raises:
+            TypeError: If ``xml_string`` is not a string.
+            xml.etree.ElementTree.ParseError: If it is not well-formed XML.
+        """
+        if not isinstance(xml_string, str):
+            raise TypeError("xml_string must be a str")
+        self._rust_structural_precheck(xml_string)
+        root = DefusedET.fromstring(xml_string)
+        return str(self._parse_mjcf(root).to_urdf())
 
     def _rust_structural_precheck(self, xml_string: str) -> None:
         """Validate document structure through the Rust parser, if enabled.

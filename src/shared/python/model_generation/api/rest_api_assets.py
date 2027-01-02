@@ -242,11 +242,14 @@ class AssetLibraryEditorRoutesMixin:
         if not sources:
             return APIResponse.error("Missing 'sources' in request body")
 
+        if not isinstance(sources, dict):
+            return APIResponse.error("'sources' must map model ids to URDF content")
+
         editor = FrankensteinEditor()
         for model_id, content in sources.items():
             try:
-                editor.load_model(model_id, content, read_only=True)
-            except (ValueError, KeyError, OSError) as error:
+                editor.load_model_string(model_id, content, read_only=True)
+            except (TypeError, ValueError, KeyError, OSError) as error:
                 return APIResponse.error(f"Failed to load model '{model_id}': {error}")
 
         output_name = body.get("name", "composed_robot")
