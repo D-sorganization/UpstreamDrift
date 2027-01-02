@@ -1,8 +1,16 @@
+import json
+from dataclasses import asdict
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from src.shared.python.momentum.core.physics import compute, preset, wrench
+from src.shared.python.momentum.core.physics import (
+    DEFAULT_GRAVITY,
+    compute,
+    preset,
+    wrench,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -96,3 +104,93 @@ def test_balance_and_trusted_range():
     np.testing.assert_allclose(np.add(a.moment, b.moment), 0, atol=1e-9)
     with pytest.raises(ValueError):
         compute(*args, synthetic=True, trusted=(-1, 20))
+
+
+@pytest.mark.parametrize("options", [{}, {"synthetic": True, "trust": (0, 1)}])
+def test_rejects_missing_or_unknown_options(options):
+    empty = np.empty(0)
+    args = empty, (), empty, empty, empty, empty, {}
+    with pytest.raises(TypeError):
+        compute(*args, **options)
+
+
+@pytest.mark.parametrize(
+    "heel", ["club_heel", "clubhead_heel", "golf_club_heel", "club_shoulder"]
+)
+def test_preset_keeps_club_bodies_in_club(heel):
+    names = ("thigh", "pelvis", "torso", "hand", "club_shaft", heel)
+    assert preset(names, "A")["club"] == ("club_shaft", heel)
+    assert heel not in preset(names, "B")["lower"]
+
+
+def test_gravity_and_world_frame_spin_balance():
+    t = np.arange(61) / 360
+    spin = np.array([3.0, -2.0, 5.0])
+    accel = np.array([1.0, 2.0, -3.0])
+    mass, gravity = 2.0, np.array(DEFAULT_GRAVITY)
+    r = (0.5 * np.outer(t**2, accel))[:, None]
+    tilt = Rotation.from_rotvec([0.4, 0.7, -0.2])
+    rot = (Rotation.from_rotvec(np.outer(t, spin)) * tilt).as_matrix()[:, None]
+    inertia = rot @ np.diag([1.0, 2.0, 3.0]) @ rot.swapaxes(-1, -2)
+    point = np.tile([0.0, 1.0, 0.0], (len(t), 1))
+    result = compute(
+        t,
+        ("a",),
+        np.array([mass]),
+        r,
+        rot,
+        inertia,
+        {"all": ("a",)},
+        synthetic=True,
+        cuts={"cut": (("a",), point, True)},
+    )
+    for i in (20, 30, 40):
+        h = inertia[i, 0] @ spin
+        force = mass * (accel - gravity)
+        moment = np.cross(spin, h) + np.cross(r[i, 0] - point[i], force)
+        whole = result.frames[i].whole.angular["group_com"]
+        load = result.frames[i].interfaces["cut"]
+        np.testing.assert_allclose(whole.vector, h, atol=1e-6, rtol=0)
+        np.testing.assert_allclose(whole.rate, np.cross(spin, h), atol=1e-6, rtol=0)
+        np.testing.assert_allclose(load.force, force, atol=1e-6, rtol=0)
+        np.testing.assert_allclose(load.moment, moment, atol=1e-6, rtol=0)
+
+
+def _static_args():
+    rot = np.broadcast_to(np.eye(3), (31, 1, 3, 3))
+    r = np.zeros((31, 1, 3))
+    return [np.arange(31) / 360, ("a",), np.ones(1), r, rot, rot, {"all": ("a",)}]
+
+
+def test_numpy_options_serialize_to_json():
+    payload = compute(
+        *_static_args(),
+        synthetic=np.bool_(True),
+        fixed_point=np.zeros(3),
+        cuts={"c": (("a",), np.zeros((31, 3)), np.bool_(True))},
+    )
+    wire = json.loads(json.dumps(asdict(payload), allow_nan=False))
+    assert wire["fixed_point"] == [0.0, 0.0, 0.0]
+    assert wire["frames"][0]["interfaces"]["c"]["determinable"] is True
+
+
+@pytest.mark.parametrize(
+    ("index", "value", "error"),
+    [
+        (2, np.array([True]), TypeError),
+        (2, np.array([np.nan]), ValueError),
+        (2, np.array([np.inf]), ValueError),
+        (2, np.array([-1.0]), ValueError),
+        (4, np.broadcast_to(-np.eye(3), (31, 1, 3, 3)), ValueError),
+    ],
+)
+def test_rejects_bad_samples(index, value, error):
+    args = _static_args()
+    args[index] = value
+    with pytest.raises(error):
+        compute(*args, synthetic=True)
+
+
+def test_rejects_bool_trusted_bounds():
+    with pytest.raises(TypeError):
+        compute(*_static_args(), synthetic=True, trusted=(False, True))
