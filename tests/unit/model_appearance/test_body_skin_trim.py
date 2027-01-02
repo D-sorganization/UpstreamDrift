@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+from typing import Any
 
 import numpy as np
 import pytest
@@ -26,6 +27,8 @@ SHIRT, BARE, TROUSERS = LAYERS["shirt"], LAYERS["skin"], LAYERS["trousers"]
 _ATTIRES = attire.load_attire_settings()
 SETTINGS = _ATTIRES.attires[_ATTIRES.default].trim
 assert SETTINGS is not None
+BELT = _ATTIRES.attires[_ATTIRES.default].belt
+assert BELT is not None
 TRIMS = trim.shirt_trims(SHIRT, BARE, SETTINGS, SKIN.groups)
 CUFFS = trim.TRIMS[2:]
 
@@ -125,6 +128,24 @@ def test_the_collar_stands_and_its_leaf_folds_down() -> None:
 def test_bad_trim_settings_raise(change: dict[str, float]) -> None:
     with pytest.raises(ValueError):
         dataclasses.replace(SETTINGS, **change)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"belt_rgba": (0.1, 0.1, 0.1)},
+        {"buckle_rgba": (0.9, 0.9, 0.9, 1.0, 0.0)},
+        {"belt_rgba": (0.1, 0.1, 0.1, 0.5)},
+        {"buckle_rgba": (1.2, 0.9, 0.9, 1.0)},
+        {"belt_rgba": (float("nan"), 0.1, 0.1, 1.0)},
+        {"buckle_specular": 1.5},
+        {"thickness_m": 2.0 * BELT.gap_m},
+        {"above_m": BELT.height_m},
+    ],
+)
+def test_bad_belt_settings_raise(change: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        dataclasses.replace(BELT, **change)
 
 
 @functools.cache

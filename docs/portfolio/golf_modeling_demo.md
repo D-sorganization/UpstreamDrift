@@ -26,11 +26,11 @@ cd UpstreamDrift
 python -m venv .venv
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
 python -m pip install --upgrade pip
-python -m pip install -e ".[dev,rust]"
+python -m pip install -e ".[dev]"
 ```
 
-If the packaged `upstream_physics` wheel is not available for the local Python
-version, build the local binding instead:
+The `upstream_physics` Rust kernel is not published to PyPI, so build the local
+binding:
 
 ```bash
 python -m pip install maturin
@@ -107,7 +107,7 @@ outdoor range data.
 ## Troubleshooting
 
 - If `python examples/basic_flight_simulation.py` reports
-  `upstream-physics Rust kernel not found`, install the `rust` extra or build
+  `upstream-physics Rust kernel not found`, build
   the local binding with `maturin` as shown above.
 - If MuJoCo imports fail on Windows, verify Visual C++ runtime availability and
   use the default `pip install -e ".[dev]"` profile before optional engines.

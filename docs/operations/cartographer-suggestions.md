@@ -79,7 +79,7 @@ inventory or trim §1 down to a pointer-only stub.
 `docs/agents/shared-infrastructure.md` or the agent-context catalog, so
 agents had to rediscover where each layer lives.
 **Suggested improvement**: This pass added a "Grip Modelling" section to
-`docs/agents/shared-infrastructure/part-02-sidekick-ai-chat-agentic-assistant.md`.
+`docs/agents/shared-infrastructure/grip-modelling-gripspec-procedural-builder-contact-and-preview.md`.
 A later pass could add a `grip` component and review relation to
 `docs/agent_context/catalog.json` once GB-2 and GB-3 settle.
 **Rationale**: The discovery workflow in AGENTS.md sends agents to

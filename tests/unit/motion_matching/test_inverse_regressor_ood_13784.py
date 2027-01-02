@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from src.shared.python.motion_matching.inverse.masked_proposal import MaskedObservation
 from src.shared.python.motion_matching.inverse.ood_rejection import (
+    OOD_BOUNDS_FILENAME,
     CorpusOodBounds,
     InverseRegressorReceipt,
     OodProposalOutcome,
     fit_inverse_regressor_with_ood,
+    load_regressor_proposal_initializer,
     propose_knots_with_ood_guard,
+)
+from src.shared.python.motion_matching.proposal_initializer import (
+    ProposalUnavailableError,
 )
 
 pytestmark = pytest.mark.unit
@@ -109,6 +116,93 @@ def test_ood_rejection_fail_closed_range_and_mahalanobis() -> None:
         m_out.mahalanobis_distance is not None
         and m_out.mahalanobis_distance > bounds.max_mahalanobis
     )
+
+
+def test_saved_checkpoint_round_trips_to_proposal_initializer(tmp_path: Path) -> None:
+    """A trained checkpoint plus its OOD sidecar loads as a named source."""
+    kin, knots = _make_corpus()
+    _, rec = fit_inverse_regressor_with_ood(
+        kin, knots, epochs=2, seed=7, output_dir=tmp_path
+    )
+    assert rec.checkpoint_path is not None
+    assert (tmp_path / OOD_BOUNDS_FILENAME).is_file()
+    init = load_regressor_proposal_initializer(rec.checkpoint_path)
+    assert init.checkpoint_sha256 == rec.checkpoint_sha256
+    delta, source_id, sha = init.propose(SimpleNamespace(arrays={"q_track": kin[0]}))
+    assert delta.shape == rec.knot_shape and delta.dtype == np.float32
+    assert np.all(np.isfinite(delta)) and source_id.startswith("inverse_regressor:")
+    assert sha == hashlib.sha256(np.ascontiguousarray(delta).tobytes()).hexdigest()
+
+
+def test_loader_fails_closed_on_ood_capture_or_wrong_bounds(tmp_path: Path) -> None:
+    kin, knots = _make_corpus()
+    _, rec_a = fit_inverse_regressor_with_ood(
+        kin, knots, epochs=2, seed=7, output_dir=tmp_path / "a"
+    )
+    _, rec_b = fit_inverse_regressor_with_ood(
+        kin, knots, epochs=2, seed=9, output_dir=tmp_path / "b"
+    )
+    assert rec_a.checkpoint_path is not None and rec_b.checkpoint_path is not None
+    init = load_regressor_proposal_initializer(rec_a.checkpoint_path)
+    with pytest.raises(ProposalUnavailableError, match="range"):
+        init.propose(SimpleNamespace(arrays={"q_track": kin[0] + 25.0}))
+    (tmp_path / "a" / OOD_BOUNDS_FILENAME).write_text(
+        (tmp_path / "b" / OOD_BOUNDS_FILENAME).read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="checkpoint"):
+        load_regressor_proposal_initializer(rec_a.checkpoint_path)
+    solo = tmp_path / "solo" / "checkpoint_best.json"
+    solo.parent.mkdir()
+    solo.write_bytes(rec_b.checkpoint_path.read_bytes())
+    with pytest.raises(ValueError, match="sidecar"):
+        load_regressor_proposal_initializer(solo)
+
+
+def test_loader_rejects_non_finite_weights_bounds_and_zero_xs(
+    tmp_path: Path,
+) -> None:
+    """Non-finite weights, zero input scale and NaN OOD vectors fail closed."""
+    import json
+
+    kin, knots = _make_corpus()
+    _, rec = fit_inverse_regressor_with_ood(
+        kin, knots, epochs=2, seed=7, output_dir=tmp_path / "w"
+    )
+    assert rec.checkpoint_path is not None
+    ckpt_path = rec.checkpoint_path
+    side_path = ckpt_path.with_name(OOD_BOUNDS_FILENAME)
+    payload = json.loads(ckpt_path.read_text(encoding="utf-8"))
+    side = json.loads(side_path.read_text(encoding="utf-8"))
+
+    def _write(mutated_payload: list, mutated_side: dict) -> None:
+        data = json.dumps(mutated_payload, separators=(",", ":")).encode()
+        ckpt_path.write_bytes(data)
+        mutated_side = {
+            **mutated_side,
+            "checkpoint_sha256": hashlib.sha256(data).hexdigest(),
+        }
+        side_path.write_text(json.dumps(mutated_side), encoding="utf-8")
+
+    nan_weights = json.loads(json.dumps(payload))
+    nan_weights[3][0][0][0] = float("nan")
+    _write(nan_weights, side)
+    with pytest.raises(ValueError, match="finite"):
+        load_regressor_proposal_initializer(ckpt_path)
+
+    zero_xs = json.loads(json.dumps(payload))
+    zero_xs[3][5] = [[0.0] * len(zero_xs[3][5][0])]
+    _write(zero_xs, side)
+    with pytest.raises(ValueError, match="positive"):
+        load_regressor_proposal_initializer(ckpt_path)
+
+    nan_bounds = json.loads(json.dumps(side))
+    nan_bounds["bounds"]["feature_min"] = [float("nan")] * len(
+        side["bounds"]["feature_min"]
+    )
+    _write(payload, nan_bounds)
+    with pytest.raises(ValueError, match="OOD bounds"):
+        load_regressor_proposal_initializer(ckpt_path)
 
 
 def test_non_finite_and_mismatched_dimensions_fail_closed() -> None:

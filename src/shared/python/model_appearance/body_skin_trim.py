@@ -42,14 +42,16 @@ from src.shared.python.model_appearance.body_skin_mesh import (
     clip_mesh,
     open_loops,
 )
+from src.shared.python.model_appearance.body_skin_pose import (
+    NECK_GROUPS,
+    load_pose_settings,
+)
 from src.shared.python.model_appearance.geometry import Mesh
 from src.shared.python.model_appearance.mesh_penetration import signed_mesh_distances
 
 Array = NDArray[np.float64]
 Ints = NDArray[np.int64]
 TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r")
-# the only skin groups a collar may follow
-_COLLAR_GROUPS = ("thorax", "neck_lower", "neck_middle", "neck_upper")
 _TURNS = np.radians(np.arange(0.0, 181.0, 10.0))  # outward turns a step may take
 # metres a belt row may stand out
 _REACHES: Array = np.arange(0.0, 0.061, 0.001, dtype=np.float64)
@@ -137,6 +139,22 @@ class BeltSettings:
         """Raises ``ValueError`` for a size that is not positive or cannot fit."""
         if self.belt_rgba is None or self.buckle_rgba is None:
             raise ValueError("the belt and its buckle need a colour each")
+        for name, colour in (
+            ("belt_rgba", self.belt_rgba),
+            ("buckle_rgba", self.buckle_rgba),
+        ):
+            try:
+                values = tuple(float(v) for v in colour)
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"belt {name} must be four numbers in [0, 1]"
+                ) from error
+            if len(values) != 4 or not all(
+                math.isfinite(v) and 0.0 <= v <= 1.0 for v in values
+            ):
+                raise ValueError(f"belt {name} must be four finite numbers in [0, 1]")
+            if values[3] != 1.0:
+                raise ValueError(f"belt {name} must be opaque (alpha 1)")
         check_sizes(self, "belt")
         if self.above_m >= self.height_m or self.thickness_m >= 2.0 * self.gap_m:
             raise ValueError("belt needs above_m < height_m, thickness_m < 2 gap_m")
@@ -357,22 +375,29 @@ def _arc(ring: _Stations, settings: TrimSettings) -> Ints:
     return np.asarray(around[: keep.sum()], dtype=np.int64)
 
 
-def _collar_weights(weights: Array, groups: Sequence[str]) -> Array:
-    """``weights`` moved onto the neck and thorax groups.
+def collar_weights(weights: Array, groups: Sequence[str]) -> Array:
+    """``weights`` moved onto the thorax and the upper neck, the head's turn kept.
 
-    The head's share goes to the upper neck, which takes most of its turn, and
-    every other share (clavicle, shoulder, spine) to the thorax. Raises
+    A row's turn is its share of the head's motion: the head's weight and the
+    neck groups' ``neck_follow`` shares. The upper neck carries that turn, as far
+    as its own share goes, and the thorax the rest, so neither clavicle nor
+    shoulder drags the collar. A collar that turned less than the neck would be
+    drawn into it: a blend of two rotations shrinks towards their axis. Raises
     ``ValueError`` unless ``groups`` names one column each, among them the
     thorax and the neck groups.
     """
     names = list(groups)
-    if len(names) != weights.shape[1] or not set(_COLLAR_GROUPS) <= set(names):
+    if len(names) != weights.shape[1] or not {"thorax", *NECK_GROUPS} <= set(names):
         raise ValueError("groups must name each weight column, thorax and neck too")
-    held = np.where(np.isin(names, _COLLAR_GROUPS), weights, 0.0)
-    if "head" in names:
-        held[:, names.index("neck_upper")] += weights[:, names.index("head")]
-    held[:, names.index("thorax")] += weights.sum(axis=1) - held.sum(axis=1)
-    return np.asarray(held)
+    follow = dict(zip(NECK_GROUPS, load_pose_settings().neck_follow, strict=True))
+    upper = NECK_GROUPS[-1]
+    if not follow[upper] > 0.0:
+        raise ValueError("the upper neck must take a share of the head's turn")
+    turn = weights @ np.array([{"head": 1.0, **follow}.get(n, 0.0) for n in names])
+    held = np.zeros_like(weights)
+    held[:, names.index(upper)] = np.minimum(turn / follow[upper], 1.0)
+    held[:, names.index("thorax")] = 1.0 - held[:, names.index(upper)]
+    return held
 
 
 def _even_arc(rows: Array) -> Array:
@@ -448,7 +473,7 @@ def _open_collar(
     steps = [step[arc] for step in line]
     vertices, faces = _tube(steps, open_ring, settings.thickness_m, closed=False)
     source = np.asarray(cKDTree(under.vertices).query(vertices)[1], dtype=np.int64)
-    moved = _collar_weights(under.weights[source], groups)
+    moved = collar_weights(under.weights[source], groups)
     weights = _even_arc(moved.reshape(len(arc), 2 * len(line), -1))
     return Trim(Layer(vertices, weights.reshape(moved.shape), faces), source)
 

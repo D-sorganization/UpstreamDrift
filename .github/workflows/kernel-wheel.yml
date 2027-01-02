@@ -1,0 +1,122 @@
+name: Windows Kernel Wheel
+
+# Build the Windows x64 upstream_physics wheel and prove the exact file runs a
+# shot without a Rust toolchain (#18565). Publishes nothing: release.yml calls
+# this for tags and attaches the wheel only after every job here passes.
+
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - "rust_core/upstream-physics/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "pyproject.toml"
+      - "src/shared/python/physics/rust_kernel.py"
+      - "scripts/release/verify_kernel_wheel.py"
+      - "scripts/release/kernel_wheel_*"
+      - ".github/workflows/kernel-wheel.yml"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernel-wheel-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build cp310-abi3 wheel
+    # Same fork guard and runner switch as ci-standard.yml (RM#1989): hosted on
+    # this public repo unless the owner sets CI_RUNNER_MODE=local.
+    if: >-
+      !github.event.pull_request ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: >-
+      ${{ fromJSON(!github.event.repository.private &&
+      vars.CI_RUNNER_MODE != 'local' && '["windows-latest"]' ||
+      '["self-hosted","Windows"]') }}
+    timeout-minutes: 30
+    steps:
+      # The full tree has paths beyond Windows MAX_PATH.
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            rust_core
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.11"
+      - name: Build wheel from the committed lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install maturin==1.17.3
+          cd rust_core/upstream-physics
+          python -m maturin build --release --locked --out ../../kernel-dist
+          cd ../../kernel-dist
+          wheels=(upstream_physics-*-cp310-abi3-win_amd64.whl)
+          test -f "${wheels[0]}"
+          test "${#wheels[@]}" -eq 1
+          sha256sum -- "${wheels[0]}" > "${wheels[0]}.sha256"
+          cat -- *.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: kernel-wheel
+          path: kernel-dist/
+          if-no-files-found: error
+
+  verify:
+    name: Run a shot without Rust (Python ${{ matrix.python }})
+    needs: build
+    # Same fork guard and runner switch as ci-standard.yml (RM#1989): hosted on
+    # this public repo unless the owner sets CI_RUNNER_MODE=local.
+    if: >-
+      !github.event.pull_request ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: >-
+      ${{ fromJSON(!github.event.repository.private &&
+      vars.CI_RUNNER_MODE != 'local' && '["windows-latest"]' ||
+      '["self-hosted","Windows"]') }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.13"]
+    steps:
+      # The full tree has paths beyond Windows MAX_PATH.
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            src
+            scripts
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: kernel-wheel
+          path: ${{ runner.temp }}/kernel-dist/
+      - name: Install the exact wheel with no Rust on PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:PATH = (($env:PATH -split ";") |
+            Where-Object { $_ -and $_ -notmatch "cargo|rust" }) -join ";"
+          $wheel = @(Get-ChildItem "$env:RUNNER_TEMP/kernel-dist" -Filter *.whl)
+          if ($wheel.Count -ne 1) { throw "expected one wheel, got $($wheel.Count)" }
+          $expected = (Get-Content "$($wheel[0].FullName).sha256").Split()[0]
+          $actual = (Get-FileHash -Algorithm SHA256 $wheel[0].FullName).Hash
+          if ($actual -ne $expected) { throw "wheel sha256 mismatch" }
+          python -m venv "$env:RUNNER_TEMP/clean"
+          $python = "$env:RUNNER_TEMP/clean/Scripts/python.exe"
+          & $python -m pip install --only-binary=:all: `
+            -r scripts/release/kernel_wheel_requirements.txt $wheel[0].FullName
+          & $python -m scripts.release.verify_kernel_wheel --require-no-rust

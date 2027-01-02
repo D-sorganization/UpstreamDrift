@@ -81,7 +81,8 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
     },split);
     await click('mix');
     await el('isolate').selectOption('arms');
-    assert.equal(await page.locator('.view-name:visible').count(),0);
+    const labels = await page.locator('.view-name:visible').allTextContents();
+    assert.deepEqual(labels,['Player A · Shaft + face'],'only the primary club label remains');
     assert.equal(await pixels(),0,'manual ghost is hidden in isolated Mix');
     await click('closeMix');
     assert.equal(await page.locator('.view-name:visible').count(),split ? 2 : 0);
@@ -252,16 +253,22 @@ test('local library compares uploads, reports failures and falls back offline', 
   // A loaded reference must not stay over an isolated or unlinked pose.
   for (const layout of ['overlay','split']) {
     await page.selectOption('#layout',layout);
-    const panes = layout==='split' ? 1 : 0;
-    // Count only the reference pane's name: the primary view may carry its own label.
+    const panes = layout==='split' ? 2 : 1;
     const names = page.locator('.view-name:visible',{hasText:/^Reference/});
     const shown = async why => {
       assert.ok(await pinkPixels(page)>0, layout+': reference shown '+why);
-      assert.equal(await names.count(),panes);
+      const captions = await page.locator('.view-name:visible').allTextContents();
+      assert.equal(captions.length,panes);
+      assert.equal(await names.count(),panes-1);
+      assert.match(captions.join(' '),/Ref/);
     };
     const gone = async why => {
       assert.equal(await pinkPixels(page),0, layout+': reference hidden '+why);
+      const captions = await page.locator('.view-name:visible').allTextContents();
+      assert.equal(captions.length,1);
       assert.equal(await names.count(),0);
+      assert.match(captions[0],/^Player A/);
+      assert.doesNotMatch(captions[0],/Ref/);
     };
     await shown('with both parts');
     for (const part of ['arms','body']) {
@@ -284,9 +291,29 @@ test('local library compares uploads, reports failures and falls back offline', 
   await page.locator('#closeMix').tap();
   assert.equal(await page.inputValue('#upAxis'),'+X');
   assert.equal(await page.locator('#clearGhost').evaluate(e=>e.hidden),false);
+  slots=['1.rw3','3.rw3'];
+  await page.reload();
+  await page.locator('#primarySwing').waitFor();
+  assert.equal(await page.inputValue('#referenceSwing'),'');
+  assert.ok(await page.isDisabled('#layout'));
+  assert.match(await page.innerText('#libraryStatus'),/unreadable.*open another swing/i);
+  await page.setInputFiles('#file',{name:'second.rw3',mimeType:'text/plain',buffer:Buffer.from(data)});
+  await page.waitForFunction(()=>document.querySelector('#primarySwing').value==='1');
+  assert.equal(await page.inputValue('#referenceSwing'),'0');
+  assert.ok(await page.isEnabled('#layout'));
+  await page.selectOption('#layout','split');
+  assert.ok(await page.isChecked('#split'));
+  await page.selectOption('#primarySwing','0');
+  assert.equal(await page.inputValue('#referenceSwing'),'1');
+  assert.ok(await page.locator('#referenceSwing option[value="0"]').evaluate(o=>o.disabled));
   slots=[];
   await page.reload();
   await page.locator('#primarySwing').waitFor();
   assert.match(await page.innerText('#primarySwing'),/Synthetic/);
+  await page.selectOption('#layout','split');
+  await page.locator('#phaseTop').tap();
+  for (const label of await page.locator('.view-name').allTextContents()) assert.match(label,/Shaft \+ face/);
+  await page.selectOption('#isolate','body');
+  assert.doesNotMatch(await page.locator('.view-name').first().innerText(),/Shaft/);
   assert.deepEqual(errors,[]);
 });

@@ -9,7 +9,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from html import escape
-from typing import TypedDict, Unpack
+from typing import TypedDict
+
+from typing_extensions import Unpack  # noqa: UP035 - py3.10 (#18565)
 
 from .metrics import KINEMATIC_SEGMENTS, ComparisonReport, SwingMetrics
 

@@ -1,10 +1,17 @@
 """Synthetic wrist recalibration on an anthropometric arm."""
 
+from copy import deepcopy
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from src.shared.python.motion_matching.execution import hand_anatomy_zero as haz
+from src.shared.python.motion_matching.execution import skinned_hand_wrists as skin
 from src.shared.python.motion_matching.grip_fit import refit_wrist_zero
+from tests.unit.motion_matching.test_hand_anatomy_zero_18390 import (
+    document,  # noqa: F401 - shared synthetic seated-hand fixture
+)
 
 pytestmark = pytest.mark.unit
 
@@ -55,10 +62,6 @@ def test_invalid_or_singular_calibration_rejected() -> None:
 
 
 def test_refit_both_wrists_in_spec_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    from copy import deepcopy
-
-    from src.shared.python.motion_matching.execution import skinned_hand_wrists as skin
-
     def joint(name: str, mirror: int) -> dict:
         base = np.eye(4)
         base[:3, :3] = BASE @ np.diag([1, mirror, mirror])
@@ -86,7 +89,7 @@ def test_refit_both_wrists_in_spec_order(monkeypatch: pytest.MonkeyPatch) -> Non
         frame = np.eye(4)
         frame[:3, :3] = Rotation.from_euler("z", turn).as_matrix()
         j["child_to_follower"] = frame.tolist()
-    monkeypatch.setattr(skin, "align_wrist_zero_to_forearm_cuffs", lambda _: aligned)
+    monkeypatch.setattr(haz, "zero_wrists_on_hand_anatomy", lambda _: aligned)
     q = np.zeros((3, 7))
     q[:, 3] = 1.2
     doc, fit = skin.refit_cuff_trajectory(spec, q)
@@ -116,3 +119,12 @@ def test_cock_crossing_ninety_stays_on_one_branch(
     fit = refit_wrist_zero(q, BASE, np.eye(3), new)
     np.testing.assert_allclose(fit[:, :2], q[:, :2], atol=1e-12)
     np.testing.assert_allclose(fit[:, 2], q[:, 2] + np.deg2rad(turn), atol=1e-12)
+
+
+def test_refit_uses_the_anatomical_wrist_zero(document: dict) -> None:  # noqa: F811
+    q = np.zeros((2, len(document["coordinate_order"])))
+    before_doc, before_q = deepcopy(document), q.copy()
+    revised, _ = skin.refit_cuff_trajectory(document, q)
+    assert revised == haz.zero_wrists_on_hand_anatomy(document)
+    assert document == before_doc
+    np.testing.assert_array_equal(q, before_q)

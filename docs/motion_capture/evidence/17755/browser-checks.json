@@ -1,0 +1,53 @@
+{
+  "fixture": "synthetic three-frame clip; no measured data",
+  "reports": [
+    {
+      "phase": "before",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "synchronized": true,
+      "synchronizedOff": false,
+      "reset": true,
+      "pairedLines": 2,
+      "horizontalOverflow": false
+    },
+    {
+      "phase": "before",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "synchronized": true,
+      "synchronizedOff": false,
+      "reset": true,
+      "pairedLines": 2,
+      "horizontalOverflow": false
+    },
+    {
+      "phase": "after",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "synchronized": true,
+      "synchronizedOff": true,
+      "reset": true,
+      "pairedLines": 0,
+      "horizontalOverflow": false
+    },
+    {
+      "phase": "after",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "synchronized": true,
+      "synchronizedOff": true,
+      "reset": true,
+      "pairedLines": 0,
+      "horizontalOverflow": false
+    }
+  ]
+}
