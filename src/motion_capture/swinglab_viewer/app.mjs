@@ -708,7 +708,7 @@ async function openFile(file) {
       parsed.captureId = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
     }
     if (request === generation) {
-      if (mixer.active && libraryUpload) libraryUpload(parsed);
+      if (libraryUpload) libraryUpload(parsed,mixer.active);
       else load(parsed, 'Local file');
     }
   } catch (error) { failed(error); }
@@ -720,7 +720,7 @@ const selectedPin = () => Number($('eventIndex').value);
 const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixed(4)} s` : `${frame} · no clock`;
 
 function measuredOverlay(subject) {
-  if (subject.studio.figure.visible && !$('markers').checked)
+  if (subject.studio.figure.visible && (!$('markers').checked || subject.studio.mixed))
     for (const object of subject.skeleton.objects) object.visible = false;
 }
 $('markers').onchange = () => show(swing.frame);

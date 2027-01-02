@@ -80,7 +80,9 @@ function createStudio(THREE,tracks,bounds,floor,reference=false){
   if(basis)figure.applyMatrix4(basis.toDisplay);
   const hasClub=source.some(t=>['Clubhead','Grip'].includes(t.item));
   const cache=new Map();
-  let layered=false;
+  let layered=false,clocks=null;
+  const hasTarget=key=>source.some(t=>t.item===key && t.valid.some(Boolean));
+  const canMixPose=Boolean(basis && ['LE','RE'].every(hasTarget) && ['LW','RW'].some(hasTarget));
 const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
   const g=new THREE.BufferGeometry(), pos=new THREE.Float32BufferAttribute(verts.flat(),3);
   g.setAttribute('position',pos);g.setIndex(faces.flat());g.computeVertexNormals();
@@ -117,6 +119,7 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
     }
     colors.needsUpdate=true;
     mesh.material.color.copy(mode?new THREE.Color(0xffffff):original);
+    if(reference)mesh.material.color.lerp(new THREE.Color(0xff528d),.72);
   });
   const hand=name.match(/_(lead|trail)_hand$/)?.[1];
   return (world,club,part,settings)=>{
@@ -156,7 +159,13 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
   }
   const home=basis && {distance:3.7/basis.normalize.scale,
     target:new V(.2,0,.96).applyMatrix4(basis.toDisplay).toArray()};
-  return {object,figure,home,
+  return {object,figure,home,canMixPose,
+    get mixed(){return Boolean(clocks && (clocks.body!==clocks.arms || $('isolate').value!=='both'));},
+    setClocks(body,arms){
+      if(!canMixPose || ![body,arms].every(i=>Number.isInteger(i) && i>=0 && i<tracks[0].frames))
+        throw new RangeError('Invalid fitted pose clocks');
+      clocks={body,arms};
+    },
     faceAt(i,settings=gripSettings){
       if(!basis||!hasClub||!Number.isInteger(i))return null;
       const {world}=solve(source,i,settings);
@@ -175,14 +184,24 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
         material.depthWrite=splitOn();
       }
       const settings=reference||!hasClub?nativeGrip:gripSettings;
-      const {fit,world}=solve(tracks[0].targets,i,settings);
+      const {fit,world}=solve(tracks[0].targets,clocks?.body??i,settings);
+      let rendered=world;
+      if(clocks && clocks.body!==clocks.arms){
+        const distal=solve(source,clocks.arms,settings).fit.pose;
+        const pose=mixFittedPose(fit.pose,distal);
+        rendered=gripRig.evaluate(pose,settings);
+      }
+      const at=k=>vec(rendered.frames[k].slice(12,15)).applyMatrix4(basis.toDisplay);
+      const front=at('LS').sub(at('RS')).cross(at('Hub').sub(at('Hip')));
+      this.chestYaw=Math.atan2(front.y,front.x);
       const part=layered?$('isolate').value:'both';
       this.armBounds=part==='arms'?new THREE.Box3().setFromPoints(
-        ['LS','RS','LE','RE','LW','RW','Grip'].map(k=>vec(world.frames[k].slice(12,15)).applyMatrix4(basis.toDisplay))):null;
-      draw.forEach(fn=>fn(world,fit.club,part,settings));
+        ['LS','RS','LE','RE','LW','RW','Grip'].map(at)):null;
+      draw.forEach(fn=>fn(rendered,fit.club,part,settings));
+      if(this.mixed)return 'Inferred 55-DOF Pose · Fitted clocks · Recorded markers hidden';
       return 'Inferred 55-DOF Pose · '+fit.label;
     },
-    layers(distal){layered=Boolean(distal);},
+    layers(enabled){layered=Boolean(enabled);clocks=null;},
     tint(enabled){paint(enabled?'sides':null);},
     setBackdrop({lighting,fairway}){
       lights.key.intensity=lighting.sunIntensity;

@@ -15,8 +15,12 @@ function setupMixer() {
     if (active || swing.replay) return;
     stopVideo(false);
     gate = analyzeLayers(swing);
+    // Only an absent marker basis can use the display-only fallback. Never
+    // override failed rigidity, dropout, duplicate-channel or clock checks.
+    if (gate.missingThorax && swing.studio.canMixPose)
+      gate = {fitted:true,label:'Fitted Pose · Display Only'};
     active = true;
-    if (!gate.reason) swing.studio.layers(gate.distal);
+    if (!gate.reason) swing.studio.layers(true);
     document.body.classList.add('mixing');
     $('mix').ariaExpanded='true';
     for (const object of [guides, swing.centers?.object, targetArrow].filter(Boolean)) {
@@ -29,7 +33,8 @@ function setupMixer() {
       input.max = swing.last;
       input.disabled = Boolean(gate.reason);
     }
-    link.disabled = $('isolate').disabled = $('savePose').disabled = Boolean(gate.reason);
+    link.disabled = $('isolate').disabled = Boolean(gate.reason);
+    $('savePose').disabled = Boolean(gate.reason || gate.fitted);
     $('mixMethod').textContent = gate.reason ? 'Split unavailable · ' + gate.reason : gate.label;
     reset();
     fitStage(); resize();
@@ -54,6 +59,10 @@ function setupMixer() {
     $('bodyValue').value = p;
     $('armValue').value = d;
     if (gate.reason) return frame;
+    if (gate.fitted) {
+      swing.studio.setClocks(p,d);
+      return frame;
+    }
     const clocks = {pivot_time_s:p/swing.rate,arm_time_s:d/swing.rate,sourceFrame:frame,take:0,hard_cut:false};
     const tracks = recomposeLayers(swing,gate,[clocks]);
     const part = $('isolate').value;

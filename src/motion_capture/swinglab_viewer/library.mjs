@@ -72,7 +72,19 @@ function setupLibrary() {
   ref.onchange = ()=>{ if(mode.value==='solo') mode.value='overlay'; compare(); };
   mode.onchange = ()=>compare();
   for (const [id,i] of [['phaseAddress',0],['phaseTop',3],['phaseImpact',6],['phaseFinish',9]])
-    $(id).onclick = ()=>{if(swing.pins)seek(swing.sync.frames[i]);};
+    $(id).onclick = ()=>{
+      if(!swing.pins)return;
+      seek(swing.sync.frames[i]);
+      // A turned torso can occlude both arms in the address view.
+      if($('mixCamera').value==='Home' && swing.studio.canMixPose){
+        aim('Home');
+        if(i===9 && Number.isFinite(swing.studio.chestYaw)){
+          orbit.yaw=swing.studio.chestYaw-.45;
+          orbit.pitch=.22;
+          render();
+        }
+      }
+    };
   $('mixCamera').onchange = ()=>aim($('mixCamera').value);
   if (location.hash==='#library' && location.hostname==='127.0.0.1') {
     $('libraryStatus').textContent = 'Opening local references…';
@@ -100,7 +112,13 @@ function setupLibrary() {
     return index<0 ? add(parsed,'Swing '+(entries.length+1)) : index;
   }
   $('mix').disabled = false;
-  libraryUpload = parsed => select(include(parsed));
+  libraryUpload = (parsed,mixing) => {
+    const index=include(parsed);
+    if(mixing)return select(index);
+    load(parsed,'Local file');
+    entries[index].pins=swing.pins;
+    main.value=String(index);
+  };
   libraryReference = parsed=>{
     const index=include(parsed);
     entries[index].pins=ghost.pins;

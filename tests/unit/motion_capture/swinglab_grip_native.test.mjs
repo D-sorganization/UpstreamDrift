@@ -28,7 +28,7 @@ test('native wrists and forearms re-solve within bounds and reset deterministica
   runInNewContext(readFileSync(new URL('../../../src/apps/putting_studio/vendor/three.min.js',import.meta.url),'utf8'),ctx);
   const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
   const model=await new AsyncFunction('assets','THREE','createGripRig','defaultGrip','validateGrip','planeDirection','mean',
-    gripSource('kinematics.mjs').replaceAll('export ','')+gripSource('fit.mjs')+';return {fitGripFrame,gripRig,seed,limits,normalizer};'
+    gripSource('kinematics.mjs').replaceAll('export ','')+gripSource('fit.mjs')+';return {fitGripFrame,gripRig,seed,limits,normalizer,mixFittedPose,sparseRaisedWrist};'
   )(assets,ctx.THREE,createGripRig,defaultGrip,validateGrip,planeDirection,(a,b)=>a.map((v,i)=>(v+b[i])/2));
   const marker={Hip:[0,0,.86],Head:[.26,0,1.5],LW:[.43,.045,.87],RW:[.46,-.04,.82],
     tibia_l:[.16,.19,.47],tibia_r:[.16,-.19,.47],talus_l:[.07,.24,.09],talus_r:[.07,-.24,.09],Clubhead:[1.12,0,.06]};
@@ -39,6 +39,18 @@ test('native wrists and forearms re-solve within bounds and reset deterministica
     .distanceTo(new ctx.THREE.Vector3(...marker.LW))<1e-9);
   const aligned=model.fitGripFrame(stance,normalize,model.seed,24,true,defaultGrip());
   assert.ok(aligned.gapM<.002);
+  const sparse={...marker,LE:[.3,.25,1.3],RE:[.4,-.1,1.3],LW:[.4,.2,1.5]};
+  delete sparse.RW;
+  assert.ok(model.sparseRaisedWrist(sparse,normalize,true));
+  assert.ok(!model.sparseRaisedWrist({...sparse,RW:marker.RW},normalize,true));
+  const raised=model.fitGripFrame(sparse,normalize,model.seed,24,true,defaultGrip());
+  assert.ok(raised.gapM<=.002);
+  const hybrid=model.mixFittedPose(aligned.pose,raised.pose);
+  for(const k of ['HipInputZ','NeckInputX','hip_flexion_l','thoracic_flexion'])
+    assert.equal(hybrid[k],aligned.pose[k]);
+  for(const k of ['LScapInputX','RSInputZ','LEInput','RFInput','LWInputX','shaft_bend_z_3'])
+    assert.equal(hybrid[k],raised.pose[k]);
+  assert.deepEqual(model.mixFittedPose(raised.pose,raised.pose),raised.pose);
   const copy=JSON.stringify(marker), neutral=model.fitGripFrame(marker,p=>p,model.seed,40,true,defaultGrip());
   const settings={...defaultGrip(),lead:15,trail:-15,club:20};
   const changed=model.fitGripFrame(marker,p=>p,model.seed,40,true,settings);

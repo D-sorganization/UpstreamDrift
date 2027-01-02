@@ -119,3 +119,37 @@ labels the computed canonical pose as inferred while recorded skeleton and club
 samples remain independently visible. Reset, fitting and replay never alter the
 recorded landmark values. Browser admission covers these display and persistence
 contracts, not independent wrist calibration or physical validation.
+
+## Sparse Capture and Fitted Clocks
+
+When a thorax basis is absent, the live display can use the native pose
+if the recording has a stance, both elbow targets, a wrist and a valid clock.
+At body frame $p$ and arm frame $d$, copy both scapulae, shoulders,
+elbows, forearms, wrists and all shaft bends from $q_d$ into $q_p$.
+Evaluate the same forward kinematics in model metres and radians.
+This keeps the two hands together under a common thorax transform.
+Equal clocks recover the original pose. Independent clocks and isolation
+hide recorded glyphs. Marker replay export still requires its own valid
+thorax registration. A failed registration does not qualify as absent.
+
+With a club, both elbows, no shoulders and exactly one wrist above the hip
+in normalized model Z, the address seed alone can fold a forearm through
+the trunk. Compare a second 36-iteration solve with shoulder X angles
+of +1.5 and −1.5 rad (left and right), shoulder Y of 1.5 rad and elbow
+angles of −1.5 rad. Accept that alternative only within the 2 mm weld
+limit and with lower target distance norm or a failed first weld.
+
+For these frames let $r$ be half the seed shoulder span. Approximate
+the trunk by the segment from Hip to Hub. Sample each forearm and the
+grip-to-tip segment at quarters including endpoints. Append residuals
+$4\max(0,r-d)$ for distance $d$ to the trunk segment. Project elbow and
+wrist positions relative to Hub onto the normalized cross product of the
+right-to-left shoulder vector and the hip-to-hub vector. Penalize depth
+below zero for elbows or below $r$ for wrists by three times the shortfall.
+These heuristic weights discourage penetration without certifying contact
+or reconstructing missing observations. A downward recorded tip can still
+yield a downward shaft. The Home finish view turns toward the fitted chest.
+
+Run `node --test tests/unit/motion_capture/swinglab_grip_native.test.mjs tests/unit/motion_capture/swinglab_sparse_browser.test.mjs`
+with native assets and Playwright available. Check weld closure, equal-clock
+identity, distal selection, independent sliders and reference skin pixels.

@@ -13,6 +13,14 @@ const seed=Object.fromEntries(jointNames.map(k=>[k,initial[k]||0]));
 const vec=p=>new V().fromArray(p);
 const reference=fk(seed);
 const seedPosition=k=>(reference.frames[k]||reference.bodies[k]).slice(12,15);
+// Both scapulae descend from the thorax. Copy the whole distal chain,
+// including the flexible shaft, to preserve the solved hand weld.
+const distalJoints=jointNames.filter(k=>/^(?:[LR](?:Scap|S|E|F|W)Input|shaft_bend_)/.test(k));
+function mixFittedPose(body,arms){
+  const pose={...body};
+  for(const joint of distalJoints)pose[joint]=arms[joint];
+  return pose;
+}
 const wristLever=vec(seedPosition('Grip')).distanceTo(vec(seedPosition('LW')));
 const closureLimitM=.002; // refit_gate_receipt.CLOSURE_TOL_MM
 function weldSites(bodies){
@@ -109,6 +117,11 @@ function step(jac,r,prior){
   }
   return delta;
 }
+function sparseRaisedWrist(frame,normalize,club){
+  return Boolean(club && frame.Hip && frame.LE && frame.RE && !frame.LS && !frame.RS &&
+    Boolean(frame.LW)!==Boolean(frame.RW) && normalize(frame.LW||frame.RW)[2]>normalize(frame.Hip)[2]);
+}
+
 function fitFrame(frame,normalize,previous,iterations,club,faceTarget=null){
   const {cornerA,cornerB,cornerC,...landmarks}=frame;
   const plane=cornerA&&cornerB&&cornerC&&planeDirection(normalize(cornerA),normalize(cornerB),normalize(cornerC),normalize.sign);
@@ -143,6 +156,8 @@ function fitFrame(frame,normalize,previous,iterations,club,faceTarget=null){
     pose.HipInputZ=yaw*.5;
     pose.thoracic_axial_rotation=THREE.MathUtils.clamp(yaw*.5,-.85,.85);
   }
+  const highSparse=sparseRaisedWrist(frame,normalize,club);
+  const radius=vec(seedPosition('LS')).distanceTo(vec(seedPosition('RS')))/2;
   let closing=false,project=false;
   function errors(weighted){
     const {frames,bodies}=fk(pose),r=[];
@@ -161,6 +176,24 @@ function fitFrame(frame,normalize,previous,iterations,club,faceTarget=null){
         const axis=vec(gripRig.shaftDirection({bodies}));
         const radial=v=>v.clone().addScaledVector(axis,-axis.dot(v)).normalize();
         r.push(...radial(n).sub(radial(normal)).multiplyScalar(.85).toArray());
+      }
+      if(highSparse){
+        // Sparse arm sensors can admit a lower residual through the rib cage.
+        // Penalize forearm and shaft intrusion into a capsule on the trunk.
+        const point=k=>vec(frames[k].slice(12,15));
+        const hub=point('Hub'),trunk=new THREE.Line3(hub,point('Hip'));
+        const front=point('LS').sub(point('RS')).cross(hub.clone().sub(point('Hip'))).normalize();
+        for(const k of ['LW','RW','LE','RE']){
+          const depth=front.dot(point(k).sub(hub));
+          r.push(3*Math.max(0,(k.endsWith('W')?radius:0)-depth));
+        }
+        for(const [a,b] of [['LE','LW'],['RE','RW'],['Grip','Clubhead']]){
+          const start=point(a),end=point(b);
+          for(const fraction of [0,.25,.5,.75,1]){
+            const p=start.clone().lerp(end,fraction);
+            r.push(4*Math.max(0,radius-trunk.closestPointToPoint(p,true,new V()).distanceTo(p)));
+          }
+        }
       }
       if(project)r.length=0;
       const [a,b]=weldSites(bodies).map(m=>m.elements);
@@ -231,7 +264,16 @@ function fitFrame(frame,normalize,previous,iterations,club,faceTarget=null){
 function fitGripFrame(frame,normalize,previous,iterations,club,settings){
   settings=validateGrip(settings);
   activeGrip=defaultGrip();
-  const neutral=fitFrame(frame,normalize,previous,iterations,club);
+  let neutral=fitFrame(frame,normalize,previous,iterations,club);
+  // A high single wrist and no shoulder line leave the address seed prone
+  // to folding the arms into the torso. Try a flexed-elbow start as well.
+  if(sparseRaisedWrist(frame,normalize,club)){
+    const raised={...seed,LSInputX:1.5,RSInputX:-1.5,
+      LSInputY:1.5,RSInputY:1.5,LEInput:-1.5,REInput:-1.5};
+    const bent=fitFrame(frame,normalize,raised,36,club);
+    const loss=fit=>Math.hypot(...Object.values(fit.segments));
+    if(bent.gapM<=closureLimitM && (neutral.gapM>closureLimitM || loss(bent)<loss(neutral)))neutral=bent;
+  }
   if(!club || !['lead','trail','club'].some(k=>settings[k]))return {...neutral,neutralPose:neutral.pose};
   const world=fk(neutral.pose);
   const target=vec(faceAxis).transformDirection(new M().fromArray(world.frames.Clubhead));
