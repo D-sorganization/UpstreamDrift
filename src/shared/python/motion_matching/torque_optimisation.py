@@ -538,6 +538,7 @@ def _replay_job(key: Any, torques: Array, policy: Any, change: Mapping[str, floa
     if not len(run.torque):
         raise FloatingPointError(f"No step completed: {run.failure}")
     row = summarise(run, problem.bundle)
+    row["method"] = "open_loop_replay" if policy is None else "state_feedback_replay"
     row["unmet_acceleration_max_rad_s2"] = None  # no acceleration is demanded
     return run, table, row
 

@@ -108,7 +108,6 @@ def test_linearisation_predicts_a_small_change(problem):
     np.testing.assert_allclose(slope @ move, gained, atol=1e-5)
 
 
-@pytest.mark.slow
 @pytest.mark.timeout(240)  # two fresh worker processes on a busy host
 def test_command_lowers_the_cost_inside_the_limits(path, tmp_path):
     out = tmp_path / "out"
@@ -120,6 +119,8 @@ def test_command_lowers_the_cost_inside_the_limits(path, tmp_path):
     assert history == sorted(history, reverse=True)
     assert report["control"] == "fixed torque schedule, no feedback"
     assert report["optimised"]["completed_steps"] == STEPS
+    assert report["optimised"]["method"] == "open_loop_replay"
+    assert report["intervention"]["method"] == "state_feedback_replay"
     with np.load(out / "optimised.npz") as data:
         torque, states = data["torque"], data["q"]
     problem = opt.Problem(InputBundle.load(path), STEPS, 1.0, opt.Scales())

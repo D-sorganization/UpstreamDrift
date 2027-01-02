@@ -59,7 +59,8 @@ the torques used are replayed there as a fixed schedule. `optimised` in
 `summary.json` is that replay: nothing corrects it. `start` is the same replay
 of the starting schedule. `intervention` keeps the feedback, so its difference
 from `optimised` is a closed-loop effect. The report fields are those of the
-demo; unmet acceleration is empty because no acceleration is demanded.
+demo; `method` names the kind of replay, and unmet acceleration is empty because
+no acceleration is demanded.
 
 ## Limits
 
