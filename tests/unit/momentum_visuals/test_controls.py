@@ -52,6 +52,25 @@ def test_run_renders_into_named_folder(tmp_path: Path) -> None:
     assert fake.calls == [request]
 
 
+def test_reused_folder_reports_only_current_render(tmp_path: Path) -> None:
+    def draw(request: controls.MomentumControls, out: Path) -> None:
+        out.mkdir(parents=True, exist_ok=True)
+        for view in request.views:
+            (out / f"{view}.png").write_bytes(b"still")
+
+    first = controls.MomentumControls(views=["gears", "torus"])
+    second = controls.MomentumControls(views=["torus"])
+    previous = controls.run(first, tmp_path, renderer=draw)
+    folder = Path(previous["output_directory"])
+    (folder / "torus.png").write_bytes(b"old")
+
+    current = controls.run(second, tmp_path, renderer=draw)
+
+    assert current == {"output_directory": str(folder), "files": ["torus.png"]}
+    assert (folder / "torus.png").read_bytes() == b"still"
+    assert (folder / "gears.png").read_bytes() == b"still"
+
+
 def test_comparison_accepts_layouts_events_and_clips(tmp_path: Path) -> None:
     request = controls.MomentumControls(
         mode="compare",
@@ -107,9 +126,9 @@ def test_contract_exposes_every_control() -> None:
     contract = momentum_visuals_contract()
 
     assert contract.tool_id == TOOL_ID
-    assert set(contract.input_schema["properties"]) == set(
-        controls.MomentumControls.model_fields
-    )
+    properties = contract.input_schema["properties"]
+    assert isinstance(properties, dict)
+    assert set(properties) == set(controls.MomentumControls.model_fields)
     assert set(contract.ui_hints.fields) == set(controls.MomentumControls.model_fields)
 
 

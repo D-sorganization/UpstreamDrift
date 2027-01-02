@@ -11,6 +11,7 @@ import json
 import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -191,10 +192,13 @@ def run(
     *,
     renderer: Renderer | None = None,
 ) -> Mapping[str, Any]:
-    """Render and return the output folder and the names of the files in it."""
+    """Publish this render's files and return only their names."""
     out = (root or output_root()) / request.output_name
-    (renderer or render)(request, out)
-    return {
-        "output_directory": str(out),
-        "files": sorted(path.name for path in out.iterdir() if path.is_file()),
-    }
+    out.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=out) as staging:
+        folder = Path(staging)
+        (renderer or render)(request, folder)
+        files = sorted(path.name for path in folder.iterdir() if path.is_file())
+        for name in files:
+            (folder / name).replace(out / name)
+    return {"output_directory": str(out), "files": files}
