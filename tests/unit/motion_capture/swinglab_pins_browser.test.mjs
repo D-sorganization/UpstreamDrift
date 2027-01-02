@@ -1,3 +1,4 @@
+import { readyViewer } from './swinglab_browser_controls.mjs';
 /** Event pins and the ghost overlay in Chromium, apart so each suite fits its runner timeout (#17916). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -32,7 +33,9 @@ const ghostPixels = (page) => page.evaluate(() => {
     const x = (i / 4) % copy.width, y = Math.floor(i / 4 / copy.width);
     count++; left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
   }
-  return { count, bounds: [left, right, top, bottom] };
+  // Compare the same pixel density as the original 1280x800 full-window canvas.
+  // The canonical page deliberately reserves the header and transport around its stage.
+  return { count, normalizedCount: count * 1280 * 800 / (copy.width * copy.height), bounds: [left, right, top, bottom] };
 });
 
 test('edit Top on both native clocks, reset and clear the ghost on reload', { skip: !playwright() }, async () => {
@@ -41,6 +44,7 @@ test('edit Top on both native clocks, reset and clear the ghost on reload', { sk
     const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(4000);
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await page.locator('#toggle').click();
     await page.locator('#events summary').click();
     const rows = Array.from({ length: 101 }, (_, i) => i + '\t0\t1').join('\n');
@@ -78,7 +82,12 @@ test('edit Top on both native clocks, reset and clear the ghost on reload', { sk
     }
     await page.locator('#delivery summary').click();
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.waitForFunction(() => document.getElementById('stage').clientHeight === 800);
+    await page.waitForFunction(() => {
+      const stage = document.getElementById('stage').getBoundingClientRect();
+      return stage.top >= document.getElementById('head').getBoundingClientRect().bottom
+        && stage.bottom <= document.getElementById('tools').getBoundingClientRect().top + 1
+        && stage.height >= 260;
+    });
     for (const id of ['delivery', 'metrics', 'events']) {
       await page.locator(`#${id} summary`).click();
       assert.deepEqual(await opened(), [id], 'one side panel at a time on a desktop too');
@@ -115,9 +124,10 @@ test('the ghost skeleton stays visible through the solid golfer figure', { skip:
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(4000);
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await page.getByRole('button', { name: 'Clear' }).click();
     await page.locator('#events summary').click();
-    const pink = async () => (await ghostPixels(page)).count;
+    const pink = async () => (await ghostPixels(page)).normalizedCount;
     assert.equal(await pink(), 0, 'nothing is pink without a ghost');
     // The same recording puts every ghost joint inside the figure.
     await page.locator('#ghostFile').setInputFiles({ name: 'same.rw3', mimeType: 'text/plain', buffer: Buffer.from(generateDemoRW3()) });
@@ -142,6 +152,7 @@ test('the ghost follows the display axes, and new axes keep the pins and the gho
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(4000);
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await page.locator('#events summary').click();
     const seen = [];
     for (const [name, text, up] of [['z.rw3', demo, '+Z'], ['y.rw3', turned, '+Y']]) {
@@ -153,7 +164,7 @@ test('the ghost follows the display axes, and new axes keep the pins and the gho
       await page.locator('#ghostPin').waitFor();
       seen.push(await ghostPixels(page));
     }
-    assert.ok(seen[0].count > 1000);
+    assert.ok(seen[0].normalizedCount > 1000);
     seen[0].bounds.forEach((edge, i) => assert.ok(Math.abs(edge - seen[1].bounds[i]) <= 2, `ghost bounds ${seen[0].bounds} and ${seen[1].bounds}`));
 
     await page.locator('#primaryPin').fill('120');
@@ -182,6 +193,7 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     await page.click('#events summary');
     await page.click('#coach summary');
     assert.equal(await page.locator('#events').evaluate(el => el.open), false, 'coaching must close event pins');
@@ -286,6 +298,7 @@ test('Confirm enables center overlays only for unambiguous RW3 channels', { skip
   try {
     const page = await browser.newPage({ offline: true });
     await page.goto(pathToFileURL(html).href);
+    await readyViewer(page);
     const controls = page.locator('#centerPlanes, #centerGround');
     const disabled = () => controls.evaluateAll(buttons => buttons.map(button => button.disabled));
     assert.deepEqual(await disabled(), [true, true]);

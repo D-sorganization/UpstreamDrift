@@ -43,6 +43,7 @@ function setupLayerControls() {
   }
 
   function open() {
+    mixer.leave();
     // The optional recorder reads the raw canvas, which cannot include the replay notice.
     $('videoCancel')?.click();
     stop();

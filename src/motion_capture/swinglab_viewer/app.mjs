@@ -13,23 +13,23 @@ import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { eventPins, ghostFrame } from './pins.mjs';
 import { LANDMARK_NAMES, landmarkDeltas, renderViews, showDeltas, splitViewports, syntheticReferenceRW3 } from './compare.mjs';
-import { createStudio } from './studio.mjs';
 import { analyzePlanes } from './planes.mjs';
 import { REPORT_SNAPSHOT_EVENTS, buildReportHtml, hasEncodedFrames, planVideoExport, snapshotCaption } from './export.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 import { createCoach } from './coach_view.mjs';
 
 import { confirmAxes, inspectCapture, rotateAxes, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
+import { createPlaybackStep } from './playback.mjs';
 
 const $ = (id) => document.getElementById(id);
 const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints';
-const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true, preserveDrawingBuffer: true });
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
 const orbit = { yaw: 0.5, pitch: 0.15, distance: 4, target: new THREE.Vector3() };
 const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020), WARNING = new THREE.Color(0xff5129), GHOST = new THREE.Color(0xff93ca);
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
 let ghost = null, ghostGeneration = 0;
-let swing = null, timer = 0, generation = 0;
+let swing = null, timer = 0, generation = 0, deferRender = false;
 // Export state (#17943): notes belong to the capture on screen; a take belongs to its recorder.
 const coachNotes = [];
 let videoTimer = 0, activeVideo = null;
@@ -101,6 +101,7 @@ function applyBackdrop(mode) {
     // Only measured joints follow the backdrop. A material tint would also darken the amber of estimated ones.
     MEASURED.setHex(spec.mode === 'studio-dark' ? 0xe6eef0 : 0x24333c);
     swing.skeleton.show(swing.frame);
+    measuredOverlay(swing);
     swing.skeleton.objects[1].material.color.setHex(spec.mode === 'studio-dark' ? 0x8fa6b0 : 0x3c5563);
     showTraces();
   }
@@ -127,15 +128,16 @@ const stageViews = () => splitViewports($('stage').clientWidth || 1, $('stage').
 
 /** One view, or Player A beside the reference, each framed on its own golfer. */
 function render() {
+  if (deferRender) return;
   const split = splitOn(), { clientWidth: w, clientHeight: h } = $('stage');
   const views = split ? stageViews() : [{ x: 0, y: 0, w, h }];
   viewNames.forEach((label, i) => {
     const subject = i ? ghost : swing;
-    label.hidden = !split && (i===1 || !swing || !mixer.active);
+    label.hidden = i ? !split : !(split || swing && mixer.active);
     if (!label.hidden) {
       const tag = subject?.skeleton.clubLabel ?? 'Markers only';
-      const other = !split && ghost && !soloMix() ? ' / Ref · '+ghost.skeleton.clubLabel : '';
-      const caption = (i ? 'Reference' : 'Player A')+' · '+tag+other;
+      const caption = (i ? 'Reference' : 'Player A')+' · '+tag
+        + (!i && !split && ghost && !soloMix() ? ' · Reference Overlay' : '');
       if (label.textContent!==caption) label.textContent=caption;
     }
     if (!label.hidden) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
@@ -150,7 +152,7 @@ function render() {
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
   views[0].hide = ghost.studio ? [...ghost.skeleton.objects,ghost.studio.object] : ghost.skeleton.objects;
-  views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
+  views[1].hide = [guides, swing.studio.figure, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   if (swing.centers) views[1].hide.push(swing.centers.object);
   renderViews(renderer, h, views, (view) => {
     camera.position.copy(home);
@@ -169,15 +171,18 @@ function createSkeleton(tracks, { parsed = null, overlay = false }) {
   const byItem = new Map(tracks.map((track) => [track.item, track]));
   const club = createClubView(tracks,overlay,tint);
   const bones = SKELETON_PAIRS.filter(([,b])=>b!=='Club').map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
-  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial(tint), tracks.length);
+  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.022, 16, 12), new THREE.MeshBasicMaterial({ ...tint, depthTest: false, depthWrite: false }), tracks.length);
   // Allocated before the first render: r128 compiles instance colors in only when they exist.
   joints.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * tracks.length), 3);
   const position = new THREE.BufferAttribute(new Float32Array(6 * bones.length), 3);
   const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: overlay ? 0xff93ca : 0x8fa6b0, ...tint }));
+  // Transparent reference markers must render after the fitted reference skin.
+  for (const object of [joints, lines, ...club.objects]) object.renderOrder = 2;
   joints.frustumCulled = lines.frustumCulled = false;
   return {
     objects: [joints, lines, ...club.objects],
     show(frame) {
+      joints.visible = lines.visible = true;
       this.clubLabel = club.show(frame);
       let vertex = 0, drawn = 0;
       for (const track of tracks) {
@@ -221,6 +226,7 @@ function showInspector(frame) {
 
 function clearAxes() {
   swing.axes = null;
+  refreshGrip();
   targetArrow.visible = false;
   $('confirmAxes').disabled = $('upAxis').value[1] === $('targetAxis').value[1] || swing.parsed.duplicateColumns;
   $('confirmAxes').textContent = 'Confirm Axes';
@@ -231,6 +237,7 @@ for (const id of ['upAxis', 'targetAxis']) {
 }
 $('confirmAxes').onclick = () => {
   swing.axes = rotateAxes(confirmAxes($('upAxis').value, $('targetAxis').value), swing.rotation);
+  refreshGrip();
   targetArrow.position.copy(orbit.target);
   targetArrow.setDirection(point.fromArray(swing.axes.target));
   targetArrow.visible = true;
@@ -370,13 +377,13 @@ function updateRotation() {
 }
 
 function show(frame) {
-  if (!swing.replay && !mixer.active) coach.show(frame);
+  if (!swing.replay) coach.show(frame);
   swing.frame = frame;
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = frameDescription(railTrackAt(frame), frame);
   if (swing.replay) layerControls.show(frame);
-  else if (!mixer.active) {
+  else {
     showAngle();
     if ($('inspector').open || frame === 0) showInspector(frame);
     const values = swing.metrics(frame);
@@ -385,7 +392,8 @@ function show(frame) {
   }
   const visibleFrame = mixer.active ? mixer.draw(frame) : frame;
   swing.skeleton.show(visibleFrame);
-  swing.studio.show(visibleFrame);
+  $('fitStatus').textContent = swing.studio.show(visibleFrame);
+  measuredOverlay(swing);
   if (swing.centers?.ground.visible) swing.centers.show(trailStart(), frame);
   displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
@@ -419,20 +427,21 @@ function resize() {
 /** On a narrow window an open side panel takes its own space, so the swing stays in view below it. */
 function fitStage() {
   const apart = window.innerWidth <= 720 && $('views').querySelector('details[open]') && !document.body.classList.contains('compact');
-  const below = $('tools').offsetHeight ? $('tools') : $('bar');
+  const below = $('tools').offsetHeight ? $('tools') : mixer.active ? $('workspace') : $('bar');
   // A hidden panel measures zero, so this is the foot of the panels on screen.
   const top = Math.max(...[...$('views').children].map((panel) => panel.getBoundingClientRect().bottom));
   const end = window.innerHeight - below.getBoundingClientRect().top;
   // Side by side on a wide window, both views keep clear of the header, tools and open panels.
   let inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
+  if (window.innerWidth > 720 && !document.body.classList.contains('compact'))
+    inset = Math.ceil($('head').getBoundingClientRect().bottom)+'px 0 '+Math.ceil(end)+'px';
   if (swing?.replay) inset = `${Math.ceil($('layerBanner').getBoundingClientRect().bottom)}px 0 ${Math.ceil(end)}px`;
   if (window.innerWidth > 720 && splitOn() && !document.body.classList.contains('compact')) {
     const box = (element) => element.getBoundingClientRect(), panel = $('views').querySelector('details[open]');
-    const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : 0];
+    const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : Math.max(...[...$('views').querySelectorAll('details')].map(el=>box(el).right))+8];
     inset = sides.map((px) => `${Math.ceil(px)}px`).join(' ');
   }
-  if (document.body.classList.contains('mixing'))
-    inset = Math.ceil($('mixHead').getBoundingClientRect().bottom)+'px 0 '+Math.ceil(innerHeight-$('mixDeck').getBoundingClientRect().top)+'px';
+  if (mixer.active && document.body.classList.contains('compact')) inset='0 0 '+Math.ceil(end)+'px';
   $('stage').style.inset = inset;
 }
 
@@ -519,7 +528,7 @@ function applyFrameRotation(tracks, matrix) {
         positions[i+j] = x*sourcePositions[i]+y*sourcePositions[i+1]+z*sourcePositions[i+2];
       }
     }
-    return {...track, sourcePositions, positions, ...(track.club ? {club:applyFrameRotation(track.club,matrix)} : {})};
+    return {...track, sourcePositions, positions, ...(track.targets ? {targets:applyFrameRotation(track.targets,matrix)} : {}), ...(track.club ? {club:applyFrameRotation(track.club,matrix)} : {})};
   });
 }
 /* frame-end */
@@ -527,6 +536,7 @@ function applyFrameRotation(tracks, matrix) {
 function captureTracks(parsed) {
   const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => fillTrack(buildTrack(parsed, item), parsed.sampleRate));
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
+  tracks[0].targets = fitTracks(parsed);
   const club = tracks.find(t=>t.item==='Club');
   if (club) club.club = digitizedClub(parsed);
   return tracks;
@@ -590,23 +600,29 @@ function load(parsed, source, override, anchors = []) {
   placeFloor(tracks);
   swing.studio = createStudio(THREE, display, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
-  resize(); aim('Home');
-  scene.add(guides);
-  coach.reset(swing, floorGrid.position.z, parsed.captureId && `${parsed.captureId}:${state.up}:${state.target}`);
-  listJoints(); pickTraces(presetItems('Club+Hands', tracks));
-  applyBackdrop(backdropMode);
-  $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
-  $('frame').max = swing.last; $('error').textContent = '';
-  for (const button of $('cameras').children) button.title = swing.view.assumed ? 'Facing assumed: no shoulder sensors' : '';
-  $('summary').textContent = `${source} · ${swing.last + 1} frames · ${computeIntegrity(parsed).malformedRows} incomplete rows`;
-  eventFields.forEach((id, i) => {
-    $(id).max = swing.last;
-    if (!sameRecording) $(id).value = anchors[i] ?? '';
-  });
-  if (!sameRecording) $('axialLead').value = anchors[3] ?? '';
-  updateRotation();
-  resetCenters();
-  drawRail(); show(0);
+  deferRender = true;
+  try {
+    resize(); aim('Home');
+    scene.add(guides);
+    coach.reset(swing, floorGrid.position.z, parsed.captureId && `${parsed.captureId}:${state.up}:${state.target}`);
+    listJoints(); pickTraces(presetItems('Club+Hands', tracks));
+    applyBackdrop(backdropMode);
+    $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
+    $('frame').max = swing.last; $('error').textContent = '';
+    for (const button of $('cameras').children) button.title = swing.view.assumed ? 'Facing assumed: no shoulder sensors' : '';
+    $('summary').textContent = `${source} · ${swing.last + 1} frames · ${computeIntegrity(parsed).malformedRows} incomplete rows`;
+    eventFields.forEach((id, i) => {
+      $(id).max = swing.last;
+      if (!sameRecording) $(id).value = anchors[i] ?? '';
+    });
+    if (!sameRecording) $('axialLead').value = anchors[3] ?? '';
+    updateRotation();
+    resetCenters();
+    drawRail();
+  } finally {
+    deferRender = false;
+  }
+  show(0);
 }
 
 /** Another capture is another player: drop the notes and player details, and cancel any take. */
@@ -660,7 +676,7 @@ function showTraces() {
 function setCompact(on) {
   document.body.classList.toggle('compact', on);
   $('toggle').textContent = on ? 'Controls' : 'Hide controls'; $('toggle').ariaExpanded = String(!on);
-  if (swing) drawRail();
+  if (swing) {fitStage();drawRail();}
 }
 
 /** The demo loses the club briefly and the lead hand for longer. */
@@ -700,16 +716,22 @@ $('eventIndex').value = '3';
 const selectedPin = () => Number($('eventIndex').value);
 const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixed(4)} s` : `${frame} · no clock`;
 
+function measuredOverlay(subject) {
+  if (subject.studio.figure.visible && !$('markers').checked)
+    for (const object of subject.skeleton.objects) object.visible = false;
+}
+$('markers').onchange = () => show(swing.frame);
+
 function displayGhost(frame) {
   if (!ghost || swing.replay) return;
   const mapped = soloMix() ? null : mixer.active && ghost.sync
     ? ghostFrame(swing.sync,ghost.sync,frame) : ghostFrame(swing.pins,ghost.pins,frame);
   for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
   if (ghost.studio) {
-    ghost.studio.object.visible = mapped !== null && splitOn();
+    ghost.studio.object.visible = mapped !== null;
     if (ghost.studio.object.visible) ghost.studio.show(mapped);
   }
-  if (mapped !== null) ghost.skeleton.show(mapped);
+  if (mapped !== null) { ghost.skeleton.show(mapped); measuredOverlay(ghost); }
   $('ghostTime').textContent = mapped === null ? 'Ghost outside P1–P10' : `Ghost · ${nativeStamp(mapped, ghost.rate)}`;
 }
 
@@ -741,6 +763,7 @@ function updateDeltas() {
 }
 
 function focusEvent() {
+  swing.sync=comparisonPins(swing); refreshGrip();
   updatePins();
   seek(swing.pins.frames[selectedPin()]);
 }
@@ -773,19 +796,10 @@ function placeGhost({ raw, pins, rate, parsed, aligned=false, tracks:prepared })
     // Align display centres in overlay. Keep source coordinates and clocks intact.
     for (const object of skeleton.objects) object.position.copy(offset).negate();
     offset.set(0,0,0);
-    const studio = createStudio(THREE,tracks,measuredBox(tracks),floorGrid.position.z);
-    studio.object.position.copy(skeleton.objects[0].position);
-    studio.layers(new Set());
-    for (const child of studio.object.children) {
-      if (child.name==='Floor') child.visible=false;
-      else if (child.material && child.name!=='Head') {
-        child.material.color.setHex(0xb46289);
-        child.material.emissive.setHex(0x291328);
-      }
-    }
-    ghost.studio = studio;
-    scene.add(studio.object);
   }
+  ghost.studio = createStudio(THREE,tracks,measuredBox(tracks),floorGrid.position.z,true);
+  ghost.studio.object.position.copy(skeleton.objects[0].position);
+  scene.add(ghost.studio.object);
   scene.add(...skeleton.objects);
 }
 
@@ -793,12 +807,13 @@ async function openGhost(file) {
   if (!file || !swing.pins) return;
   const request = ++ghostGeneration;
   try {
-    const text = await file.text();
+    const bytes = await file.arrayBuffer();
     if (request !== ghostGeneration) return;
-    const parsed = parseRW3(text, file.name);
+    const parsed = file.name.toLowerCase().endsWith('.c3d') ? parseC3D(bytes) : parseRW3(new TextDecoder().decode(bytes), file.name);
     const pins = eventPins(parsed.rows.length), raw = captureTracks(parsed);
     if (measuredBox(raw).isEmpty()) throw new Error('No measured positions.');
     placeGhost({ raw, pins, rate: parsed.sampleRate, parsed });
+    libraryReference(parsed);
     $('error').textContent = '';
     focusEvent();
   } catch (error) {
@@ -812,9 +827,14 @@ $('primaryPin').oninput = (e) => { swing.pins.set(selectedPin(), Number(e.target
 $('ghostPin').oninput = (e) => { ghost.pins.set(selectedPin(), Number(e.target.value)); focusEvent(); };
 $('addGhost').onclick = () => $('ghostFile').click();
 $('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
-$('clearGhost').onclick = () => { removeGhost(); updatePins(); fitStage(); resize(); };
+$('clearGhost').onclick = () => { $('layout').value='solo'; removeGhost(); updatePins(); fitStage(); resize(); };
 $('reference17937').onclick = () => openGhost(new File([syntheticReferenceRW3()], 'synthetic-reference.rw3'));
-$('split').onchange = () => { fitStage(); resize(); show(swing.frame); };
+$('split').onchange = () => {
+  $('layout').value=$('split').checked?'split':'overlay';
+  deferRender = true;
+  try { fitStage(); resize(); } finally { deferRender = false; }
+  show(swing.frame);
+};
 $('deltaOn').onchange = updateDeltas;
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
@@ -853,11 +873,17 @@ $('gap').onclick = () => { const gap = nextGap(swing.gaps, swing.frame); if (gap
 $('joint').onchange = () => { drawRail(); show(swing.frame); };
 $('play').onclick = () => {
   if (timer) return stop();
-  let previous = performance.now(), cursor = swing.frame === swing.last ? 0 : swing.frame;
+  const step = createPlaybackStep({
+    startTime: performance.now(),
+    startFrame: swing.frame,
+    lastFrame: swing.last,
+    sampleRate: swing.playbackRate,
+    speed: Number($('rate').value),
+    onFrame: show,
+    onEnd: () => seek(swing.last),
+  });
   const tick = (now) => {
-    cursor += Math.max(0, now - previous) * swing.playbackRate * Number($('rate').value) / 1000; previous = now;
-    if (cursor >= swing.last) return seek(swing.last);
-    show(Math.floor(cursor)); timer = requestAnimationFrame(tick);
+    if (step(now)) timer = requestAnimationFrame(tick);
   };
   $('play').textContent = 'Pause'; timer = requestAnimationFrame(tick);
 };
@@ -893,7 +919,7 @@ $('address').addEventListener('input', resetCenters);
 for (const id of [...eventFields, 'axialLead']) $(id).oninput = updateRotation;
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'export', 'drawer', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
+for (const id of ['head', 'error', 'delivery', 'inspector', 'events', 'metrics', 'rotation', 'export', 'drawer', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 /* Export (#17943): PNG snapshot, browser video recording, player report. */
 const exportStatus = (text) => { $('exportStatus').textContent = text; };
@@ -1059,7 +1085,7 @@ $('reportExport').onclick = () => {
   const original = swing.frame, pinIndexes = [0, 3, 5, 6];
   const snapshots = swing.pins ? pinIndexes.map((pin, i) => {
     const frame = swing.pins.frames[pin], label = `${REPORT_SNAPSHOT_EVENTS[i]}${guideMark(pin)}`;
-    show(frame); render();
+    show(frame);
     return { label, frame, imageDataUrl: snapshotCanvas(frameCaption(frame, label), 640).toDataURL('image/png') };
   }) : [];
   const metricFrame = swing.pins ? swing.pins.frames[6] : original;
@@ -1091,10 +1117,19 @@ $('reportExport').onclick = () => {
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
 if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
-let libraryUpload;
+let libraryUpload,libraryReference;
 const mixer = setupMixer();
 const layerControls = setupLayerControls();
 panels.observe($('layerBanner'));
+panels.observe($('workspace'));
+setupGrip();
 $('demo').click();
 setupCohort($, stop);
 setupLibrary();
+fitStage(); resize();
+requestAnimationFrame(()=>{
+  // A submitted WebGL frame can still be pending on a cold GPU or software renderer.
+  const gl=renderer.getContext();
+  gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
+  requestAnimationFrame(()=>$('startup').remove());
+});

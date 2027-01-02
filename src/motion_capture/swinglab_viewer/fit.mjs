@@ -1,5 +1,8 @@
-const [raw,pin,limits,closure,layers,faceAxis]=assets, fk=await loadKinematics(raw,pin);
-const V=THREE.Vector3, M=THREE.Matrix4, scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(36,1,.1,50);
+const [raw,pin,limits,closure,layers,faceAxis]=assets, nativeFK=await loadKinematics(raw,pin);
+const gripRig=createGripRig(THREE,JSON.parse(raw),nativeFK);
+let activeGrip=defaultGrip();
+const fk=pose=>gripRig.evaluate(pose,activeGrip);
+const V=THREE.Vector3, M=THREE.Matrix4;
 const jointNames=JSON.parse(raw).bodies.flatMap(b=>b.joints.map(j=>j.name));
 const weld=closure.map(c=>[c.body,placement(c)]);
 const initial={TranslationInputZ:.88,HipInputY:.3,lumbar_flexion:.12,thoracic_flexion:.15,LSInputY:.95,RSInputY:.95,
@@ -15,10 +18,9 @@ function normalizer(frames){
   const z=new V();z[up]=Math.sign(vertical[up]);
   const x=vec(f.talus_l).sub(vec(f.talus_r)).cross(z).normalize(),y=z.clone().cross(x);
   if(!x.length()||vertical.length()<.3)throw Error('Invalid stance');
-  return p=>{
-    const d=vec(p).sub(base);
-    return [x.dot(d),y.dot(d),z.dot(d)+.085];
-  };
+  const toDisplay=new M().makeBasis(x,y,z).setPosition(base.addScaledVector(z,-.085));
+  const inverse=toDisplay.clone().invert();
+  return {toDisplay, normalize:p=>vec(p).applyMatrix4(inverse).toArray()};
 }
 
 // Damped least squares. Solve the positive definite normal equations in place.
@@ -41,7 +43,7 @@ function step(jac,r,prior){
   }
   return delta;
 }
-function fitFrame(frame,normalize,previous,iterations,club){
+function fitFrame(frame,normalize,previous,iterations,club,faceTarget=null){
   const {cornerA,cornerB,cornerC,...landmarks}=frame;
   let normal;
   if(cornerA&&cornerB&&cornerC){
@@ -49,6 +51,7 @@ function fitFrame(frame,normalize,previous,iterations,club){
     normal=b.sub(a).cross(c.sub(a)).normalize();
     if(!normal.length())normal=null;
   }
+  if(faceTarget)normal=faceTarget;
   const targets=Object.entries(landmarks).map(([key,p])=>[key,normalize(p)]);
   const pose={...previous};
   function errors(weighted){
@@ -60,9 +63,13 @@ function fitFrame(frame,normalize,previous,iterations,club){
     if(weighted){
       if(normal){
         const n=vec(faceAxis).transformDirection(new M().fromArray(frames.Clubhead));
-        r.push(...n.cross(normal).multiplyScalar(.18).toArray());
+        r.push(...(faceTarget?n.sub(normal):n.cross(normal)).multiplyScalar(.18).toArray());
       }
-      const [a,b]=weld.map(([name,t])=>new M().fromArray(bodies[name]).multiply(t).elements);
+      const [a,b]=weld.map(([name,t],i)=>{
+        const m=new M().fromArray(bodies[name]);
+        if(i===1)m.multiply(gripRig.spin(-activeGrip.trail-activeGrip.club));
+        return m.multiply(t).elements;
+      });
       for(const i of [12,13,14,0,1,2,4,5,6,8,9,10])r.push((i>=12?8:.35)*(a[i]-b[i]));
     }
     return r;
@@ -101,4 +108,20 @@ function fitFrame(frame,normalize,previous,iterations,club){
   const rms=targets.length?Math.round(1000*Math.hypot(...errors(false))/Math.sqrt(targets.length))+' mm RMS':'Gap · pose held';
   const source=!club?'No club data':normal?'Club fitted · face plane fitted':frame.Clubhead?'Club fitted · face inferred':'Club inferred';
   return {pose,club,label:rms+' · '+source+' · Joint centers inferred'};
+}
+
+/** Re-solve from the neutral fit, never accumulate edits into measured landmarks. */
+function fitGripFrame(frame,normalize,previous,iterations,club,settings){
+  settings=validateGrip(settings);
+  activeGrip=defaultGrip();
+  const neutral=fitFrame(frame,normalize,previous,iterations,club);
+  if(!club || !['lead','trail','club'].some(k=>settings[k]))return {...neutral,neutralPose:neutral.pose};
+  const world=fk(neutral.pose);
+  const target=vec(faceAxis).transformDirection(new M().fromArray(world.frames.Clubhead));
+  target.applyAxisAngle(vec(gripRig.shaftDirection(world)),settings.club*Math.PI/180);
+  activeGrip=settings;
+  try{
+    const fit=fitFrame(frame,normalize,neutral.pose,24,club,target);
+    return {...fit,neutralPose:neutral.pose,label:fit.label+' · Face adjusted by user · Wrists/forearms adjusted (IK, unmeasured)'};
+  }finally{activeGrip=defaultGrip();}
 }

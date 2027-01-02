@@ -56,7 +56,7 @@ function setupLibrary() {
     }
     if (!preserve) $('split').checked = mode.value==='split' && Boolean(ghost);
     $('libraryStatus').textContent = [...warnings,
-      !swing.pins ? 'Comparison needs ten frames.' : !other ? 'Open another swing to compare.' : (swing.sync!==swing.pins ? 'Estimated top & impact' : 'P1–P10 pins')+' · adjust in Analysis'].join(' · ');
+      !swing.pins ? 'Comparison needs ten frames.' : !other ? 'Open another swing to compare.' : (swing.sync!==swing.pins ? 'Estimated top & impact' : 'P1–P10 pins')+' · edit via Event pins'].join(' · ');
     updatePins(); fitStage(); resize(); seek(swing.frame);
   }
   function select(index) {
@@ -65,9 +65,9 @@ function setupLibrary() {
     load(item.parsed,item.label);
     main.value = String(index);
     swing.pins = item.pins;
-    mixer.enter(); compare(); aim($('mixCamera').value);
+    setCompact(innerWidth<=720); mixer.enter(); compare(); refreshGrip(); aim($('mixCamera').value);
   }
-  $('openSwing').onclick = ()=>$('file').click();
+
   main.onchange = ()=>select(Number(main.value));
   ref.onchange = ()=>{ if(mode.value==='solo') mode.value='overlay'; compare(); };
   mode.onchange = ()=>compare();
@@ -92,24 +92,33 @@ function setupLibrary() {
     } catch {warnings.push('Local library unavailable');}
   }
   if (!entries.length) {
-    add(demoCapture(),'Synthetic swing');
+    add(swing.parsed,'Synthetic swing');
     add(parseRW3(demoClubRW3(syntheticReferenceRW3())),'Synthetic reference');
   }
   function include(parsed) {
-    const index = entries.findIndex(e=>e.parsed===parsed);
+    const index = entries.findIndex(e=>e.parsed===parsed || (parsed.captureId==='swinglab-demo-v1'&&e.parsed.captureId===parsed.captureId));
     return index<0 ? add(parsed,'Swing '+(entries.length+1)) : index;
   }
   $('mix').disabled = false;
   libraryUpload = parsed => select(include(parsed));
+  libraryReference = parsed=>{
+    const index=include(parsed);
+    entries[index].pins=ghost.pins;
+    ref.value=String(index);
+    mode.value=$('split').checked?'split':'overlay';
+    ref.disabled=mode.disabled=false;
+  };
   $('mix').onclick = ()=>{
+    if(mixer.active)return mixer.leave();
+    setCompact(innerWidth<=720);
     const index = include(swing.parsed);
     entries[index].pins = swing.pins;
     main.value = String(index);
     // Analysis owns axes, anchors, pins and any manually opened ghost.
-    mode.value = !ghost?.aligned ? 'solo' : $('split').checked ? 'split' : 'overlay';
+    mode.value = !ghost ? 'solo' : $('split').checked ? 'split' : 'overlay';
     mixer.enter();
     compare(true);
-    aim($('mixCamera').value);
+    refreshGrip();
   };
   if (location.hash==='#library' && generation===initialGeneration) select(0);
 }

@@ -1,0 +1,49 @@
+/** Synthetic native admission; optional engine dependencies remain optional. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {runInNewContext} from 'node:vm';
+import {createGripRig,defaultGrip,validateGrip} from '../../../src/motion_capture/swinglab_viewer/grip.mjs';
+const gripSource=name=>readFileSync(new URL('../../../src/motion_capture/swinglab_viewer/'+name,import.meta.url),'utf8');
+
+test('native wrists and forearms re-solve within bounds and reset deterministically',async t=>{
+  let assets;
+  if(process.env.SWINGLAB_GRIP_ASSETS) assets=JSON.parse(readFileSync(process.env.SWINGLAB_GRIP_ASSETS,'utf8'));
+  else {
+    const cwd=fileURLToPath(new URL('../../../',import.meta.url)), python=process.env.PYTHON||'python3';
+    const probe=spawnSync(python,['-c','import mujoco, numpy, scipy, pyproj'],{cwd,encoding:'utf8',windowsHide:true});
+    if(probe.status!==0){t.skip('Optional native scientific dependencies are unavailable');return;}
+    const dir=mkdtempSync(join(tmpdir(),'swinglab-grip-')), html=join(dir,'native.html');
+    try {
+      const build=spawnSync(python,['-m','src.motion_capture.swinglab_viewer.canonical',html],{cwd,encoding:'utf8',windowsHide:true});
+      assert.equal(build.status,0,build.stderr);
+      assets=JSON.parse(readFileSync(html,'utf8').split('const assets=')[1].split(';\n')[0]);
+    } finally {rmSync(dir,{recursive:true,force:true});}
+  }
+  const ctx={};
+  runInNewContext(readFileSync(new URL('../../../src/apps/putting_studio/vendor/three.min.js',import.meta.url),'utf8'),ctx);
+  const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+  const model=await new AsyncFunction('assets','THREE','createGripRig','defaultGrip','validateGrip','mean',
+    gripSource('kinematics.mjs').replaceAll('export ','')+gripSource('fit.mjs')+';return {fitGripFrame,gripRig,seed,limits};'
+  )(assets,ctx.THREE,createGripRig,defaultGrip,validateGrip,(a,b)=>a.map((v,i)=>(v+b[i])/2));
+  const marker={Hip:[0,0,.86],Head:[.26,0,1.5],LW:[.43,.045,.87],RW:[.46,-.04,.82],
+    tibia_l:[.16,.19,.47],tibia_r:[.16,-.19,.47],talus_l:[.07,.24,.09],talus_r:[.07,-.24,.09],Clubhead:[1.12,0,.06]};
+  const copy=JSON.stringify(marker), neutral=model.fitGripFrame(marker,p=>p,model.seed,40,true,defaultGrip());
+  const settings={...defaultGrip(),lead:15,trail:-15,club:20};
+  const changed=model.fitGripFrame(marker,p=>p,model.seed,40,true,settings);
+  assert.equal(JSON.stringify(marker),copy);
+  for(const side of ['L','R']) assert.ok(['FInput','WInputX','WInputY'].some(s=>Math.abs(changed.pose[side+s]-neutral.pose[side+s])>1e-3));
+  for(const [k,[lo,hi]] of Object.entries(model.limits)) if(k in changed.pose) {
+    assert.ok(changed.pose[k]>=lo*Math.PI/180-1e-9,k+' lower');
+    assert.ok(changed.pose[k]<=hi*Math.PI/180+1e-9,k+' upper');
+  }
+  const oldWorld=model.gripRig.evaluate(neutral.pose,defaultGrip()), newWorld=model.gripRig.evaluate(changed.pose,settings);
+  const face=w=>new ctx.THREE.Vector3(...assets[5]).transformDirection(new ctx.THREE.Matrix4().fromArray(w.frames.Clubhead));
+  assert.ok(face(oldWorld).angleTo(face(newWorld))*180/Math.PI>10,'club rotation changes the fitted face');
+  assert.match(changed.label,/adjusted by user/);
+  assert.deepEqual(model.fitGripFrame(marker,p=>p,model.seed,40,true,defaultGrip()).pose,neutral.pose);
+});

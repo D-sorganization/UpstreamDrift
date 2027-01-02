@@ -67,15 +67,19 @@ export async function loadKinematics(raw, expectedHash) {
     return { name, body: site.body, local: placement(site) };
   });
 
-  return (pose) => {
+  return (pose, offsets = {}) => {
     if (!pose || Object.keys(pose).length !== names.size) throw new Error('Incomplete pose');
     for (const name of names) {
       if (!Object.hasOwn(pose, name) || !Number.isFinite(pose[name])) throw new Error('Invalid pose coordinate');
+    }
+    for (const [name, offset] of Object.entries(offsets)) {
+      requireGeometry(bodyNames.has(name) && offset?.isMatrix4 && offset.elements.every(Number.isFinite));
     }
     const world = [new THREE.Matrix4()], bodies = Object.create(null), frames = Object.create(null);
     for (const node of tree) {
       const transform = world[node.parent].clone().multiply(node.local);
       for (const apply of node.apply) apply(transform, pose);
+      if (offsets[node.name]) transform.multiply(offsets[node.name]);
       world.push(transform);
       bodies[node.name] = transform.toArray();
     }
