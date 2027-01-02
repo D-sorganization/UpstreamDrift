@@ -278,6 +278,30 @@ def _encode(stream: RW3Trajectory) -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
+def _digitize(raw: bytes) -> dict[str, Array]:
+    md, _, scale, sections, _, names, _ = _parse_table(raw)
+    result = {}
+    for name, line in zip(names, sections["[digitize points]"], strict=True):
+        cells = line.removesuffix("\t").split("\t")
+        values = _numbers("\t".join(cells), len(cells))
+        # (digitized position, sensor-local offset) per landmark.
+        result[name] = values.reshape(-1, 2, 3)[:, 1] * scale
+    return result
+
+
+def load_digitize_points(path: Path) -> dict[str, Array]:
+    """Sensor-local landmark offsets in metres, ``(points, 3)`` per segment.
+
+    Each digitize row holds (digitized position, sensor-local offset) triplet
+    pairs in the file's point order. Names and anatomical sides are not stored.
+    Raises ``UnverifiedRW3SchemaError`` if the block is absent or malformed.
+    """
+    try:
+        return _digitize(path.read_bytes())
+    except (ValueError, KeyError, AdapterContractError):
+        raise UnverifiedRW3SchemaError("RW3 digitize points are unverified") from None
+
+
 @register_adapter
 class RW3Adapter(MocapSourceAdapter):
     """Read validated nine-channel segments without inferring anatomical axes."""

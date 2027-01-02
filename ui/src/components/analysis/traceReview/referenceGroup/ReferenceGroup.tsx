@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
-import type { Clip } from '../traceSamples';
+import { title, type Clip } from '../traceSamples';
 import { distribution, importGolfer, reading, suffix, type Golfer } from './distribution';
 import { EventStrip } from './EventStrip';
 
-const title = (key: string) =>
-  key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 
 function Study({ player }: { player: Clip }) {
   const events = [...player.events.keys()];

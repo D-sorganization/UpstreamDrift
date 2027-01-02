@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 
 from src.shared.python.logging_pkg.logging_config import get_logger
-from src.shared.python.physics.rust_kernel import kernel_is_usable
+from src.shared.python.physics.rust_kernel import INSTALL_STEP, kernel_is_usable
 from src.shared.python.physics.ball_properties import (
     MAX_LIFT_COEFFICIENT,
     PENNER_LIFT_EXPONENT,
@@ -69,7 +69,8 @@ except ImportError:
     _rust = None  # type: ignore[assignment]
     logger.info(
         "upstream_physics not installed — using pure-Python aerodynamics. "
-        "Install with `maturin develop -m rust_core/upstream-physics`."
+        "To install, %s",
+        INSTALL_STEP,
     )
 
 

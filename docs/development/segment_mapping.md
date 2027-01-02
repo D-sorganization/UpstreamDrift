@@ -26,6 +26,27 @@ Both variants are provisional. No per-person validation is implied.
 The population builder (issue 18523) supplies the segment records. The caller
 adds the head tilt, landmarks and totals.
 
+## Golfer Spec Caller
+
+`body_segment_parameters.golfer_inertia.with_mapped_inertia(spec)` builds the
+document from a golfer spec and applies the `prior` variant, so the non-club
+solid masses sum to `subject.mass_kg`. The current golfer model does not use it
+yet (issue 18594).
+
+Inputs come from the spec, in SI. Stature and mass come from `subject`. For
+each foot, the ankle span is the length of the talus-to-calcaneus joint offset,
+heel-to-ankle is its posterior component and heel-to-MTP is the toe joint's
+forward offset, taking the calcaneus origin as the heel.
+
+Assumptions: the head axis is vertical (tilt 0, not measured). Segment lengths
+for inertia are the de Leva table rows scaled by stature, not the model's link
+lengths (`arm_scale`, `trunk_scale`). Both limit interpretation.
+
+Making this the model default is open. Applied inside
+`with_current_golfer_model` it replaces the player frame priors and the
+shoulder-girdle mass rule, and the inertia view mass ledger reports the new
+masses as untraced. The M1 reduction evidence also changes (issue 18525).
+
 ## Section Integration
 
 Supply `profile` with SI length, density and ordered rows of axial fraction,

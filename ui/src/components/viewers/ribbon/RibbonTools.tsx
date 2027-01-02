@@ -3,9 +3,15 @@ import { Select } from "../../ui/Select";
 import { COLORS, MAX_STEPS } from "./range";
 import type { useRibbon } from "./useRibbon";
 
-export function RibbonTools({ data, ribbon, options, update }: ReturnType<typeof useRibbon>) {
+interface Props extends ReturnType<typeof useRibbon> {
+  grid: boolean;
+  focus: (name: string) => void;
+  toggleGrid: () => void;
+}
+
+export function RibbonTools({ data, ribbon, options, update, grid, toggleGrid, focus }: Props) {
   if (data.joints.length < 2 || data.frames.length < 2) return null;
-  const { a, b, history, open, grid, every, fill } = options;
+  const { a, b, history, open, every, fill } = options;
   function elapsed(steps: number) {
     return Number(((steps * 1000) / data.frame_rate_hz).toFixed(2));
   }
@@ -74,13 +80,21 @@ export function RibbonTools({ data, ribbon, options, update }: ReturnType<typeof
               </Select>
             </label>
             <label className="flex min-h-11 items-center gap-2">
-              <input type="checkbox" checked={grid} onChange={() => update({ grid: !grid })} />
+              <input type="checkbox" checked={grid} onChange={toggleGrid} />
               Show Floor Grid
             </label>
             <label className="flex min-h-11 items-center gap-2">
               <input type="checkbox" checked={fill} onChange={() => update({ fill: !fill })} />
               Fill Ribbon
             </label>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => focus(data.joints[a].name)}>
+              Focus First Marker
+            </Button>
+            <Button variant="secondary" onClick={() => focus(data.joints[b].name)}>
+              Focus Second Marker
+            </Button>
           </div>
           <p className="tabular-nums">
             {range.first === range.last

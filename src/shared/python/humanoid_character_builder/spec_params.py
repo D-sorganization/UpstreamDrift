@@ -2,18 +2,20 @@
 
 ``BodyParameters`` drives the mesh/URDF generators; engines consume the
 ``full-body-v1`` document. This module is the bridge: a small, validated
-parameter set (stature, mass, three proportion scales, club, grip roll) that
-compiles through the one shared builder
+parameter set (stature, mass, three proportion scales, club, grip roll,
+handedness) that compiles through the one shared builder
 (``motion_matching.execution.spec_builder.compose_anthropometric_document``,
 De Leva tables in ``anthropometry``) so the character builder never keeps a
 second anthropometric table.
 
 Contract:
   * Preconditions: every value finite and inside the documented ranges;
-    ``club`` is a known club id.
+    ``club`` is a known club id; ``handedness`` is ``"right"`` or ``"left"``.
   * Postconditions: the compiled document passed ``validate_full_body_spec``;
     ``serialize_spec`` output is byte-identical for equal parameters;
-    ``params_from_spec(compile_full_body_spec(p)) == p``.
+    ``params_from_spec(compile_full_body_spec(p)) == p``, for both hands. A
+    left-handed spec is the exact sagittal mirror of the right-handed one
+    (``mirrored_spec``, #15682).
 
 Limits: the lower limbs and De Leva table are the male Rajagopal/De Leva
 references; stature and mass scale them, proportion scales reshape trunk,
@@ -32,6 +34,12 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from src.shared.python.core.handedness import (
+    DEFAULT_HANDEDNESS,
+    Handedness,
+    subject_handedness,
+    validate_handedness,
+)
 from src.shared.python.humanoid_character_builder.core.body_parameters import (
     BodyParameters,
 )
@@ -39,6 +47,9 @@ from src.shared.python.motion_matching.club_models import CLUBS
 from src.shared.python.motion_matching.execution import assets
 from src.shared.python.motion_matching.execution.spec_builder import (
     compose_anthropometric_document,
+)
+from src.shared.python.motion_matching.mirrored_spec import (
+    mirror_spec_to_left_handed,
 )
 
 __all__ = [
@@ -71,6 +82,7 @@ class SpecCharacterParameters:
     shoulder_scale: float = 1.0
     club: str = "driver"
     grip_roll_deg: float = 0.0
+    handedness: Handedness = DEFAULT_HANDEDNESS
 
     def __post_init__(self) -> None:
         for name, (low, high) in PARAMETER_RANGES.items():
@@ -82,6 +94,7 @@ class SpecCharacterParameters:
             object.__setattr__(self, name, float(value))
         if self.club not in CLUBS:
             raise ValueError(f"club must be one of {sorted(CLUBS)}: {self.club!r}")
+        validate_handedness(self.handedness)
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable mapping."""
@@ -119,7 +132,8 @@ def compile_full_body_spec(
 
     Reference inputs resolve through ``execution.assets`` (explicit path,
     environment variable, then repository checkout); a missing asset raises
-    ``FileNotFoundError``.
+    ``FileNotFoundError``. ``handedness="left"`` mirrors the right-handed
+    document through the sagittal plane; a right-handed one is unchanged.
     """
     if not isinstance(params, SpecCharacterParameters):
         raise TypeError("params must be SpecCharacterParameters")
@@ -136,6 +150,8 @@ def compile_full_body_spec(
         grip_roll_deg=params.grip_roll_deg,
         match_subject_mass=True,
     )
+    if params.handedness == "left":
+        return mirror_spec_to_left_handed(built.document)
     return built.document
 
 
@@ -145,7 +161,11 @@ def serialize_spec(document: Mapping[str, Any]) -> str:
 
 
 def params_from_spec(document: Mapping[str, Any]) -> SpecCharacterParameters:
-    """Recover the parameters a spec was compiled from (``subject`` + club)."""
+    """Recover the parameters a spec was compiled from (``subject`` + club).
+
+    A spec without ``subject.handedness`` is right-handed
+    (:func:`subject_handedness`); an unknown declared side is a ``ValueError``.
+    """
     subject = document.get("subject")
     if not isinstance(subject, Mapping):
         raise ValueError("document has no subject block; not a character spec")
@@ -160,6 +180,7 @@ def params_from_spec(document: Mapping[str, Any]) -> SpecCharacterParameters:
             shoulder_scale=subject["shoulder_scale"],
             grip_roll_deg=subject["grip_roll_deg"],
             club=club_name or "driver",
+            handedness=subject_handedness(document),
         )
     except KeyError as exc:
         raise ValueError(f"subject block missing {exc}") from exc

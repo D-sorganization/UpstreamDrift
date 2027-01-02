@@ -103,7 +103,8 @@ def test_check_import_rejects_non_string() -> None:
 
 
 def _stub_vendor_checks(monkeypatch: pytest.MonkeyPatch, *, present: bool) -> None:
-    """Keep ``main`` hermetic: the vendor checks are unit-tested separately."""
+    """Keep ``main`` hermetic: vendor and kernel checks are tested separately."""
+    monkeypatch.setattr(mod, "check_physics_kernel", lambda **_: (True, "kernel"))
     monkeypatch.setattr(mod, "check_vendor_tools", lambda: (present, "vendor"))
     monkeypatch.setattr(
         mod, "check_shared_alias_roots", lambda: [("theme", True, "ok")]
