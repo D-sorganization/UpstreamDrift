@@ -47,7 +47,10 @@ def build(
 
 def verify(root: Path) -> sc.ShowcaseManifest:
     return sc.verify_showcase_manifest(
-        root / "pkg/showcase_manifest.json", output_dir=root / "pkg", root_dir=root
+        root / "pkg/showcase_manifest.json",
+        canonical_ids=IDS,
+        output_dir=root / "pkg",
+        root_dir=root,
     )
 
 

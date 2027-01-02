@@ -115,6 +115,19 @@ def _unique(values: Iterable[str]) -> tuple[str, ...]:
     return items
 
 
+def _declared_ids(
+    canonical_ids: Iterable[str], comparison_ids: Iterable[str]
+) -> tuple[frozenset[str], frozenset[str]]:
+    """Return the mandatory ids and every declared id, with no overlap."""
+    nine = _unique(canonical_ids)
+    if len(nine) != CANONICAL_PRESET_COUNT:
+        raise PresetSetError("Expected nine canonical ids")
+    if isinstance(comparison_ids, str):
+        raise PresetSetError("Expected a collection")
+    declared = _unique((*nine, *comparison_ids))
+    return frozenset(nine), frozenset(declared)
+
+
 def validate_preset_set(
     presets: Iterable[PresetEntry],
     *,
@@ -122,14 +135,9 @@ def validate_preset_set(
     comparison_ids: Iterable[str] = (),
 ) -> tuple[PresetEntry, ...]:
     """Require each canonical and declared comparison preset exactly once."""
-    ids = _unique(canonical_ids)
-    extra = tuple(comparison_ids)
-    expected = set(_unique((*ids, *extra)))
+    _, expected = _declared_ids(canonical_ids, comparison_ids)
     entries = tuple(presets)
-    if (
-        len(ids) != CANONICAL_PRESET_COUNT
-        or set(_unique(p.preset_id for p in entries)) != expected
-    ):
+    if set(_unique(p.preset_id for p in entries)) != expected:
         raise PresetSetError("Expected the nine canonical presets and comparisons")
     for p in entries:
         _relative(p.preset_relpath)
@@ -167,6 +175,26 @@ def _digest(path: Path) -> str:
 
 
 def verify_showcase_manifest(
+    manifest_path: Path,
+    *,
+    canonical_ids: Iterable[str],
+    comparison_ids: Iterable[str] = (),
+    output_dir: Path,
+    root_dir: Path,
+) -> ShowcaseManifest:
+    """Verify package content against the caller's declared preset ids.
+
+    Postcondition: the manifest covers exactly the nine canonical ids plus the
+    declared comparison ids. Its own list is never taken as the declaration.
+    """
+    _, expected = _declared_ids(canonical_ids, comparison_ids)
+    manifest = _load_manifest(manifest_path, output_dir=output_dir, root_dir=root_dir)
+    if set(manifest.preset_ids) != expected:
+        raise PresetSetError("Manifest does not match the declared presets")
+    return manifest
+
+
+def _load_manifest(
     manifest_path: Path, *, output_dir: Path, root_dir: Path
 ) -> ShowcaseManifest:
     """Recompute the canonical body hash and check every file under the package."""
@@ -181,9 +209,7 @@ def verify_showcase_manifest(
             raise ManifestHashMismatchError("Manifest digest mismatch")
         ids = _unique(body["preset_ids"])
         assets = tuple(RenderedAsset(**row) for row in body["assets"])
-        if len(ids) != CANONICAL_PRESET_COUNT or set(ids) != {
-            _text(a.preset_id) for a in assets
-        }:
+        if set(ids) != {_text(a.preset_id) for a in assets}:
             raise PresetSetError("Asset coverage mismatch")
         _unique(a.rel_path for a in assets)
         for asset in assets:
@@ -220,11 +246,15 @@ def regenerate_showcase_package(
 ) -> ShowcaseManifest:
     """Publish a verified package into a dedicated directory with a single writer.
 
+    An existing package must hold the nine canonical presets and no undeclared
+    comparison, so a refresh may add a comparison but never silently drop one.
+
     Replacing an existing directory needs two renames. Readers may see a brief
     absence during refresh. Restore the previous package on a failed rename.
     """
+    mandatory, declared = _declared_ids(canonical_ids, comparison_ids)
     entries = validate_preset_set(
-        presets, canonical_ids=canonical_ids, comparison_ids=comparison_ids
+        presets, canonical_ids=mandatory, comparison_ids=declared - mandatory
     )
     ids = tuple(p.preset_id for p in entries)
     out = _inside(root_dir.resolve(), output_dir)
@@ -233,7 +263,9 @@ def regenerate_showcase_package(
     if not callable(runner):
         raise ShowcaseRegeneratorError("Expected callable runner")
     if out.exists() and any(out.iterdir()):
-        old = verify_showcase_manifest(out / name, output_dir=out, root_dir=root_dir)
+        old = _load_manifest(out / name, output_dir=out, root_dir=root_dir)
+        if not mandatory <= set(old.preset_ids) <= declared:
+            raise PresetSetError("Existing package does not match the declaration")
         owned = {out / name, *(out / a.rel_path for a in old.assets)}
         if any(p not in owned and not p.is_dir() for p in out.rglob("*")):
             raise ShowcaseRegeneratorError("Unmanaged files in output directory")
@@ -262,7 +294,13 @@ def regenerate_showcase_package(
             stream.write(_encode(body))
             stream.flush()
             os.fsync(stream.fileno())
-        verified = verify_showcase_manifest(target, output_dir=stage, root_dir=root_dir)
+        verified = verify_showcase_manifest(
+            target,
+            canonical_ids=mandatory,
+            comparison_ids=declared - mandatory,
+            output_dir=stage,
+            root_dir=root_dir,
+        )
         backup = stage.with_name(stage.name + ".previous")
         if out.exists():
             os.replace(out, backup)

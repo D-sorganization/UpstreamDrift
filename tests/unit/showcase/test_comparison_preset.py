@@ -141,3 +141,86 @@ def test_showcase_set_accepts_comparisons_but_keeps_the_nine() -> None:
     for bad in ([*nine, extra], [*nine[1:], extra]):
         with pytest.raises(regen.PresetSetError):
             regen.validate_preset_set(bad, canonical_ids=ids)
+
+
+CANONICAL = tuple(f"p{i}" for i in range(9))
+
+
+def _render(preset: regen.PresetEntry, run_id: str, view: str, staging: Path) -> Path:
+    path = staging / f"{preset.preset_id}-{run_id}-{view}.mp4"
+    path.write_bytes(path.name.encode())
+    return path
+
+
+def _publish(root: Path, *comparisons: str) -> regen.ShowcaseManifest:
+    nine = [regen.PresetEntry(i, f"{i}.json", ("r",), ("FO",)) for i in CANONICAL]
+    spec = cp.parse_comparison_spec(_payload())
+    extras = [
+        replace(layout.comparison_entry(spec, f"{name}.json"), preset_id=name)
+        for name in comparisons
+    ]
+    return regen.regenerate_showcase_package(
+        [*nine, *extras],
+        canonical_ids=CANONICAL,
+        comparison_ids=comparisons,
+        output_dir=root / "pkg",
+        root_dir=root,
+        commit_sha="a" * 40,
+        runner=_render,
+    )
+
+
+def _verify(
+    root: Path, canonical: tuple[str, ...], *comparisons: str
+) -> regen.ShowcaseManifest:
+    return regen.verify_showcase_manifest(
+        root / "pkg/showcase_manifest.json",
+        canonical_ids=canonical,
+        comparison_ids=comparisons,
+        output_dir=root / "pkg",
+        root_dir=root,
+    )
+
+
+def test_package_with_a_comparison_publishes_verifies_and_refreshes(
+    tmp_path: Path,
+) -> None:
+    _publish(tmp_path)
+    published = _publish(tmp_path, "compare_planes")
+    assert set(published.preset_ids) == {*CANONICAL, "compare_planes"}
+    assert _verify(tmp_path, CANONICAL, "compare_planes") == published
+    assert _publish(tmp_path, "compare_planes") == published
+
+
+@pytest.mark.parametrize(
+    ("canonical", "comparisons"),
+    [
+        (CANONICAL, ()),  # manifest holds an undeclared id
+        (CANONICAL, ("compare_planes", "compare_absent")),  # declared id missing
+        (CANONICAL, ("compare_other",)),  # a different id is declared
+        ((*CANONICAL[1:], "p9"), ("compare_planes",)),  # canonical id missing
+        (CANONICAL[1:], ("p0", "compare_planes")),  # fewer than nine canonical
+    ],
+)
+def test_verifier_takes_the_declaration_from_the_caller(
+    tmp_path: Path, canonical: tuple[str, ...], comparisons: tuple[str, ...]
+) -> None:
+    _publish(tmp_path, "compare_planes")
+    with pytest.raises(regen.PresetSetError):
+        _verify(tmp_path, canonical, *comparisons)
+
+
+def test_refresh_refuses_to_drop_an_undeclared_comparison(tmp_path: Path) -> None:
+    published = _publish(tmp_path, "compare_planes")
+    with pytest.raises(regen.PresetSetError):
+        _publish(tmp_path)
+    assert _verify(tmp_path, CANONICAL, "compare_planes") == published
+
+
+def test_bare_string_is_not_a_comparison_declaration() -> None:
+    nine = [regen.PresetEntry(i, f"{i}.json", ("r",), ("FO",)) for i in CANONICAL]
+    letter = regen.PresetEntry("z", "z.json", ("r",), ("FO",))
+    with pytest.raises(regen.PresetSetError):
+        regen.validate_preset_set(
+            [*nine, letter], canonical_ids=CANONICAL, comparison_ids="z"
+        )
