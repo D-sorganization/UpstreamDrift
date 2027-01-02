@@ -72,7 +72,7 @@ export function analyzeLayers({ parsed, tracks, rotation, rate, last }) {
     poses.push(pose);
   }
   const label = sensor ? 'RW3 thorax sensor' : 'Thorax estimate · max error ' + (worst*1000).toFixed(1) + ' mm';
-  return {reason:null, poses, estimated:!sensor, label, distal};
+  return {reason:null, poses, estimated:!sensor, label, distal, attachment:new Set(sensor ? [sensor.item] : cluster.map(t=>t.item))};
 }
 
 function requireSequence(source, count) {
@@ -180,12 +180,12 @@ function layerTransform(frame, source, gate) {
 export function recomposeLayers(source, gate, frames) {
   requireSequence(source, frames.length);
   const transforms = frames.map(frame => layerTransform(frame, source, gate));
-  return source.tracks.map(track => {
+  function compose(track) {
     const n = frames.length, positions = new Float32Array(3*n), valid = new Uint8Array(n), status = new Uint8Array(n);
     const distal = gate.distal.has(track.item), segments = [], bridges = [];
     // Count missing samples once, even if many short takes resample the same long interval.
-    const missing = new Uint32Array(track.frames+1);
-    for (let i=0; i<track.frames; i++) missing[i+1] = missing[i] + Number(!track.valid[i]);
+    const missing = n === 1 ? [] : new Uint32Array(track.frames+1);
+    for (let i=0; i<missing.length-1; i++) missing[i+1] = missing[i] + Number(!track.valid[i]);
     let previous = 0;
     for (const [i, move] of transforms.entries()) {
       const sample = distal ? move.d : move.p, a = Math.floor(sample), b = Math.ceil(sample);
@@ -207,15 +207,17 @@ export function recomposeLayers(source, gate, frames) {
         else bridges.push({start:i-1,end:i});
       }
     }
-    return {item:track.item, frames:n, positions, valid, status, segments, bridges, gaps:gapsOf(status)};
-  });
+    return {item:track.item, frames:n, positions, valid, status, segments, bridges, gaps:gapsOf(status),
+      ...(track.club ? {club:track.club.map(compose)} : {})};
+  }
+  return source.tracks.map(compose);
 }
 
 /** Export labelled display positions, never invent joint coordinates or dynamics for a marker replay. */
-export function exportLayerData({gate, tracks, frames, fps}) {
-  return {kinematic_replay:true, notice:LAYER_NOTICE, registration:gate.label ?? gate.reason,
+export function exportLayerData({gate, tracks, frames, fps, hidden, isolation}) {
+  return {kinematic_replay:true, isolation, notice:LAYER_NOTICE, registration:gate.label ?? gate.reason,
     frame:'SwingLab display, Z up', fps, units:{length:'m',time:'s'}, items:tracks.map(t => t.item),
     checks:'Ground, ball, body and marker grip: not checked',
     frames:frames.map((frame,i) => ({...frame, source_status:tracks.map(t => t.status[i]),
-      positions_m:tracks.map(t => t.status[i] <= FRAME_STATUS.INTERPOLATED ? trackPoint(t,i) : null)}))};
+      positions_m:tracks.map(t => !hidden?.has(t.item) && t.status[i] <= FRAME_STATUS.INTERPOLATED ? trackPoint(t,i) : null)}))};
 }

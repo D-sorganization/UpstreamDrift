@@ -166,6 +166,68 @@ def test_enforce_neural_gate_raises_on_rejected() -> None:
         enforce_neural_gate(disp)
 
 
+def _fitted_regressor_checkpoint(tmp_path: Path) -> tuple[Path, str]:
+    """Fit a tiny inverse regressor and return its checkpoint path and source id."""
+    from src.shared.python.motion_matching.inverse.ood_rejection import (
+        fit_inverse_regressor_with_ood,
+    )
+
+    rng = np.random.default_rng(0)
+    kin = rng.normal(size=(8, 4, 2)).astype(np.float32)
+    knots = rng.normal(size=(8, 3, 2)).astype(np.float32)
+    _, rec = fit_inverse_regressor_with_ood(
+        kin, knots, epochs=1, seed=1, output_dir=tmp_path / "ckpt"
+    )
+    assert rec.checkpoint_path is not None
+    return rec.checkpoint_path, f"inverse_regressor:{rec.checkpoint_sha256[:12]}"
+
+
+def _benchmark_preview_argv(ckpt: Path, *extra: str) -> list[str]:
+    """The warm-start arm's own pipeline argv, plus optional extra flags."""
+    from scripts.benchmark_mjx_knot_solvers import CAPTURES, warm_start_solver_args
+
+    flags = warm_start_solver_args("driver", mjx_iterations=60, checkpoint=ckpt)
+    return [*CAPTURES["driver"], *flags, *extra]
+
+
+@pytest.mark.parametrize("no_fallback", [False, True])
+def test_gate_recognises_regressor_checkpoint_on_benchmark_argv(
+    tmp_path: Path, no_fallback: bool
+) -> None:
+    """The gate accepts a loadable regressor checkpoint, with or without fallback."""
+    ckpt, source_id = _fitted_regressor_checkpoint(tmp_path)
+    extra = ("--no-neural-fallback",) if no_fallback else ()
+    args = _parser_args(_benchmark_preview_argv(ckpt, *extra))
+
+    _, disp = prepare_ground_support_neural(args)
+
+    assert disp.status == "neural_accepted" and disp.mode == "preview"
+    assert disp.model_id == source_id
+    assert disp.allow_fallback is not no_fallback
+    block = cli._neural_receipt_from_args(args)
+    assert block["requested_mode"] == "preview"
+    assert block["executed_mode"] == "preview"
+    assert block["disposition_status"] == "neural_accepted"
+    assert block["model_id"] == source_id
+    assert "fallback_reason" not in block and "reason" not in block
+
+
+def test_gate_fails_closed_on_unloadable_regressor_checkpoint(tmp_path: Path) -> None:
+    """An unloadable checkpoint falls back by default and is rejected in strict mode."""
+    bad = tmp_path / "checkpoint_best.json"
+    bad.write_text("not a checkpoint", encoding="utf-8")
+    block = cli._neural_receipt_from_args(_parser_args(_benchmark_preview_argv(bad)))
+    assert block["executed_mode"] == "classical_fallback"
+    assert block["disposition_status"] == "classical_fallback"
+    assert "invalid regressor checkpoint" in block["fallback_reason"]
+    missing = tmp_path / "missing" / "checkpoint_best.json"
+    for unloadable in (bad, missing):
+        strict = _parser_args(_benchmark_preview_argv(unloadable))
+        strict.no_neural_fallback = True
+        with pytest.raises(NeuralRunRejectedError, match="regressor checkpoint"):
+            cli._neural_receipt_from_args(strict)
+
+
 def test_build_ground_support_receipt_includes_neural_block(tmp_path: Path) -> None:
     c3d_file = tmp_path / "dummy.c3d"
     c3d_file.write_bytes(b"dummy c3d content")

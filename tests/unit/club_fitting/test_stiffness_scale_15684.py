@@ -24,6 +24,8 @@ from src.shared.python.club_fitting.__main__ import (  # noqa: E402
     write_outputs,
 )
 from src.shared.python.club_fitting.flex_sweep import (  # noqa: E402
+    DISCLOSURES,
+    EI_PROVENANCE_DEFAULT,
     _row,
     run_flex_sweep,
     stiffness_scale_label,
@@ -106,6 +108,7 @@ def test_write_outputs_keys_every_row_by_label(tmp_path: Path) -> None:
 
 def test_the_report_reads_and_writes_rows_by_label(tmp_path: Path) -> None:
     """A label-keyed sweep must still find each row's trace and its page."""
+    pytest.importorskip("matplotlib")
     rows = [
         {"flex": "Stiff", "label": "Stiff x0.90", "flex_cpm": 258.0,
          "loft_delta_deg": 6.0, "peak_tip_deflection_mm": 120.0}
@@ -117,7 +120,14 @@ def test_the_report_reads_and_writes_rows_by_label(tmp_path: Path) -> None:
     }
     sweep = tmp_path / "flex_sweep.json"
     sweep.write_text(
-        json.dumps({"rows": rows, "traces": traces, "ei_profile_provenance": "x"}),
+        json.dumps(
+            {
+                "rows": rows,
+                "traces": traces,
+                "ei_profile_provenance": EI_PROVENANCE_DEFAULT,
+                "disclosures": DISCLOSURES,
+            }
+        ),
         encoding="utf-8",
     )
     result = sr.load_sweep_result(sweep)
