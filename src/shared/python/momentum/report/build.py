@@ -1,0 +1,113 @@
+"""Run every render step for two swings, then assemble the offline report."""
+
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from .page import write_page
+from .summary import rank
+
+logger = logging.getLogger(__name__)
+
+_PACKAGE = "src.shared.python.momentum"
+_REPO_ROOT = Path(__file__).resolve().parents[5]
+_FOLDERS = ("compare", "subject", "reference")
+STEP_TIMEOUT_S = 4 * 3600
+Runner = Callable[[list[str]], None]
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """Two local dynamics archives and the golfers' heights in metres."""
+
+    subject: Path
+    reference: Path
+    subject_height_m: float
+    reference_height_m: float
+
+    def __post_init__(self) -> None:
+        for path in (self.subject, self.reference):
+            if not path.is_file():
+                raise ValueError(f"input not found: {path}")
+        if not (self.subject_height_m > 0 and self.reference_height_m > 0):
+            raise ValueError("height must be positive")
+
+
+def run_module(args: list[str]) -> None:
+    """Run ``python -m args...`` from the repository root.
+
+    Raises RuntimeError naming the module if it fails or is not installed.
+    """
+    done = subprocess.run(
+        [sys.executable, "-m", *args],
+        cwd=_REPO_ROOT,
+        timeout=STEP_TIMEOUT_S,
+        check=False,
+    )
+    if done.returncode:
+        raise RuntimeError(f"step failed ({done.returncode}): {args[0]}")
+
+
+def _steps(inputs: Inputs, out: Path, clips: Sequence[str]) -> list[list[str]]:
+    subject, reference = str(inputs.subject), str(inputs.reference)
+    comparison = out / "comparison.json"
+    compare = [
+        f"{_PACKAGE}.compare_views.capture",
+        *("--out", str(out / "compare"), "--comparison", str(comparison)),
+        *("--subject-pose", subject, "--reference-pose", reference),
+        *(("--clips", *clips) if clips else ()),
+    ]
+    stills = [
+        [
+            f"{_PACKAGE}.render.capture",
+            *("--out", str(out / role), "--pose", pose),
+            *("--payload", str(out / f"{role}_payload.json")),
+        ]
+        for role, pose in (("subject", subject), ("reference", reference))
+    ]
+    dynamics = [
+        f"{_PACKAGE}.core.dynamics",
+        *(subject, reference, "--out", str(out)),
+        *("--subject-height", str(inputs.subject_height_m)),
+        *("--reference-height", str(inputs.reference_height_m)),
+    ]
+    return [dynamics, compare, *stills]
+
+
+def build(
+    inputs: Inputs,
+    out: Path,
+    *,
+    runner: Runner = run_module,
+    clips: Sequence[str] = (),
+) -> Path:
+    """Render all media, write ``summary.json`` and return ``report.html``.
+
+    Outputs hold private capture results, so ``out`` must not lie inside a git
+    work tree (ValueError).
+    """
+    out = out.resolve()
+    if any((folder / ".git").exists() for folder in (out, *out.parents)):
+        raise ValueError(f"output must be outside any git work tree: {out}")
+    out.mkdir(parents=True, exist_ok=True)
+    dynamics, *renders = _steps(inputs, out, clips)
+    runner(dynamics)
+    wire = json.loads((out / "comparison.json").read_text(encoding="utf-8"))
+    for role in ("subject", "reference"):
+        (out / f"{role}_payload.json").write_text(
+            json.dumps(wire[role]), encoding="utf-8"
+        )
+    for step in renders:
+        logger.info("running %s", step[0])
+        runner(step)
+    rows = rank(wire)
+    (out / "summary.json").write_text(
+        json.dumps([asdict(row) for row in rows], indent=2), encoding="utf-8"
+    )
+    return write_page(out, rows, wire["limits"], _FOLDERS)

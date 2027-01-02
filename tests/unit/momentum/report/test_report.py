@@ -1,0 +1,130 @@
+"""One-command comparison report package (#18507). Synthetic data only."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from src.shared.python.momentum.report import build, summary
+
+pytestmark = pytest.mark.unit
+
+
+def _trace(
+    key: str, score: float | None, delta: list[float | None], *, ok: bool = True
+) -> dict:
+    return {
+        "key": key,
+        "score": score,
+        "difference_normalised": delta,
+        "normalised_unit": "1/s",
+        "determinable": ok,
+        "estimated": True,
+    }
+
+
+def _wire(*traces: dict) -> dict:
+    return {
+        "version": 1,
+        "subject": {"version": 1},
+        "reference": {"version": 1},
+        "events": ["address", "top"],
+        "phase": [0.0, 0.5, 1.0],
+        "traces": list(traces),
+        "limits": ["<synthetic> limit"],
+    }
+
+
+def test_rank_keeps_the_largest_axis_of_each_characteristic() -> None:
+    rows = summary.rank(
+        _wire(
+            _trace("arms.linear_momentum.x", 2.0, [0.0, 0.1, 0.2]),
+            _trace("arms.linear_momentum.y", 5.0, [0.0, -0.4, 0.1]),
+            _trace("club.force.z", 3.0, [0.1, 0.2, 0.9]),
+        )
+    )
+    assert [(r.name, r.quantity, r.axis) for r in rows] == [
+        ("arms", "linear_momentum", "y"),
+        ("club", "force", "z"),
+    ]
+    assert rows[0].cue == "lower"
+    assert rows[0].peak_difference == pytest.approx(-0.4)
+    assert rows[1].event == "top"
+
+
+def test_rank_skips_unscored_and_marks_small_differences() -> None:
+    rows = summary.rank(
+        _wire(
+            _trace("arms.force.x", None, [None, None, None]),
+            _trace("hips.moment.x", 0.5, [None, 0.1, 0.0], ok=False),
+        )
+    )
+    assert len(rows) == 1
+    assert rows[0].cue == "within uncertainty"
+    assert rows[0].determinable is False
+
+
+@pytest.mark.parametrize("wire", [{"version": 2}, {}])
+def test_rank_rejects_unknown_versions(wire: dict) -> None:
+    with pytest.raises(ValueError, match="unsupported comparison"):
+        summary.rank(wire)
+
+
+def _inputs(tmp_path: Path) -> build.Inputs:
+    for name in ("a.npz", "b.npz"):
+        (tmp_path / name).write_bytes(b"synthetic")
+    return build.Inputs(tmp_path / "a.npz", tmp_path / "b.npz", 1.8, 1.7)
+
+
+def test_build_runs_every_step_and_writes_an_offline_report(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    calls: list[list[str]] = []
+
+    def runner(args: list[str]) -> None:
+        calls.append(args)
+        target = Path(args[args.index("--out") + 1])
+        target.mkdir(parents=True, exist_ok=True)
+        if args[0].endswith("core.dynamics"):
+            wire = _wire(_trace("club.force.z", 3.0, [0.1, 0.2, 0.9]))
+            (target / "comparison.json").write_text(json.dumps(wire))
+        else:
+            (target / "view.png").write_bytes(b"png")
+            (target / "view.mp4").write_bytes(b"mp4")
+
+    report = build.build(_inputs(tmp_path), out, runner=runner, clips=("torus",))
+
+    assert [c[0].rsplit("momentum.", 1)[1] for c in calls] == [
+        "core.dynamics",
+        "compare_views.capture",
+        "render.capture",
+        "render.capture",
+    ]
+    assert calls[1][calls[1].index("--clips") + 1] == "torus"
+    page = report.read_text(encoding="utf-8")
+    assert 'src="compare/view.png"' in page
+    assert 'src="subject/view.mp4"' in page
+    assert "&lt;synthetic&gt; limit" in page
+    assert "http" not in page
+    ranked = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert ranked[0]["name"] == "club"
+
+
+def test_build_refuses_output_inside_a_git_work_tree(tmp_path: Path) -> None:
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    with pytest.raises(ValueError, match="git"):
+        build.build(_inputs(tmp_path), tmp_path / "repo" / "out", runner=print)
+
+
+def test_inputs_must_exist_and_have_positive_heights(tmp_path: Path) -> None:
+    good = _inputs(tmp_path)
+    with pytest.raises(ValueError, match="height"):
+        build.Inputs(good.subject, good.reference, 0.0, 1.7)
+    with pytest.raises(ValueError, match="not found"):
+        build.Inputs(tmp_path / "missing.npz", good.reference, 1.8, 1.7)
+
+
+def test_missing_momentum_modules_are_reported(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="no_such_module"):
+        build.run_module(["src.shared.python.momentum.no_such_module"])
