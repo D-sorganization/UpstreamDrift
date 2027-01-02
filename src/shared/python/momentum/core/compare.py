@@ -25,15 +25,24 @@ from . import (
 EVENTS = ("address", "top", "transition", "delivery", "impact", "finish")
 AXES = ("x", "y", "z", "magnitude")
 Series = tuple[float | None, ...]
+# supported numeric ranges: inside them no norm, normalisation or uncertainty
+# overflows or underflows (the score ratio is checked where it is formed)
+MAGNITUDES = (1e-100, 1e100)  # nonzero vector components, floors, |frame time|
+SCALES = (1e-30, 1e30)  # body mass (kg) and height (m)
+MIN_FRAME_STEP_S = 1e-9
 
 
 def _finite(name: str, value: object) -> float:
     """value as a float; booleans, non-numbers, NaN and infinity are rejected."""
     if isinstance(value, bool) or not isinstance(value, Real):
         raise TypeError(f"{name} must be a real number, not {type(value).__name__}")
-    if not isfinite(value):
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} magnitude is too large") from None
+    if not isfinite(number):
         raise ValueError(f"{name} must be finite")
-    return float(value)
+    return number
 
 
 def _positive(name: str, value: object) -> float:
@@ -43,9 +52,53 @@ def _positive(name: str, value: object) -> float:
     return number
 
 
+def _supported(name: str, value: object) -> float:
+    """A finite real that is zero or has a magnitude inside MAGNITUDES."""
+    number = _finite(name, value)
+    low, high = MAGNITUDES
+    if number != 0 and not low <= abs(number) <= high:
+        raise ValueError(f"{name} magnitude must be 0 or within {MAGNITUDES}")
+    return number
+
+
 def _non_negative(name: str, value: object) -> None:
     if _finite(name, value) < 0:
         raise ValueError(f"{name} must not be negative")
+
+
+def _scale(name: str, value: object) -> float:
+    """A body size inside SCALES, held without changing its value.
+
+    Integers stay exact Python ints; other reals must convert to float exactly.
+    """
+    number = _positive(name, value)
+    if not SCALES[0] <= number <= SCALES[1]:
+        raise ValueError(f"{name} must be within {SCALES}")
+    if isinstance(value, Integral):
+        return int(value)
+    if number != value:
+        raise ValueError(f"{name} cannot be held exactly as a float")
+    return number
+
+
+def _native(name: str, value: object) -> object:
+    """value rebuilt from native JSON types, keeping its values.
+
+    NumPy scalars and arrays are converted; NaN, infinity and types with no
+    JSON form are rejected, naming the offending field.
+    """
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, dict):
+        return {k: _native(f"{name}.{k}", v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        items = [_native(f"{name}[{i}]", v) for i, v in enumerate(value)]
+        return tuple(items) if isinstance(value, tuple) else items
+    if isinstance(value, (np.ndarray, np.bool_)):
+        return _native(name, value.tolist())
+    if isinstance(value, Integral):
+        return int(value)
+    return _finite(name, value)
 
 
 @dataclass(frozen=True)
@@ -55,9 +108,9 @@ class BodyScale:
     estimated: bool
 
     def __post_init__(self) -> None:
-        # native floats keep the wire form strict JSON for NumPy inputs
+        # native numbers keep the wire form strict JSON for NumPy inputs
         for name in ("mass_kg", "height_m"):
-            object.__setattr__(self, name, _positive(name, getattr(self, name)))
+            object.__setattr__(self, name, _scale(name, getattr(self, name)))
 
 
 @dataclass(frozen=True)
@@ -82,8 +135,9 @@ class Swing:
             raise ValueError(f"events must be increasing times for {EVENTS}")
         _non_negative("timing_sigma_s", self.timing_sigma_s)
         for name, (force, moment) in self.floors.items():
-            _non_negative(f"floors[{name!r}] force", force)
-            _non_negative(f"floors[{name!r}] moment", moment)
+            for label, value in (("force", force), ("moment", moment)):
+                _non_negative(f"floors[{name!r}] {label}", value)
+                _supported(f"floors[{name!r}] {label}", value)
 
     @property
     def frame_count(self) -> int:
@@ -98,7 +152,7 @@ class Swing:
     def floor(self, interface: str, quantity: str) -> float:
         """Model error floor of a load quantity; zero when none is supplied."""
         force, moment = self.floors.get(interface, (0.0, 0.0))
-        return {"force": force, "moment": moment}.get(quantity, 0.0)
+        return float({"force": force, "moment": moment}.get(quantity, 0.0))
 
     def loads(self, interface: str) -> list[Interface]:
         """The interface's load in every frame that reports it."""
@@ -158,7 +212,7 @@ _UNITS = {
 
 
 def _divisor(quantity: str, scale: BodyScale) -> float:
-    mass, height = scale.mass_kg, scale.height_m
+    mass, height = float(scale.mass_kg), float(scale.height_m)
     return {
         "angular_momentum": mass * height**2,
         "linear_momentum": mass * height,
@@ -180,7 +234,8 @@ def _checked_vector(name: str, value: object) -> tuple[float, float, float]:
         raise ValueError(f"{name} must have 3 components")
     axes = ("x", "y", "z")
     checked = [
-        _finite(f"{name}[{axis}]", item) for axis, item in zip(axes, items, strict=True)
+        _supported(f"{name}[{axis}]", item)
+        for axis, item in zip(axes, items, strict=True)
     ]
     return checked[0], checked[1], checked[2]
 
@@ -191,8 +246,14 @@ def _source_times(swing: Swing) -> tuple[float, ...]:
     if len(frames) < 2:
         raise ValueError("frames must contain strictly increasing times")
     times = tuple(_finite(f"frames[{i}].time", f.time) for i, f in enumerate(frames))
-    if any(b <= a for a, b in zip(times, times[1:], strict=False)):
+    if any(abs(t) > MAGNITUDES[1] for t in times):
+        raise ValueError(f"frame time magnitude must not exceed {MAGNITUDES[1]}")
+    steps = [b - a for a, b in zip(times, times[1:], strict=False)]
+    if any(step <= 0 for step in steps):
         raise ValueError("frame times must be strictly increasing")
+    # a tinier step overflows the interpolation slope into NaN
+    if min(steps) < MIN_FRAME_STEP_S:
+        raise ValueError(f"frame times must be {MIN_FRAME_STEP_S} s or more apart")
     return times
 
 
@@ -214,14 +275,17 @@ def _vectors(
 
 
 def _validate_payload(swing: Swing) -> None:
-    """Check the source clock and every consumed vector, before interpolation.
+    """Check the source clock and every vector, before interpolation.
 
-    Only present vectors are checked: a legitimately missing interface
-    sample stays missing (null in the traces), it is not an error.
+    The payload is embedded unchanged in the result, so fields the comparison
+    does not consume must have a strict JSON form too. Only present values are
+    checked: a legitimately missing interface sample stays missing (null in
+    the traces), it is not an error.
     """
     _source_times(swing)
     for i, frame in enumerate(swing.visuals.frames):
         _vectors(frame, i)
+    _native("visuals", asdict(swing.visuals))
 
 
 def _table(swing: Swing) -> dict[tuple[str, str], np.ndarray]:
@@ -239,7 +303,19 @@ def _series(x: np.ndarray) -> Series:
 
 
 def _rms(x: np.ndarray) -> float:
-    return float(np.sqrt(np.mean(x**2)))
+    """Root mean square, scaled by the peak so the squares cannot overflow."""
+    peak = float(np.max(np.abs(x)))
+    return peak * float(np.sqrt(np.mean((x / peak) ** 2))) if peak > 0 else 0.0
+
+
+def _score(key: str, difference: float, noise: float) -> float | None:
+    """difference over noise; None when there is no uncertainty to rank by."""
+    if noise <= 0:
+        return None
+    ratio = difference / noise
+    if not isfinite(ratio):
+        raise ValueError(f"{key} score exceeds the floating point range")
+    return ratio
 
 
 class _Sampler:
@@ -260,7 +336,8 @@ class _Sampler:
     def sample(self, key: tuple[str, str], column: int) -> tuple[np.ndarray, ...]:
         """Value and uncertainty: timing sensitivity with the model floor."""
         y = self.table[key][:, column]
-        sigma = self.swing.timing_sigma_s
+        # a float: negating an unsigned NumPy integer would wrap
+        sigma = float(self.swing.timing_sigma_s)
         value = np.interp(self.time, self.source, y)
         shifted = [
             np.abs(np.interp(self.time + d, self.source, y) - value)
@@ -292,8 +369,9 @@ def _trace(
     available = quantity not in ("force", "moment") or len(loads) == (
         subject.swing.frame_count + reference.swing.frame_count
     )
+    trace_key = f"{name}.{quantity}.{AXES[column]}"
     return Trace(
-        f"{name}.{quantity}.{AXES[column]}",
+        trace_key,
         *_UNITS[quantity],
         _series(a),
         _series(b),
@@ -302,7 +380,7 @@ def _trace(
         _series(b / db),
         _series(delta),
         _series(sigma),
-        _rms(delta[use]) / noise if noise > 0 else None,
+        _score(trace_key, _rms(delta[use]), noise) if use.any() else None,
         # every momentum is model-derived from differentiated poses
         subject.swing.estimated
         or reference.swing.estimated
@@ -373,7 +451,7 @@ def compare(
 
 def to_wire(comparison: Comparison) -> dict:
     """JSON-safe dict (strict JSON: missing samples are null)."""
-    return asdict(comparison)
+    return {k: _native(k, v) for k, v in asdict(comparison).items()}
 
 
 def _rescaled(visuals: MomentumVisuals, gain: float, stretch: float) -> MomentumVisuals:
@@ -415,8 +493,8 @@ def _rescaled(visuals: MomentumVisuals, gain: float, stretch: float) -> Momentum
 
 def synthetic_pair(gain: float = 1.25, stretch: float = 1.0) -> tuple[Swing, Swing]:
     """Analytic subject and reference: momentum scaled by gain, time by stretch."""
-    _positive("gain", gain)
-    _positive("stretch", stretch)
+    gain = _positive("gain", gain)
+    stretch = _positive("stretch", stretch)
     base = synthetic_fixture()
 
     def swing(factor: float, momentum: float) -> Swing:

@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import replace
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -401,3 +402,143 @@ def test_numpy_body_scale_survives_strict_json():
         "height_m": 2.0,
         "estimated": False,
     }
+
+
+def strict_round_trip(result):
+    return json.loads(json.dumps(to_wire(result), allow_nan=False))
+
+
+def at_frame(swing, index, **changes):
+    """Swing with one frame's fields replaced."""
+    return with_frames(swing, lambda i, f: replace(f, **changes) if i == index else f)
+
+
+def with_legs(swing, index, **changes):
+    """Swing with the legs group replaced in one frame."""
+    groups = swing.visuals.frames[index].groups
+    legs = replace(groups["legs"], **changes)
+    return at_frame(swing, index, groups={**groups, "legs": legs})
+
+
+@pytest.mark.parametrize("name", ["gain", "stretch"])
+def test_numpy_fixture_factors_survive_strict_json(name):
+    pair = synthetic_pair(**{name: np.float32(1.25)})  # type: ignore[arg-type]
+    wire = strict_round_trip(compare(*pair, samples_per_phase=2))
+    native = synthetic_pair(**{name: 1.25})
+    assert wire == strict_round_trip(compare(*native, samples_per_phase=2))
+
+
+@pytest.mark.parametrize("linear", [(np.float32(0),) * 3, np.zeros(3, np.float32)])
+def test_numpy_source_numbers_survive_strict_json(linear):
+    subject, reference = synthetic_pair(gain=1)
+    time = np.float32(subject.visuals.frames[60].time)
+    swing = at_frame(with_legs(subject, 60, linear=linear), 60, time=time)
+    peaks = {k: np.float32(v) for k, v in swing.visuals.h_ref.items()}
+    visuals = replace(swing.visuals, h_ref=peaks, filter_window=np.int64(0))
+    swing = replace(swing, visuals=visuals)
+    result = compare(swing, reference, samples_per_phase=2)
+    wire = strict_round_trip(result)["subject"]
+    assert wire["frames"][60]["time"] == float(time)
+    assert wire["frames"][60]["groups"]["legs"]["linear"] == [0.0, 0.0, 0.0]
+    assert wire["h_ref"] == {k: float(v) for k, v in peaks.items()}
+    # the caller's payload is not rewritten
+    assert result.subject.frames[60].time is time
+
+
+@pytest.mark.parametrize(
+    "value, error", [(NAN, ValueError), (INF, ValueError), (1j, TypeError)]
+)
+def test_unconsumed_payload_values_are_rejected_at_the_boundary(value, error):
+    subject, reference = synthetic_pair(gain=1)
+    angular = subject.visuals.frames[60].groups["legs"].angular
+    group_com = replace(angular["group_com"], vector=(value, 0.0, 0.0))
+    bad = with_legs(subject, 60, angular={**angular, "group_com": group_com})
+    with pytest.raises(error, match="group_com"):
+        compare(bad, reference, samples_per_phase=2)
+    with pytest.raises(error, match="group_com"):
+        compare(subject, bad, samples_per_phase=2)
+
+
+@pytest.mark.parametrize("kind", [int, np.uint8, np.uint16, np.uint32, np.uint64])
+def test_unsigned_timing_uncertainty_matches_python_int(kind):
+    subject, reference = synthetic_pair()
+
+    def scored(sigma):
+        swing = replace(subject, timing_sigma_s=sigma)
+        result = compare(swing, reference, samples_per_phase=4)
+        return trace(result, "legs.angular_momentum.z")
+
+    item = scored(kind(1))
+    assert item == scored(1.0)
+    # a one second shift clamps to the ends, so the negative probe must matter
+    assert item.score == pytest.approx(0.20917942880251542)
+
+
+@pytest.mark.parametrize("kind", [int, np.int64, np.uint64])
+@pytest.mark.parametrize("name", ["mass_kg", "height_m"])
+def test_large_integer_scale_keeps_its_value(kind, name):
+    value = 2**53 + 1
+    subject, reference = synthetic_pair(gain=1)
+    swing = replace(subject, scale=scale_with(**{name: kind(value)}))
+    wire = strict_round_trip(compare(swing, reference, samples_per_phase=2))
+    assert wire["subject_scale"][name] == value
+    assert isinstance(wire["subject_scale"][name], int)
+
+
+@pytest.mark.parametrize("name", ["mass_kg", "height_m"])
+@pytest.mark.parametrize(
+    "value", [Fraction(1, 3), 1e308, 5e-324, 10**400], ids=["third", "hi", "lo", "big"]
+)
+def test_body_scale_rejects_unsupported_numbers(name, value):
+    with pytest.raises(ValueError, match=name):
+        scale_with(**{name: value})
+
+
+@pytest.mark.parametrize("gain", [1e158, 1e-158])
+def test_source_vectors_outside_the_supported_range_are_rejected(gain):
+    with pytest.raises(ValueError, match="magnitude"):
+        compare(*synthetic_pair(gain=gain), samples_per_phase=2)
+
+
+@pytest.mark.parametrize("value", [1e158, 5e-324, 10**400], ids=["hi", "lo", "big"])
+def test_floors_outside_the_supported_range_are_rejected(value):
+    subject, _ = synthetic_pair()
+    with pytest.raises(ValueError, match="floors"):
+        replace(subject, floors={"hands": (value, 1.0)})
+
+
+def test_frame_times_too_close_to_interpolate_are_rejected():
+    subject, reference = synthetic_pair(gain=1)
+    first = subject.visuals.frames[0].time
+    assert first == 0.0
+    bad = at_frame(subject, 1, time=5e-324)
+    with pytest.raises(ValueError, match="time"):
+        compare(bad, reference, samples_per_phase=2)
+
+
+def test_extreme_supported_ranges_keep_finite_scores():
+    subject, reference = synthetic_pair(gain=1e95)
+    tiny = scale_with(mass_kg=1e-30, height_m=1e-30)
+    result = compare(replace(subject, scale=tiny), reference, samples_per_phase=2)
+    item = trace(result, "legs.angular_momentum.z")
+    assert item.score is not None and np.isfinite(item.score)
+    assert None not in item.difference_normalised
+    assert strict_round_trip(result)["ranking"]
+
+
+def test_score_overflow_is_an_error_not_a_nonfinite_score():
+    subject, reference = synthetic_pair(gain=1e95)
+    # a huge difference over an uncertainty that is only a tiny model floor
+    subject = replace(
+        subject,
+        timing_sigma_s=0.0,
+        scale=scale_with(mass_kg=1e-30, height_m=1e-30),
+    )
+    reference = replace(
+        reference,
+        timing_sigma_s=0.0,
+        scale=scale_with(mass_kg=1e30, height_m=1e30),
+        floors={"hands": (1e-100, 1e-100)},
+    )
+    with pytest.raises(ValueError, match="score"):
+        compare(subject, reference, samples_per_phase=2)
