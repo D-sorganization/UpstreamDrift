@@ -40,6 +40,8 @@ All three matching routes (``markerless``, ``ik_matching``,
   diagonal used for measurement labels. All wrist range contributors must
   be marked. Reproduce synthetic checks with
   ``python3 -m pytest tests/unit/motion_matching/test_grip_posterior.py``.
+- :func:`select_trail_pivot` keeps a bounded trail-hand shaft pivot only when
+  independent marked swings improve (#18292). The pivot is inferred.
 """
 
 from __future__ import annotations
@@ -332,6 +334,8 @@ class RouteGripView:
     covariance: Array
     channel_labels: dict[str, str]
     validation_source: str
+    overall_passed: bool
+    verification_status: str
 
 
 @dataclass(frozen=True)
@@ -646,6 +650,8 @@ def posterior_for_route(posterior: GripPosterior, route: str) -> RouteGripView:
         covariance=posterior.covariance.copy(),
         channel_labels=dict(posterior.channel_labels),
         validation_source=posterior.validation_source,
+        overall_passed=posterior.overall_passed,
+        verification_status=posterior.verification_status,
     )
 
 
@@ -731,3 +737,75 @@ def evaluate_held_out_swings(
         rot_margin_deg=rot_margin_deg,
         trans_margin_mm=trans_margin_mm,
     )
+
+
+def _envelope_usage(angles_deg: Array, limits_deg: Array) -> Array:
+    """Usage of (roll stops, cock/flexion ellipse); above 1 is outside.
+
+    The coupled ellipse is a modelling hypothesis, not a measured wrist limit.
+    """
+    stops = np.where(angles_deg < 0, -limits_deg[:, 0], limits_deg[:, 1])
+    scaled = angles_deg / stops
+    return np.column_stack(
+        (np.abs(scaled[:, 0]), np.linalg.norm(scaled[:, 1:], axis=1))
+    )
+
+
+def select_trail_pivot(
+    posterior: GripPosterior,
+    held_out: Sequence[tuple[SwingGripObservation, Array]],
+    *,
+    ranges_deg: Array,
+    bound_deg: float,
+    point_budget_m: float,
+) -> bool:
+    """Gate a predeclared trail-hand pivot about the shaft on unseen swings.
+
+    ``posterior`` is the rigid grip fitted from trail-hand observations on
+    other swings. Each held-out item is a marked observation and its proposed
+    pivot in degrees per frame. The club frames of those observations must have
+    their origin on the shaft axis with ``+y`` down the shaft, so the pivot
+    carries the off-axis wrist point as well as the hand orientation.
+    ``ranges_deg`` holds the (3, 2) signed stops in roll, cock, flexion order.
+
+    Raises ``ValueError`` for unmarked swings, missing forearm data or a
+    mis-sized pivot. Postcondition: True only if the posterior passed, there
+    is held-out evidence, and every swing stays within ``bound_deg``,
+    ``point_budget_m`` and the wrist envelope while its marked hand rotation
+    error strictly falls against the rigid grip.
+    """
+    bound = _require_positive_finite(bound_deg, "bound_deg")
+    budget = _require_positive_finite(point_budget_m, "point_budget_m")
+    limits = _as_finite_array(ranges_deg, "ranges_deg", (3, 2))
+    if np.any(limits[:, 0] >= 0.0) or np.any(limits[:, 1] <= 0.0):
+        raise ValueError("ranges_deg must straddle neutral")
+    rigid = np.linalg.inv(posterior.hand_to_club)
+    for obs, proposal in held_out:
+        if not obs.marked_reference:
+            raise ValueError("pivot evidence must be marked swings")
+        if obs.forearm_to_hand is None or obs.wrist_base is None:
+            raise ValueError("pivot evidence needs forearm_to_hand and wrist_base")
+        frames = len(obs.hand_poses_world)
+        pivot = _as_finite_array(proposal, "pivot", (frames,))
+        turn = np.tile(np.eye(4), (frames, 1, 1))
+        turn[:, :3, :3] = Rotation.from_euler(
+            "y", pivot[:, None], degrees=True
+        ).as_matrix()
+        candidate = turn @ rigid
+        observed = np.linalg.inv(obs.club_poses_world) @ obs.hand_poses_world
+        miss = np.linalg.norm(observed[:, :3, 3] - candidate[:, :3, 3], axis=1)
+        # Forearm-to-hand rotation the pivoted grip implies on the marked arm.
+        correction = np.swapaxes(observed[:, :3, :3], -1, -2) @ candidate[:, :3, :3]
+        angles = np.rad2deg(
+            wrist_angles(obs.forearm_to_hand @ correction, obs.wrist_base)
+        )
+        pivoted = np.linalg.norm(observed[:, :3, :3] - candidate[:, :3, :3])
+        unpivoted = np.linalg.norm(observed[:, :3, :3] - rigid[:3, :3])
+        if (
+            np.any(np.abs(pivot) > bound)
+            or np.any(miss > budget)
+            or np.any(_envelope_usage(angles, limits) > 1.0)
+            or pivoted >= unpivoted
+        ):
+            return False
+    return bool(held_out) and posterior.overall_passed

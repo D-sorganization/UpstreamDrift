@@ -262,8 +262,11 @@ def fitted_grip(document: dict[str, Any]) -> bool:
     source is ``rom_set_identified`` counts: a declared or default grip has
     nonzero rotations too but is not a fit, so it must not inherit the
     fitted-grip lane behaviour. A document without provenance (every spec
-    built before GR2) keeps the legacy rule, a nonzero rotation.
+    built before GR2) keeps the legacy rule, a nonzero rotation. An applied
+    ``grip_posterior`` (#18292) is a fit too.
     """
+    if "grip_posterior" in document:
+        return True
     subject = document.get("subject", {})
     provenance = subject.get("grip_provenance")
     if provenance is not None:
