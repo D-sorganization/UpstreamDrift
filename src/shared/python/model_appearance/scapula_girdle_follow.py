@@ -171,6 +171,77 @@ class ScapulaFollowReport:
     max_weight_sum_err: float
 
 
+@dataclass(frozen=True)
+class _GirdleSurface:
+    """Checked topology and bind measurements shared by all poses of a sweep."""
+
+    bind: Array
+    edges: NDArray[np.int64]
+    bind_len: Array
+    seam_pairs: NDArray[np.int64]
+    girdle_ids: NDArray[np.int64]
+    boundary_count: int
+    nonmanifold_count: int
+
+
+def _indices(
+    key: str, values: Any, width: int | None, n_verts: int
+) -> NDArray[np.int64]:
+    # Preserve mixed Python sequences until booleans have been ruled out.
+    arr = np.asarray(values, dtype=None if isinstance(values, np.ndarray) else object)
+    shape_ok = (
+        arr.ndim == 1 if width is None else arr.ndim == 2 and arr.shape[1] == width
+    )
+    if not shape_ok or (arr.size == 0 and key != "seam_pairs"):
+        raise ValueError(f"{key} has invalid shape {arr.shape}")
+    if arr.dtype.kind == "O":
+        integers = all(
+            isinstance(i, (int, np.integer)) and not isinstance(i, (bool, np.bool_))
+            for i in arr.flat
+        )
+    else:
+        integers = arr.dtype.kind in "iu"
+    if arr.size and not integers:
+        raise ValueError(f"{key} must contain integer vertex indices")
+    if arr.size and (arr.min() < 0 or arr.max() >= n_verts):
+        raise ValueError(f"{key} index out of range for {n_verts} vertices")
+    return arr.astype(np.int64, copy=False)
+
+
+def _bind_surface(
+    bind_verts: Array, faces: Any, seam_pairs: Any, girdle_ids: Any
+) -> _GirdleSurface:
+    bind = np.asarray(bind_verts, dtype=np.float64)
+    if (
+        bind.ndim != 2
+        or bind.shape[1] != 3
+        or not len(bind)
+        or not np.isfinite(bind).all()
+    ):
+        raise ValueError("bind_verts must be a non-empty finite (V, 3) array")
+    faces = _indices("faces", faces, 3, len(bind))
+    seams = _indices("seam_pairs", seam_pairs, 2, len(bind))
+    girdle = _indices("girdle_vertex_ids", girdle_ids, None, len(bind))
+
+    # Two copies of one triangle also give every edge incidence two.
+    if len(np.unique(np.sort(faces, axis=1), axis=0)) != len(faces):
+        raise ValueError("faces contain a duplicate triangle")
+    edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    edges, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+    bind_len = np.linalg.norm(bind[edges[:, 0]] - bind[edges[:, 1]], axis=1)
+    if np.any(bind_len <= 0.0):
+        raise ValueError("faces contain a zero-length edge in the bind pose")
+    return _GirdleSurface(
+        bind=bind,
+        edges=edges,
+        bind_len=bind_len,
+        seam_pairs=seams,
+        girdle_ids=girdle,
+        boundary_count=len(boundary_edges(faces)),
+        nonmanifold_count=int(np.count_nonzero(counts > 2)),
+    )
+
+
 def evaluate_girdle_surface_at_pose(
     bind_verts: Array,
     posed_verts: Array,
@@ -185,29 +256,31 @@ def evaluate_girdle_surface_at_pose(
 
     Preconditions: ``bind_verts`` and ``posed_verts`` are finite ``(V, 3)``
     arrays of matching shape, ``scapula_disp_vec`` is a finite ``(3,)`` vector,
-    and ``alpha`` lies in ``[0, 1]``.
+    and ``alpha`` lies in ``[0, 1]``. Vertex indices must be integers in
+    ``[0, V)``. Each triangle must be unique regardless of vertex order.
     """
+    surface = _bind_surface(bind_verts, faces, seam_pairs, girdle_ids)
+    return _pose_metrics(surface, posed_verts, scapula_disp_vec, alpha)
+
+
+def _pose_metrics(
+    surface: _GirdleSurface, posed_verts: Array, scapula_disp_vec: Array, alpha: float
+) -> GirdlePoseMetrics:
     alpha = _unit_fraction(alpha)
-    bind = np.asarray(bind_verts, dtype=np.float64)
+    bind, edges = surface.bind, surface.edges
+    seam_pairs, girdle_ids = surface.seam_pairs, surface.girdle_ids
     posed = np.asarray(posed_verts, dtype=np.float64)
     disp_vec = np.asarray(scapula_disp_vec, dtype=np.float64)
-    if bind.ndim != 2 or bind.shape[1] != 3 or bind.shape[0] == 0:
-        raise ValueError(f"bind_verts must be a non-empty (V, 3) array: {bind.shape}")
     if posed.shape != bind.shape:
         raise ValueError(
             f"posed_verts shape {posed.shape} must match bind_verts {bind.shape}"
         )
-    if not (np.all(np.isfinite(bind)) and np.all(np.isfinite(posed))):
-        raise ValueError("bind_verts and posed_verts must contain only finite values")
+    if not np.all(np.isfinite(posed)):
+        raise ValueError("posed_verts must contain only finite values")
     if disp_vec.shape != (3,) or not np.all(np.isfinite(disp_vec)):
         raise ValueError("scapula_disp_vec must be a finite (3,) vector")
-    edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-    edges, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
-    bind_len = np.linalg.norm(bind[edges[:, 0]] - bind[edges[:, 1]], axis=1)
-    if np.any(bind_len <= 0.0):
-        raise ValueError("faces contain a zero-length edge in the bind pose")
     posed_len = np.linalg.norm(posed[edges[:, 0]] - posed[edges[:, 1]], axis=1)
-    stretch = posed_len / bind_len
+    stretch = posed_len / surface.bind_len
 
     def _seam(verts: Array) -> Array:
         return np.linalg.norm(verts[seam_pairs[:, 0]] - verts[seam_pairs[:, 1]], axis=1)
@@ -223,30 +296,9 @@ def evaluate_girdle_surface_at_pose(
         max_seam_gap_m=float(gap.max()),
         min_edge_stretch_ratio=float(stretch.min()),
         max_edge_stretch_ratio=float(stretch.max()),
-        boundary_edges=len(boundary_edges(faces)),
-        nonmanifold_edges=int(np.count_nonzero(counts > 2)),
+        boundary_edges=surface.boundary_count,
+        nonmanifold_edges=surface.nonmanifold_count,
     )
-
-
-def _rig_arrays(
-    rig: Mapping[str, Any],
-) -> tuple[Array, NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
-    verts = np.asarray(rig["bind_vertices_m"], dtype=np.float64)
-    if verts.ndim != 2 or verts.shape[1] != 3 or not np.all(np.isfinite(verts)):
-        raise ValueError("bind_vertices_m must be a finite (V, 3) array")
-    index_arrays = []
-    for key, width in (("faces", 3), ("seam_pairs", 2), ("girdle_vertex_ids", None)):
-        arr = np.asarray(rig[key], dtype=np.int64)
-        shape_ok = (
-            arr.ndim == 1 if width is None else arr.ndim == 2 and arr.shape[1] == width
-        )
-        if not shape_ok or arr.size == 0 and key != "seam_pairs":
-            raise ValueError(f"{key} has invalid shape {arr.shape}")
-        if arr.size and (arr.min() < 0 or arr.max() >= len(verts)):
-            raise ValueError(f"{key} index out of range for {len(verts)} vertices")
-        index_arrays.append(arr)
-    faces, seams, girdle = index_arrays
-    return verts, faces, seams, girdle
 
 
 def _rig_weights(
@@ -309,6 +361,11 @@ def audit_scapula_follow_sweep(
 ) -> ScapulaFollowReport:
     """Sweep the scapula across ``jnt_range_m`` and enforce every bound.
 
+    The bind surface is checked once. Faces, seam pairs and girdle vertex
+    IDs use zero-based integer indices. Reordered copies of a triangle are
+    invalid even when every edge occurs twice. Edge incidence alone cannot
+    establish the absence of self-intersections.
+
     At least one sampled displacement must be strictly above
     ``min_scapula_disp_m``. Raises ``ValueError`` naming an unmeasurable
     sweep or the first failing pose and metric; on success returns one
@@ -316,7 +373,13 @@ def audit_scapula_follow_sweep(
     """
     if not isinstance(rig, Mapping):
         raise TypeError(f"rig must be a mapping, got {type(rig).__name__}")
-    verts, faces, seams, girdle = _rig_arrays(rig)
+    surface = _bind_surface(
+        rig["bind_vertices_m"],
+        rig["faces"],
+        rig["seam_pairs"],
+        rig["girdle_vertex_ids"],
+    )
+    verts = surface.bind
     raw_range = rig["jnt_range_m"]
     if isinstance(raw_range, (str, bytes)) or len(raw_range) != 2:
         raise ValueError(f"jnt_range_m must hold (lo, hi), got {raw_range!r}")
@@ -331,9 +394,7 @@ def audit_scapula_follow_sweep(
     for alpha in settings.sweep_alphas:
         disp_vec = (lo + alpha * (hi - lo)) * axis
         posed = verts + scap_w[:, None] * disp_vec[None, :]
-        pm = evaluate_girdle_surface_at_pose(
-            verts, posed, faces, seams, girdle, disp_vec, alpha
-        )
+        pm = _pose_metrics(surface, posed, disp_vec, alpha)
         _check_pose(pm, settings)
         if pm.scapula_disp_m > settings.min_scapula_disp_m:
             measurable = True

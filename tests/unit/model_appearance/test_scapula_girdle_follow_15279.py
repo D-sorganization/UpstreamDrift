@@ -201,6 +201,79 @@ def test_defective_rig_fails_closed(
         sgf.audit_scapula_follow_sweep(rig, settings)
 
 
+@pytest.mark.parametrize("order", [(0, 1, 2), (1, 2, 0), (2, 1, 0)])
+def test_two_copies_of_one_triangle_cannot_close_the_surface(
+    settings: sgf.ScapulaFollowSettings, order: tuple[int, int, int]
+) -> None:
+    rig = _closed_girdle_prism()
+    face = rig["faces"][0]
+    # Every undirected edge occurs twice, but the whole surface is one patch.
+    rig["faces"] = np.stack((face, face[list(order)]))
+    with pytest.raises(ValueError, match="duplicate triangle"):
+        sgf.audit_scapula_follow_sweep(rig, settings)
+    bind = rig["bind_vertices_m"]
+    with pytest.raises(ValueError, match="duplicate triangle"):
+        sgf.evaluate_girdle_surface_at_pose(
+            bind,
+            bind,
+            rig["faces"],
+            rig["seam_pairs"],
+            rig["girdle_vertex_ids"],
+            np.zeros(3),
+        )
+
+
+def test_unsigned_faces_integer_lists_and_empty_seams_preserve_metrics(
+    settings: sgf.ScapulaFollowSettings,
+) -> None:
+    rig = _closed_girdle_prism()
+    rig["seam_pairs"] = np.empty((0, 2), dtype=np.int64)
+    expected = sgf.audit_scapula_follow_sweep(rig, settings)
+    rig["faces"] = rig["faces"].astype(np.uint32)
+    rig["girdle_vertex_ids"] = rig["girdle_vertex_ids"].tolist()
+    assert sgf.audit_scapula_follow_sweep(rig, settings) == expected
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.bool_])
+def test_array_indices_must_have_integer_type(
+    settings: sgf.ScapulaFollowSettings, dtype: type
+) -> None:
+    rig = _closed_girdle_prism()
+    rig["girdle_vertex_ids"] = rig["girdle_vertex_ids"].astype(dtype)
+    with pytest.raises(ValueError, match="girdle_vertex_ids"):
+        sgf.audit_scapula_follow_sweep(rig, settings)
+
+
+@pytest.mark.parametrize("key", ["faces", "seam_pairs", "girdle_vertex_ids"])
+@pytest.mark.parametrize("bad_index", [0.5, False, "0"])
+def test_sweep_rejects_lossy_vertex_indices(
+    settings: sgf.ScapulaFollowSettings, key: str, bad_index: object
+) -> None:
+    rig = _closed_girdle_prism()
+    indices = rig[key].astype(object)
+    assert indices.flat[0] == 0
+    indices.flat[0] = bad_index
+    rig[key] = indices.tolist()
+    with pytest.raises(ValueError, match=key):
+        sgf.audit_scapula_follow_sweep(rig, settings)
+
+
+@pytest.mark.parametrize("key", ["faces", "seam_pairs", "girdle_vertex_ids"])
+def test_pose_rejects_negative_indices_instead_of_wrapping(key: str) -> None:
+    rig = _closed_girdle_prism()
+    bind = rig["bind_vertices_m"]
+    rig[key].flat[0] = -len(bind)
+    with pytest.raises(ValueError, match=key):
+        sgf.evaluate_girdle_surface_at_pose(
+            bind,
+            bind,
+            rig["faces"],
+            rig["seam_pairs"],
+            rig["girdle_vertex_ids"],
+            np.zeros(3),
+        )
+
+
 @pytest.mark.parametrize(
     ("change", "match"),
     [
