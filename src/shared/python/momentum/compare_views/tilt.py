@@ -132,7 +132,7 @@ def _fits(
 
 
 def _header(mode_groups: int, columns: int) -> int:
-    return 62 + _LINE_PX * -(-mode_groups // columns)
+    return 92 + _LINE_PX * -(-mode_groups // columns)
 
 
 def _both(
@@ -161,12 +161,12 @@ def _both(
         pane.paste(render_stage(stage, camera=camera, size=body), (0, top))
         draw = ImageDraw.Draw(pane)
         title = f"{label}, {context.view_label}"
-        draw.text((24, 14), title, font=_font(32), fill=FOREGROUND)
+        draw.text((24, 44), title, font=_font(32), fill=FOREGROUND)
         angles = tilt.ring_angles(context, row, mode)
         for number, (name, angle) in enumerate(angles.items()):
             line, across = divmod(number, columns)
             draw.text(
-                (24 + across * size[0] // columns, 58 + _LINE_PX * line),
+                (24 + across * round(size[0] * 0.58), 88 + _LINE_PX * line),
                 f"{name.title()}: {angle}",
                 font=_font(24),
                 fill=hex_colour(name),

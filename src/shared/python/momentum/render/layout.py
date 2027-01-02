@@ -20,6 +20,7 @@ _LINE = MIN_LABEL_PX + 12
 _FOOTER_PX = 20
 _FOOTER_LINE = _FOOTER_PX + 4
 _NOTE = "#ffd166"
+_STAMP_PX = 32
 
 
 @dataclass(frozen=True)
@@ -118,15 +119,16 @@ def compose_view(
     )
     draw.text((32, 82), text.mode, font=label, fill=FOREGROUND)
     left = width + 24
+    first = 24 + (_STAMP_PX if side_notes else 0)
     for row, (name, colour) in enumerate(text.legend):
-        top = 24 + row * _LINE
+        top = first + row * _LINE
         draw.rectangle((left, top + 2, left + 24, top + 26), fill=colour)
         draw.text((left + 38, top), name, font=label, fill=FOREGROUND)
     if footer_px:
         _draw_footer(draw, text.notes, footer_px)
         return canvas
     if side_notes:
-        _draw_side_notes(draw, text.notes, left, 24 + len(text.legend) * _LINE + 8)
+        _draw_side_notes(draw, text.notes, left, first + len(text.legend) * _LINE + 8)
         return canvas
     for row, note in enumerate(reversed(text.notes)):
         top = VIEW_SIZE[1] - 44 - row * _LINE

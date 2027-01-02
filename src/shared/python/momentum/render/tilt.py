@@ -275,7 +275,7 @@ def tilt_plot(
     leans = ", ".join(f"{VIEW_TITLES[v]} {LEAN[v]}" for v in directions)
     figure.supylabel("Tilt (deg)", color=FOREGROUND, fontsize=points)
     title = f"{MODES[mode]}. {leans}. Shaded: top to follow-through."
-    figure.suptitle(title, color=FOREGROUND, fontsize=points)
+    figure.suptitle(title, color=FOREGROUND, fontsize=points, x=0.02, ha="left")
     note = "Wide band: points down. Blank: not stable."
     if len(contexts) > 1:
         note = f"Solid: subject. Dashed white: reference. {note}"
