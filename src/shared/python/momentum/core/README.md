@@ -34,6 +34,10 @@ Comparison validates both source clocks and every consumed vector before interpo
 finite and strictly increasing, and vector components must be finite real numbers (booleans are rejected).
 Every other number in the embedded payloads must be finite too, consumed or not. NumPy numbers and arrays are
 accepted; `to_wire` writes them as native JSON numbers and lists without changing the caller's payload.
+Numbers the comparison computes with (event and frame times, consumed vector components, body scale, timing
+uncertainty, consumed floors) must be zero or have a magnitude from 1e-30 to 1e30; others raise `ValueError`, so a
+result never holds NaN or infinity from overflow or underflow. Body scale integers are reported exactly; a number
+with no exact int or float form (for example `Fraction(1, 3)`) is rejected.
 A legitimately missing interface sample is not an error; it stays null. For a comparison trace,
 `determinable` therefore means the load is present in every frame of both swings and every present load is
 determinable. That differs from v1 `Interface.determinable`, which only says whether a present combined

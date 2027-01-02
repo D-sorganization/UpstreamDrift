@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import replace
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -456,3 +457,76 @@ def test_unconsumed_payload_values_are_rejected_at_the_boundary(value, error):
         compare(bad, reference, samples_per_phase=2)
     with pytest.raises(error, match="group_com"):
         compare(subject, bad, samples_per_phase=2)
+
+
+@pytest.mark.parametrize("kind", [np.uint8, np.uint16, np.uint32, np.uint64])
+def test_unsigned_uncertainty_and_floors_match_python_integers(kind):
+    subject, reference = synthetic_pair()
+
+    def run(one):
+        swing = replace(subject, timing_sigma_s=one, floors={"hands": (one, one)})
+        return compare(swing, reference, samples_per_phase=4).traces
+
+    assert run(kind(1)) == run(1)
+
+
+BIG = 2**53 + 1  # first integer a float cannot hold
+
+
+@pytest.mark.parametrize("value", [BIG, np.int64(BIG), np.uint64(BIG)])
+@pytest.mark.parametrize("name", ["mass_kg", "height_m"])
+def test_integer_body_scale_round_trips_exactly(name, value):
+    subject, reference = synthetic_pair(gain=1)
+    swing = replace(subject, scale=scale_with(**{name: value}))
+    wire = strict_round_trip(compare(swing, reference, samples_per_phase=2))
+    assert wire["subject_scale"][name] == BIG
+
+
+def test_numbers_without_an_exact_wire_form_are_rejected():
+    subject, reference = synthetic_pair(gain=1)
+    with pytest.raises(ValueError, match="mass_kg"):
+        scale_with(mass_kg=Fraction(1, 3))
+    peaks = subject.visuals.h_ref | {"system_com": Fraction(1, 3)}
+    visuals = replace(subject.visuals, h_ref=peaks)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="h_ref"):
+        compare(replace(subject, visuals=visuals), reference)
+    with pytest.raises(ValueError, match="mass_kg"):
+        scale_with(mass_kg=10**400)
+
+
+@pytest.mark.parametrize("gain", [1e31, 1e158, 1e307, 1e-31, 5e-324])
+def test_momenta_outside_the_numeric_range_are_rejected(gain):
+    with pytest.raises(ValueError, match="supported range"):
+        compare(*synthetic_pair(gain=gain), samples_per_phase=2)
+
+
+@pytest.mark.parametrize("value", [1e31, 1e308, 1e-31, 5e-324])
+@pytest.mark.parametrize(
+    "name, change",
+    [
+        ("mass_kg", lambda s, v: replace(s, scale=scale_with(mass_kg=v))),
+        ("height_m", lambda s, v: replace(s, scale=scale_with(height_m=v))),
+        ("timing_sigma_s", lambda s, v: replace(s, timing_sigma_s=v)),
+        ("floors", lambda s, v: replace(s, floors={"hands": (v, v)})),
+        ("events", lambda s, v: replace(s, events=s.events | {EVENTS[-1]: v})),
+        ("time", lambda s, v: at_frame(s, s.frame_count - 1, time=v)),
+    ],
+)
+def test_inputs_outside_the_numeric_range_are_rejected(name, change, value):
+    subject, reference = synthetic_pair()
+    # a tiny event or frame time also breaks the ordering, which is checked first
+    with pytest.raises(ValueError, match=f"{name}|increasing"):
+        compare(change(subject, value), reference, samples_per_phase=2)
+
+
+@pytest.mark.parametrize("gain", [1e-28, 1e27])
+@pytest.mark.parametrize("size", [1e-30, 1e30])
+def test_extreme_supported_inputs_give_finite_strict_json(gain, size):
+    subject, reference = synthetic_pair(gain=gain)
+    swing = replace(subject, scale=BodyScale(size, size, False))
+    result = compare(swing, reference, samples_per_phase=2)
+    item = trace(result, "legs.angular_momentum.z")
+    assert item.score is not None and np.isfinite(item.score) and item.score > 0
+    assert None not in item.difference_normalised
+    assert None not in item.uncertainty_normalised
+    strict_round_trip(result)

@@ -25,15 +25,41 @@ from . import (
 EVENTS = ("address", "top", "transition", "delivery", "impact", "finish")
 AXES = ("x", "y", "z", "magnitude")
 Series = tuple[float | None, ...]
+# Every number the comparison computes with is zero or has a magnitude in this
+# range, so no product, square or ratio of them can overflow or underflow.
+SUPPORTED = (1e-30, 1e30)
 
 
 def _finite(name: str, value: object) -> float:
     """value as a float; booleans, non-numbers, NaN and infinity are rejected."""
     if isinstance(value, bool) or not isinstance(value, Real):
         raise TypeError(f"{name} must be a real number, not {type(value).__name__}")
-    if not isfinite(value):
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} is too large for a float") from None
+    if not isfinite(number):
         raise ValueError(f"{name} must be finite")
-    return float(value)
+    return number
+
+
+def _exact(name: str, value: object) -> int | float:
+    """value as a native int or float holding exactly the supplied number."""
+    number = _finite(name, value)
+    if isinstance(value, Integral):
+        return int(value)
+    if number != value:
+        raise ValueError(f"{name} has no exact float form")
+    return number
+
+
+def _supported(name: str, value: object) -> float:
+    """A float to compute with, inside the supported numeric range."""
+    number = _finite(name, value)
+    low, high = SUPPORTED
+    if number and not low <= abs(number) <= high:
+        raise ValueError(f"{name} is outside the supported range {low} to {high}")
+    return number
 
 
 def _positive(name: str, value: object) -> float:
@@ -43,9 +69,11 @@ def _positive(name: str, value: object) -> float:
     return number
 
 
-def _non_negative(name: str, value: object) -> None:
-    if _finite(name, value) < 0:
+def _non_negative(name: str, value: object) -> float:
+    number = _finite(name, value)
+    if number < 0:
         raise ValueError(f"{name} must not be negative")
+    return number
 
 
 def _native(name: str, value: object) -> object:
@@ -63,9 +91,7 @@ def _native(name: str, value: object) -> object:
         return tuple(items) if isinstance(value, tuple) else items
     if isinstance(value, (np.ndarray, np.bool_)):
         return _native(name, value.tolist())
-    if isinstance(value, Integral):
-        return int(value)
-    return _finite(name, value)
+    return _exact(name, value)
 
 
 @dataclass(frozen=True)
@@ -75,9 +101,11 @@ class BodyScale:
     estimated: bool
 
     def __post_init__(self) -> None:
-        # native floats keep the wire form strict JSON for NumPy inputs
+        # native numbers keep the wire form strict JSON and exact
         for name in ("mass_kg", "height_m"):
-            object.__setattr__(self, name, _positive(name, getattr(self, name)))
+            value = getattr(self, name)
+            _positive(name, value)
+            object.__setattr__(self, name, _exact(name, value))
 
 
 @dataclass(frozen=True)
@@ -118,7 +146,8 @@ class Swing:
     def floor(self, interface: str, quantity: str) -> float:
         """Model error floor of a load quantity; zero when none is supplied."""
         force, moment = self.floors.get(interface, (0.0, 0.0))
-        return {"force": force, "moment": moment}.get(quantity, 0.0)
+        value = {"force": force, "moment": moment}.get(quantity, 0.0)
+        return _supported(f"floors[{interface!r}] {quantity}", value)
 
     def loads(self, interface: str) -> list[Interface]:
         """The interface's load in every frame that reports it."""
@@ -178,7 +207,8 @@ _UNITS = {
 
 
 def _divisor(quantity: str, scale: BodyScale) -> float:
-    mass, height = scale.mass_kg, scale.height_m
+    mass = _supported("scale.mass_kg", scale.mass_kg)
+    height = _supported("scale.height_m", scale.height_m)
     return {
         "angular_momentum": mass * height**2,
         "linear_momentum": mass * height,
@@ -200,7 +230,8 @@ def _checked_vector(name: str, value: object) -> tuple[float, float, float]:
         raise ValueError(f"{name} must have 3 components")
     axes = ("x", "y", "z")
     checked = [
-        _finite(f"{name}[{axis}]", item) for axis, item in zip(axes, items, strict=True)
+        _supported(f"{name}[{axis}]", item)
+        for axis, item in zip(axes, items, strict=True)
     ]
     return checked[0], checked[1], checked[2]
 
@@ -210,7 +241,7 @@ def _source_times(swing: Swing) -> tuple[float, ...]:
     frames = swing.visuals.frames
     if len(frames) < 2:
         raise ValueError("frames must contain strictly increasing times")
-    times = tuple(_finite(f"frames[{i}].time", f.time) for i, f in enumerate(frames))
+    times = tuple(_supported(f"frames[{i}].time", f.time) for i, f in enumerate(frames))
     if any(b <= a for a, b in zip(times, times[1:], strict=False)):
         raise ValueError("frame times must be strictly increasing")
     return times
@@ -271,7 +302,7 @@ class _Sampler:
         # payload validation precedes every coercion and interpolation below
         self.source = np.array(_source_times(swing))
         self.table = _table(swing)
-        knots = [_finite(f"events[{k!r}]", swing.events[k]) for k in EVENTS]
+        knots = [_supported(f"events[{k!r}]", swing.events[k]) for k in EVENTS]
         if knots[0] < self.source[0] or knots[-1] > self.source[-1]:
             raise ValueError("events must lie inside the sampled time range")
         self.time = np.interp(phase, np.arange(len(EVENTS)), knots)
@@ -283,7 +314,8 @@ class _Sampler:
     def sample(self, key: tuple[str, str], column: int) -> tuple[np.ndarray, ...]:
         """Value and uncertainty: timing sensitivity with the model floor."""
         y = self.table[key][:, column]
-        sigma = self.swing.timing_sigma_s
+        # a float: negating an unsigned NumPy scalar would wrap
+        sigma = _supported("timing_sigma_s", self.swing.timing_sigma_s)
         value = np.interp(self.time, self.source, y)
         shifted = [
             np.abs(np.interp(self.time + d, self.source, y) - value)
