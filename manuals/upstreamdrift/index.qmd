@@ -150,3 +150,5 @@ UP-D8. No generated HTML, LaTeX, PDF, or DOCX artifact is approved.
 {{< include chapters/72-prediction-validation-studies-and-evidence.qmd >}}
 
 {{< include chapters/73-signed-transfer-replay.qmd >}}
+
+{{< include chapters/74-swing-reference-kinetics.qmd >}}

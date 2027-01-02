@@ -1,0 +1,198 @@
+# Swing-Versus-Reference Kinetics
+
+This provisional chapter covers the comparison calculations of issue #18506:
+`scripts/swing_compare_kinetics/` and
+`src/shared/python/swing_comparison/kinetics_pair.py`. The command draws two
+swings side by side and tabulates their extrema. It solves no dynamics. It
+reads quantities that an upstream solution already stored and derives the
+channels below.
+
+## Assumptions
+
+- Each input is one local dynamics file with every field listed under
+  [Data Provenance](#data-provenance). A missing field is refused.
+- Bodies are rigid. Mass, center-of-mass state, angular velocity and inertia
+  are taken as stored.
+- `body_inertia` is taken about each body center of mass and resolved in the
+  same world axes as `body_omega`. The code does not check this.
+- `fsp_normal` is a unit vector. The code does not normalize it.
+- Each file is uniformly sampled, because alignment interpolates linearly in
+  frame index within an event interval.
+- Golfer mass $m$ is `total_mass`. Height $h$ is declared by the caller and
+  must be in the range 0.5 to 2.5 m.
+
+## Frames and Units
+
+The world frame is SI with $z$ up and the target along $-y$. Time is in
+seconds, force in newtons, moment in newton meters, angular velocity in
+radians per second. Joint loads are net loads of the proximal segment on the
+distal segment. Angles shown on plots are in degrees.
+
+## Equations
+
+### Event Alignment
+
+The shared events are `address`, `top`, `delivery` and `impact`. They must be
+in range and strictly increasing, and `last_trusted` must follow `address`.
+The second swing is the reference. Its times at the four events are the knots
+of a common clock, and each swing's fractional frame is linear in that clock
+between knots. The clock starts at address and ends at the earlier of the two
+`last_trusted` times mapped onto it. It never passes impact. Series are
+sampled by linear interpolation at the fractional frames. Videos show time
+from the reference impact. The summary tables give absolute reference time.
+
+### Residual and Validity Screen
+
+A frame is flagged when the norm of `fit_residual_F` is strictly greater than
+50 N. A missing, misshaped or non-finite residual is refused, so absent
+evidence never reads as unflagged. An aligned sample is valid for one swing
+when it is not past `last_trusted` and no frame it interpolates from is
+flagged. The summary's valid extrema use samples valid in both swings.
+
+### Body Halves
+
+A body belongs to the lower half when its name contains `pelvis`, `lumbar`,
+`thigh`, `shank`, `talus`, `heel` or `toes`. Every other body is upper. For
+body $b$, with subscript $s$ for the whole-body center of mass,
+
+$$
+H_b = I_b\,\omega_b + (r_b - r_s) \times m_b\,(v_b - v_s),
+\qquad H_\text{half} = \sum_{b \in \text{half}} H_b .
+$$
+
+The two halves sum to the whole-body value. Kinetic energy of a half uses
+world velocities, not velocities relative to the center of mass:
+
+$$
+E_\text{half} = \tfrac12 \sum_{b \in \text{half}}
+\left( \omega_b^{\top} I_b\,\omega_b + m_b\,\lVert v_b \rVert^2 \right).
+$$
+
+### Integrals From the Top
+
+Impulse, work and angular impulse are the cumulative trapezoid of the
+integrand over each swing's own `t`. The cumulative value linearly
+interpolated at the fractional `top` frame is subtracted, so each integral is
+zero at top and negative or positive before it according to the integrand.
+
+### Packages
+
+$\hat u$ is $u / \max(\lVert u \rVert, 10^{-9})$. $F$ and $M$ are the stored
+net force and moment on the club at the grip (`grip_F`, `grip_M`), $v_h$ is
+`hands_vel`, $\omega_g$ is `grip_omega` and $n$ is `fsp_normal`.
+
+| Key | Quantity |
+| --- | --- |
+| `K00` | Size and vertical part of $H_\text{half}$ |
+| `K01` | `thoracic` joint force and moment (lower on upper), size and vertical |
+| `K02` | $E_\text{half}$ |
+| `K03` | Sum of stored `joint_power` over hips, trunk, shoulders, lead elbow and wrist |
+| `K04` | $\lVert F \rVert$, $\lVert M \rVert$, $\lVert \int F\,dt \rVert$ |
+| `K05` | $F \cdot \hat v_h$, $\int F \cdot v_h\,dt$, $\int M \cdot \omega_g\,dt$ |
+| `K06` | $F \cdot n$ and $\lVert F - (F \cdot n)\,n \rVert$ |
+| `K07` | `grf_F` vertical and toward target; `grf_M_com` vertical and its integral |
+| `K08` | $F \cdot \hat v_h$ for total, ZTCF (drift) and ZVCF (control) |
+| `K09` | Lead shoulder, elbow and wrist joint force size |
+| `K10` | Face radius, handle twist rate, clubhead speed |
+| `K11` | Movement toward target of the `lumbar` and `thoracic` joints, and the gap |
+| `K12` | Shoulder-line minus hip-line heading |
+| `K13` | Grip power for total, drift and control, and the drift share |
+
+Grip power is $P = F \cdot v_h + M \cdot \omega_g$. The drift share is
+$\lVert F_\text{ZTCF} \rVert / \max(\lVert F_\text{ZTCF} \rVert +
+\lVert F_\text{ZVCF} \rVert, 10^{-9})$. It is a ratio of force sizes, not a
+fraction of the total force. ZTCF and ZVCF are read from the file; their
+definition follows the chapter on feedback comparison and the shared naming
+in `SPEC.md` section 4.
+
+The face radius is the clubhead speed across the turn axis
+$a = \hat\omega_g$ divided by the turn rate, with a floor of 1 rad/s:
+$\lVert v_f - (v_f \cdot a)\,a \rVert / \max(\lVert \omega_g \rVert, 1)$.
+Handle twist rate is $\omega_g$ projected on the unit vector from `hands_pos`
+to `face_pos`. Line heading is the unwrapped
+$\operatorname{atan2}(\Delta x, -\Delta y)$ of left minus right joint. The
+separation is shifted by whole turns to be near zero at address and signed to
+be positive at top. Target movement is $y_\text{address} - y(t)$.
+
+### Body-Size Normalization
+
+| Kind | Unit | Divisor | Normalized unit |
+| --- | --- | --- | --- |
+| force | N | $m g$ | `BW` |
+| moment | N·m | $m g h$ | `BW·height` |
+| momentum | kg·m²/s | $m h^2$ | `1/s` |
+| impulse | N·s | $m$ | `N·s/kg` |
+| angular impulse | N·m·s | $m h^2$ | `1/s` |
+| energy | J | $m g h$ | `J/(m·g·height)` |
+| power | W | $m g$ | `W/N` |
+| length | m | $h$ | `height` |
+| speed | m/s | $h$ | `height/s` |
+| angle | deg | 1 | `deg` |
+| rate | deg/s | 1 | `deg/s` |
+| ratio | 0-1 | 1 | `0-1` |
+
+### Summary Extrema and Figures
+
+A peak is the signed value of largest magnitude. The largest difference is
+the signed swing-minus-reference value where its magnitude is greatest. Each
+is reported over all samples and over valid samples. With no valid sample the
+valid columns read `unavailable`. Both figures share axis limits, colors and
+camera. One force arrow scale is used for both swings, with the larger peak
+drawn 0.9 m long.
+
+## Data Provenance
+
+The files come from a dynamics solution outside this pathway. They are read
+with pickling disabled and are not modified. Required fields:
+`t`, `ev_names`, `ev_frames`, `last_trusted`, `total_mass`, `fsp_normal`,
+`body_names`, `body_parent`, `body_mass`, `body_inertia`, `body_pos`,
+`body_com`, `body_vcom`, `body_omega`, `joint_names`, `joint_pos`, `joint_F`,
+`joint_M`, `joint_power`, `sys_com`, `sys_vcom`, `hands_pos`, `hands_vel`,
+`face_pos`, `face_vel`, `grip_omega`, `grip_F`, `grip_M`, `grip_F_ztcf`,
+`grip_M_ztcf`, `grip_F_zvcf`, `grip_M_zvcf`, `grf_F`, `grf_M_com` and
+`fit_residual_F`.
+
+The output records neither the file hashes nor the producing model version.
+The caller must keep those with the private run record.
+
+## Limitations
+
+- Ground reaction is a model total. No force plate measured it.
+- The 50 N residual limit is a display screen. It is not a validated accuracy
+  bound, and it tests only the pelvis force residual, not moment residuals.
+- Shading marks flagged frames. Plotted curves and the all-sample columns
+  still include them.
+- `K11` and the turn offset of `K12` read the frame at the integer part of a
+  fractional event, not an interpolated value.
+- Hand-path force is plotted at any hand speed. Near rest its direction is
+  poorly determined.
+- Net joint and grip loads do not identify muscle or individual-hand forces.
+- A difference between two swings is not a cause of a difference in outcome.
+
+## Acceptance Criteria
+
+Software acceptance only, on synthetic inputs:
+
+- shared events map to matching frames across different sample rates;
+- the body halves sum to the whole-body angular momentum;
+- an integral of a constant integrand is exact and zero at a fractional top;
+- untrusted cutoffs, unordered events and absent residual evidence are
+  refused;
+- valid extrema exclude flagged and untrusted samples;
+- the command writes a video and both summaries.
+
+These tests do not qualify any capture, model, dynamics producer or
+physical value.
+
+## Reproduction
+
+```bash
+python3 -m scripts.swing_compare_kinetics "$SWING_NPZ" "$REFERENCE_NPZ" \
+  --heights "$SWING_HEIGHT_M" "$REFERENCE_HEIGHT_M" --out "$PRIVATE_RUN"
+python3 -m pytest --timeout=60 tests/unit/swing_comparison/test_kinetics_pair.py \
+  tests/unit/scripts/test_swing_compare_kinetics.py \
+  tests/scripts/test_swing_kinetics_chapter_governance.py
+python3 -m scripts.check_design_manual_governance
+```
+
+Keep inputs and outputs outside every checkout.

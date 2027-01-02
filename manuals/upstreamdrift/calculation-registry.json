@@ -613,6 +613,27 @@
         "c"
       ],
       "affinedrift_theory_url": "https://affinedrift.com/articles/technology-club-fitting.html"
+    },
+    {
+      "id": "UP-CALC-swing-reference-kinetics",
+      "title": "Swing-Versus-Reference Kinetics Channels",
+      "owner": "Refs #18506; Refs #18501",
+      "evidence_class": "provisional",
+      "manual_chapter": "manuals/upstreamdrift/chapters/74-swing-reference-kinetics.qmd",
+      "implementation_paths": [
+        "scripts/swing_compare_kinetics/packages.py",
+        "scripts/swing_compare_kinetics/__main__.py",
+        "scripts/swing_compare_kinetics/render.py",
+        "src/shared/python/swing_comparison/kinetics_pair.py"
+      ],
+      "notation_symbol_ids": [
+        "H",
+        "E",
+        "F",
+        "M",
+        "P"
+      ],
+      "affinedrift_theory_url": "https://affinedrift.com/articles/The_Physics_of_Golf/quarto/ch30_kinetic_chain.html"
     }
   ]
 }
