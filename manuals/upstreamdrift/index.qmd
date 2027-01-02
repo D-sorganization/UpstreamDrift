@@ -151,4 +151,6 @@ UP-D8. No generated HTML, LaTeX, PDF, or DOCX artifact is approved.
 
 {{< include chapters/73-signed-transfer-replay.qmd >}}
 
-{{< include chapters/74-swinglab-grip-adjustments.qmd >}}
+{{< include chapters/74-swing-reference-kinetics.qmd >}}
+
+{{< include chapters/75-swinglab-grip-adjustments.qmd >}}

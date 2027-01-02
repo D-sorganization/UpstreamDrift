@@ -9,7 +9,8 @@ import { TimeRuler } from "./timeRuler/TimeRuler";
 import { MarkerLinks } from "./markerLinks/MarkerLinks";
 import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
 import { MarkerStyling } from "./MarkerStyling";
-import { appearance, DEFAULT_MARKERS, type Appearance } from "../visualization/markerStyle";
+import type { Appearance } from "../visualization/markerStyle";
+import { useMarkerStyling } from "./useMarkerStyling";
 import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
 import { prepareArcs } from "./segmentArc";
 import { useFrameReview } from "./useFrameReview";
@@ -37,10 +38,9 @@ import {
   setFocusMarker,
   switchAttention,
   toggleExtraLink,
-  toggleGrid,
   type LessonFocusState,
 } from "./lessonFocus";
-import { PairedView } from "./pairedView/PairedView";
+import { PairedView, type DisplayPose } from "./pairedView/PairedView";
 
 // Lazy so that three.js stays out of the initial chunk.
 const MocapSkeleton3D = lazy(() => import("../visualization/MocapSkeleton3D"));
@@ -70,23 +70,20 @@ type LessonView = View & {
   onToggleGrid: () => void;
 };
 
-function Scene({ data, frame, position, links, start, end, arcs, look, focus, loopStart, onToggleGrid, ribbon }: LessonView & {
+function Scene({ data, frame, position, links, start, end, displayPose, look, focus, loopStart, onToggleGrid, ribbon }: LessonView & {
   position: number;
   links: KinematicsDocument["joints"];
   start: number;
   end: number;
-  arcs: boolean;
+  displayPose: DisplayPose;
   look: Appearance;
   ribbon?: Ribbon;
 }) {
-  const sample = useMemo(() => arcs ? prepareArcs(data) : null, [data, arcs]);
-  const estimate = sample?.(position);
-  const points = estimate?.points ?? scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
   const sweep = useMemo(() => ribbon && { data, place, ...ribbon }, [data, place, ribbon]);
   const joints = links.map((joint, index) => ({
     ...joint,
-    position: place(points[index]),
+    position: place(displayPose.points[index]),
     confidence: 1,
   }));
   const trails = [...new Set([focus.startMarker, focus.endMarker])].map((name) => {
@@ -133,9 +130,7 @@ function Scene({ data, frame, position, links, start, end, arcs, look, focus, lo
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
-        {arcs && frame !== position && (estimate?.fallback
-          ? ` · Linear Fallback on ${estimate.fallback} ${estimate.fallback === 1 ? "Link" : "Links"}`
-          : " · Segment Arcs")}
+        {displayPose.arcLabel && ` · ${displayPose.arcLabel}`}
       </span>
       <label className="absolute bottom-3 left-3 flex min-h-11 items-center gap-2 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         <input type="checkbox" checked={focus.showGrid} onChange={onToggleGrid} />
@@ -359,26 +354,41 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const editor = useMarkerLinks(data.joints);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
+  const useArcs = review.smooth && review.arcs && !reduced;
+  const sampleArcs = useMemo(() => useArcs ? prepareArcs(data) : null, [data, useArcs]);
+  const estimate = position === frame ? undefined : sampleArcs?.(position);
+  const fallback = estimate?.fallback ?? 0;
+  const displayPose: DisplayPose = {
+    points: estimate?.points ?? scenePoints(data.frames, position),
+    arcLabel: !estimate
+      ? null
+      : fallback
+        ? `Linear Fallback on ${fallback} ${fallback === 1 ? "Link" : "Links"}`
+        : "Segment Arcs",
+  };
   const tools = useRibbon(data, start, frame);
-  const [saved, save] = useState({ data, style: DEFAULT_MARKERS, open: false });
-  if (saved.data !== data) save({ data, style: DEFAULT_MARKERS, open: false });
-  const style = saved.data === data ? saved.style : DEFAULT_MARKERS;
-  const look = useMemo(() => appearance(editor.joints, style), [editor.joints, style]);
+  const styling = useMarkerStyling(data, editor.joints, tools.options.open);
+  const { look } = styling;
+  // Visual links never replace the recorded graph used by interpolation or readings.
+  const drawing = useMemo(
+    () => editor.joints === data.joints ? data : { ...data, joints: editor.joints },
+    [data, editor.joints],
+  );
   // Preferences survive edits/panel switches; a replaced recording clears them (#17754).
   const [lesson, setLesson] = useState(() => ({ data, focus: focusFor(data) }));
   if (lesson.data !== data) setLesson({ data, focus: focusFor(data) });
-  const focus = lesson.focus;
+  const focus = { ...lesson.focus, showGrid: look.grid };
   const onFocus = (next: LessonFocusState) => setLesson({ data, focus: next });
   const view = {
     data,
     frame,
     position,
     look,
-    arcs: review.smooth && review.arcs && !reduced,
+    displayPose,
     focus,
     loopStart: start,
     ribbon: tools.ribbon,
-    onToggleGrid: () => onFocus(toggleGrid(focus)),
+    onToggleGrid: styling.toggleGrid,
   };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
@@ -386,7 +396,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const panels = [
     <PosePane
       key={0}
-      data={view.data}
+      data={drawing}
       frame={frame}
       settings={pose.settings}
       change={(settings) => setPose({ data, settings })}
@@ -400,7 +410,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
     <section aria-label="3D Kinematics" className={BOX}>
       <Views phone={phone} panels={panels} paired={
         <ErrorBoundary key="paired" fallback="Paired Views Unavailable">
-          <PairedView data={data} frame={frame} position={position} />
+          <PairedView data={data} links={editor.joints} frame={frame} position={position} displayPose={displayPose} />
         </ErrorBoundary>
       } />
       {data.joints.length >= 2 && (
@@ -430,20 +440,13 @@ function Motion({ data }: { data: KinematicsDocument }) {
       </TimeRuler>
       <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
-      <RibbonTools {...tools} />
-      <MarkerStyling
-        data={data}
-        style={style}
-        neighbors={look.neighbors}
-        open={saved.open}
-        show={(open) => save({ ...saved, open })}
-        update={(next) => save({ ...saved, style: next })}
-      />
+      <RibbonTools {...tools} focus={styling.focus} grid={look.grid} toggleGrid={styling.toggleGrid} />
+      <MarkerStyling {...styling.panel} />
       {data.joints.length > 1 && <MarkerLinks editor={editor} />}
       {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
       <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
       {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
-      <PositionSheet data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
+      <PositionSheet drawing={drawing} data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
     </section>
   );
 }

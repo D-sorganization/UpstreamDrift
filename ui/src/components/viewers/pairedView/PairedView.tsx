@@ -5,7 +5,14 @@ import type { KinematicsDocument, Point } from "../kinematicsDocument";
 import { scenePoints } from "../playback";
 import { fitPair, orientation } from "./projection";
 
-type Props = { data: KinematicsDocument; frame: number; position: number };
+export type DisplayPose = { points: readonly Point[]; arcLabel: string | null };
+type Props = {
+  data: KinematicsDocument;
+  frame: number;
+  position: number;
+  displayPose?: DisplayPose;
+  links?: KinematicsDocument["joints"];
+};
 type Pose = {
   points: Point[];
   parents: number[];
@@ -64,7 +71,7 @@ function metres(value: number) {
 
 const AXES = ["Along Target", "Across Target", "Up"];
 
-export function PairedView({ data, frame, position }: Props) {
+export function PairedView({ data, frame, position, displayPose, links = data.joints }: Props) {
   const id = useId();
   const defaults = { data, joint: 0, angle: 0, left: false, guides: false, pin: null as number | null };
   const [settings, set] = useState(defaults);
@@ -76,10 +83,10 @@ export function PairedView({ data, frame, position }: Props) {
     [data, project, left]);
   const pinButton = useRef<HTMLButtonElement>(null);
   const parents = useMemo(() => {
-    const names = new Map(data.joints.map(({ name }, index) => [name, index]));
-    return data.joints.map(({ parent }) => parent === null ? -1 : names.get(parent) ?? -1);
-  }, [data]);
-  const points = scenePoints(data.frames, position).map(locate);
+    const names = new Map(links.map(({ name }, index) => [name, index]));
+    return links.map(({ parent }) => parent === null ? -1 : names.get(parent) ?? -1);
+  }, [links]);
+  const points = (displayPose?.points ?? scenePoints(data.frames, position)).map(locate);
   const pinned = pin === null ? null : data.frames[pin].map(locate);
   const reference = pin === null ? null : project(data.frames[pin][joint]);
   const recorded = project(data.frames[frame][joint]);
@@ -157,7 +164,8 @@ export function PairedView({ data, frame, position }: Props) {
         })}
       </div>
       <p className="text-xs">
-        {status} · Frame {frame + 1}{position === frame ? "" : " → " + (frame + 2)}
+        {status}{displayPose?.arcLabel && ` · ${displayPose.arcLabel}`} · Frame {frame + 1}
+        {position === frame ? "" : " → " + (frame + 2)}
         {" · Grid "}{Number(grid.toPrecision(3))} m{pinned && " · Dashed outline shows the pinned pose"}
       </p>
       {guides && <p className="text-xs">

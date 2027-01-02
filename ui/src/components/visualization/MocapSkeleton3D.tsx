@@ -51,7 +51,7 @@ interface MocapSkeleton3DProps {
   focusedMarkers?: readonly string[];
   extraLinks?: readonly (readonly [string, string])[];
   trails?: readonly MarkerTrail[];
-  sweep?: Sweep & { fill: boolean; grid: boolean };
+  sweep?: Sweep & { fill: boolean };
 }
 
 /** Normalize a joint position into a 3-tuple (missing z treated as 0). */
@@ -169,7 +169,7 @@ export function MocapSkeleton3D({
 }: MocapSkeleton3DProps) {
   const [x, y, z] = fit?.center ?? [0, 0, 0];
   const r = fit?.radius ?? 1;
-  const gridVisible = showGrid && look.grid && (!sweep || sweep.grid);
+  const gridVisible = showGrid && look.grid;
   // A bounding sphere at 3 radii subtends less than the 25° half field.
   const eye: [number, number, number] = fit
     ? [x + r * 1.2, y + r * 0.6, z + r * 2.7]

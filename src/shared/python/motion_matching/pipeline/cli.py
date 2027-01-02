@@ -10,7 +10,7 @@ import json
 import logging
 from pathlib import Path
 import time
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal
 
 import numpy as np
 
@@ -41,8 +41,6 @@ from src.shared.python.motion_matching.pipeline.address import (
     prepare_hip_spec,
     _refine_address,
     record_calibrated_address,
-    scaled_offsets,
-    search_segment_scales,
     solve_address_stage,
 )
 from src.shared.python.motion_matching.pipeline.address_feet import (
@@ -138,7 +136,6 @@ from src.shared.python.motion_matching.pipeline.reference import (
     render_playback,
     smooth_lane,
     smooth_lane_into_receipt,
-    smooth_reference,
 )
 from src.shared.python.motion_matching.pipeline.weld_projection import (
     weld_consistent_track,
@@ -151,6 +148,10 @@ from src.shared.python.motion_matching.pipeline.marker_selection import (
 )
 from src.shared.python.motion_matching.pipeline.plant import (
     get_plant,
+)
+from src.shared.python.motion_matching.segment_scale_search import (
+    scaled_offsets,
+    search_segment_scales,
 )
 from src.shared.python.motion_matching.tour_capture_contract import load_tour_capture
 

@@ -24,4 +24,4 @@ The root Bushing Joint also exposes six actuator-sensing channels under HipLogs.
 
 `tour_fit_state.verify_native_initial_state` requires declared q/qd and native kinematic marker projection to agree with a forward replay, while reporting nonzero capture residual independently. This allows calibrated geometry/attachments without falsely requiring perfect initial marker fit or relaxing physical-state verification.
 
-[Return to the Shared Infrastructure Directory](part-02-sidekick-ai-chat-agentic-assistant.md#native-simscape-marker-frames)
+[Return to the Shared Infrastructure Directory](../shared-infrastructure.md)

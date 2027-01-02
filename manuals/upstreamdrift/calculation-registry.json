@@ -6,6 +6,11 @@
   "inventory_commit": null,
   "blockers": [
     {
+      "id": "UP-D1-lineage-parity-admission-inventory",
+      "owner": "UpstreamDrift issue #14756, PR #17172",
+      "resolution": "Inventory motion_matching/lineage_parity_admission_gate.py and chapter 16's lineage admission marker statistic: aligned finite SI marker arrays in z_up_rh, maximum across markers of time-RMS Euclidean XYZ residuals, and the final 20 percent time window. Existing ceilings remain 1.0e-4 m whole-horizon and 1.5e-4 m terminal. The pooled statistic admitted a synthetic 10.9 mm marker among 4000 markers; failing-first regressions now require rejection, bound XYZ distance and isolate each unchanged ceiling. Synthetic software admission checks do not establish native replay, pointwise bounds, continuous-time convergence or physical qualification."
+    },
+    {
       "id": "UP-D1-native-muscle-asset-admission-inventory",
       "owner": "UpstreamDrift issues #11819 and #12148, F07 #11791",
       "resolution": "Inventory tour_matching/model_admission.py, _native_model_inventory.py and model_variants.py with provisional chapters 18-native-model-admission.qmd and 61-opensim-native-muscle-capability.qmd. Pinned XML declarations and native initialize/component/state observations remain structurally observed and scientifically unqualified. The legacy eight-name muscle target list is not executable support: actuator/state/capability claims require source-bound native readback; unavailable SDK is unknown and the shipped golf source currently reads back zero muscles. Effective muscle options, recursive component inventories and caller-declared attachment/coordinate maps do not prove anatomy, capacity, complete resources, licensing, equilibrium, contact physics or independent replay. Loaded serialization/runtime hashes do not close compiled binary/resource provenance. Synthetic native and 520-declaration source tests do not qualify an external full-body model. F07/F08 and all-model six-engine matching remain open."
@@ -615,11 +620,32 @@
       "affinedrift_theory_url": "https://affinedrift.com/articles/technology-club-fitting.html"
     },
     {
+      "id": "UP-CALC-swing-reference-kinetics",
+      "title": "Swing-Versus-Reference Kinetics Channels",
+      "owner": "Refs #18506; Refs #18501",
+      "evidence_class": "provisional",
+      "manual_chapter": "manuals/upstreamdrift/chapters/74-swing-reference-kinetics.qmd",
+      "implementation_paths": [
+        "scripts/swing_compare_kinetics/packages.py",
+        "scripts/swing_compare_kinetics/__main__.py",
+        "scripts/swing_compare_kinetics/render.py",
+        "src/shared/python/swing_comparison/kinetics_pair.py"
+      ],
+      "notation_symbol_ids": [
+        "H",
+        "E",
+        "F",
+        "M",
+        "P"
+      ],
+      "affinedrift_theory_url": "https://affinedrift.com/articles/The_Physics_of_Golf/quarto/ch30_kinetic_chain.html"
+    },
+    {
       "id": "UP-CALC-swinglab-grip-adjustments",
       "title": "SwingLab Grip Adjustments",
       "owner": "Refs #18533",
       "evidence_class": "provisional",
-      "manual_chapter": "manuals/upstreamdrift/chapters/74-swinglab-grip-adjustments.qmd",
+      "manual_chapter": "manuals/upstreamdrift/chapters/75-swinglab-grip-adjustments.qmd",
       "implementation_paths": [
         "src/motion_capture/swinglab_viewer/grip.mjs",
         "src/motion_capture/swinglab_viewer/grip_controls.mjs",

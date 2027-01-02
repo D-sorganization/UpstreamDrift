@@ -59,3 +59,19 @@ def test_radial_and_ulnar_thresholds_are_distinct(side):
     assert sample(side, ulnar=-25).range_flag
     assert not sample(side, ulnar=25).range_flag
     assert sample(side, ulnar=90).range_flag
+
+
+@pytest.mark.parametrize("side", ["L", "R"])
+def test_coupled_limit_inside_axis_box_preserves_landmarks(side):
+    out = sample(side, flex=60, ulnar=-15, roll=55, centre=0.011)
+    assert out.range_flag and out.centre_flag
+    assert out.coupled_q == pytest.approx(1.4625)
+    assert out.angles.flexion_deg[0] == pytest.approx(60)
+    assert out.angles.ulnar_deviation_deg[0] == pytest.approx(-15)
+    assert not sample(side, flex=60, ulnar=15).range_flag
+    assert sample(side, ulnar=90).coupled_q is None
+
+
+def test_collinear_styloids_are_rejected():
+    with pytest.raises(ValueError, match="nonzero"):
+        sample(elbow=[0.2, -0.4, 1.25])

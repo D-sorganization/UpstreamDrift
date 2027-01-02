@@ -218,6 +218,33 @@ and their 16 receipts are reproduced with `scripts/same_input_bundle.py`
 opt-in finer effort hold is `export --effort-hold-ms 0.125`; its engine-free
 test is `tests/unit/motion_matching/same_input/test_effort_hold.py`.
 
+## Lineage Admission Marker Statistic (#14756)
+
+`EngineFitSubmissionV1.compute_pairwise_metrics` compares aligned marker arrays
+of shape `(time, marker, XYZ)` in metres, in the common `z_up_rh` frame. Shapes,
+finite samples, strictly increasing clocks and timestamp skew are validated;
+marker order must already correspond. No interpolation or calibration is done.
+For marker j and sample i, let d(i,j) be candidate position minus reference
+position. The whole-horizon statistic is
+`max_j sqrt(mean_i(sum_XYZ(d(i,j)**2)))`; the terminal statistic uses only
+samples at or after `t[0] + 0.8 * (t[-1] - t[0])`. Thus each marker's Euclidean
+RMS is bounded separately. Time samples have equal weight, including on a
+nonuniform clock; this is not a continuous-time integral or a pointwise maximum.
+
+The unchanged whole-horizon and terminal ceilings are `1.0e-4 m` and
+`1.5e-4 m`, respectively, with equality allowed and stricter policies permitted.
+Receipt fields `pos_pairwise_rms_m` and `terminal_pos_rms_m` carry the largest
+per-marker RMS. The former pooled XYZ/marker mean was rejected: one sustained
+10.9 mm marker residual among 4,000 markers yielded only `9.9503e-5 m` and
+was admitted. The corrected statistic reports `0.0109 m` and rejects it.
+
+Reproduce the synthetic regression and unchanged lineage/torque contracts with
+`python3 -m pytest -q tests/unit/motion_matching/test_lineage_parity_admission_gate_14756.py tests/unit/motion_matching/test_lineage_parity_admission_gate_contracts_14756.py tests/unit/motion_matching/test_lineage_parity_admission_audit_16886.py`.
+Fixtures cover whole-horizon and terminal dilution, one versus 4,000 markers,
+XYZ distance, and values immediately below and above both existing ceilings.
+These are software admission checks; no physical or native replay acceptance
+is established.
+
 ## Assumptions and Limitations
 
 - Two bundles were compared (one driver, one 7-iron), each from one

@@ -1,0 +1,4 @@
+## Shaft Report Adapter
+
+[Shaft Report Adapter](../../../src/shared/python/showcase/shaft_report_adapter.py) — Pass the trusted WP4a `manifest_sha256` and shaft preset ID to `load_shaft_report_section`. The returned HTML uses URLs relative to the verified, immutable package. The adapter reads only the manifest and files listed in it. It verifies all bytes and embeds only the selected preset.
+Set the writer's shaft runs to `SHAFT_FLEX_RUNS`. Supply views `plot`, `table`, `FO`, `DTL`, `FO_clip` and `DTL_clip` for each run. Use PNG, JPEG or WebP for plots and stills, UTF-8 CSV with unique headers for tables, and MP4 or WebM for clips. Add a suffix such as `_peak_load` for multiple exposures. A clips-only package cannot supply a complete section. See the [writer fixture](../../../tests/unit/showcase/test_shaft_report_adapter.py).
