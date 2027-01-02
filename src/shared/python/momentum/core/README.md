@@ -31,3 +31,10 @@ Uncertainty is a sensitivity estimate only: event timing shift combined with sup
 It excludes marker, inertia and club model error. `score` is RMS difference over RMS uncertainty, address to impact.
 `thoracic` is the lower body acting on the upper body. `python -m src.shared.python.momentum.core.dynamics --help`
 rebuilds both presets from two dynamics archives.
+Comparison validates both source clocks and every consumed vector before interpolation: frame times must be
+finite and strictly increasing, and vector components must be finite real numbers (booleans are rejected).
+A legitimately missing interface sample is not an error; it stays null. For a comparison trace,
+`determinable` therefore means the load is present in every frame of both swings and every present load is
+determinable. That differs from v1 `Interface.determinable`, which only says whether a present combined
+closed-loop wrench may be split: a trace can be not determinable purely because a load is absent somewhere,
+while every load that is present could be split.
