@@ -25,3 +25,10 @@ export function studioLights(THREE, group, bounds, floor) {
   group.add(fill, key, key.target, ground);
   return { key, fill, ground };
 }
+
+/** Light the studio for a backdrop spec: same two lights, and no shadow floor over a fairway. */
+export function applyBackdropLighting({ key, fill, ground }, { lighting, fairway }) {
+  key.intensity = lighting.sunIntensity;
+  fill.intensity = lighting.hemisphereIntensity;
+  ground.visible = !fairway.visible;
+}

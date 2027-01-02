@@ -134,11 +134,7 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
     },
     layers(distal){layered=Boolean(distal);},
     tint(enabled){paint(enabled?'sides':null);},
-    setBackdrop({lighting,fairway}){
-      lights.key.intensity=lighting.sunIntensity;
-      lights.fill.intensity=lighting.hemisphereIntensity;
-      lights.ground.visible=!fairway.visible;
-    },
+    setBackdrop(spec){ applyBackdropLighting(lights,spec); },
     dispose(){
       lights?.key.shadow.map?.dispose();
       object.traverse(child=>{child.geometry?.dispose();child.material?.dispose();});
