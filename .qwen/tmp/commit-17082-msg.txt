@@ -1,0 +1,14 @@
+test(motion-matching): calibrate the fit oracle's warm start to the post-#17073 units
+
+After gear="1", theta is a joint torque in N.m, so a warm start at 1% of the
+polynomial bound box (up to 10 N.m at the constant term) begins SLSQP outside
+the near-linear regime. The unchanged 10x progress contract measured 7.62x at
+that start on the locked MuJoCo 3.8.0 (best 4.4625e-3 vs initial 3.4001e-2), so
+the oracle was red at every supported version even though nothing was
+mis-wired.
+
+At 2e-3 of the box the same contract measures 548x (MuJoCo 3.8.0, the lockfile
+pin), 255x (3.17.0) and 132x (3.3.4, below the pin). The docstring now records
+the measured numbers instead of the near-linear-regime assumption.
+
+Model: subq/subq-savant-1.4
