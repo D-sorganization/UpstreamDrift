@@ -6,7 +6,7 @@ Enforces:
    the exact same 40-character git SHA.
 3. Makefile `install` target references requirements-tools.txt and launch_upstream_drift.py
    references requirements-tools.txt.
-4. pyproject.toml `rust` optional extra covers all Maturin extension packages under rust_core.
+4. No optional extra depends on an unpublished package (e.g. a rust_core crate).
 5. deploy/ directory is populated with README.md and .gitkeep is removed.
 """
 
@@ -121,39 +121,6 @@ def test_makefile_and_launcher_reference_requirements_tools() -> None:
     )
 
 
-def test_rust_extra_covers_all_maturin_crates() -> None:
-    pyproject_path = REPO_ROOT / "pyproject.toml"
-    assert pyproject_path.exists(), f"Missing pyproject.toml at {pyproject_path}"
-
-    with open(pyproject_path, "rb") as f:
-        root_data = tomllib.load(f)
-
-    rust_extra = (
-        root_data.get("project", {}).get("optional-dependencies", {}).get("rust", [])
-    )
-    assert len(rust_extra) > 0, "Optional extra 'rust' must not be empty"
-
-    declared_rust_packages = {
-        re.split(r"[><=~!]", req.strip())[0].strip() for req in rust_extra
-    }
-
-    rust_core_dir = REPO_ROOT / "rust_core"
-    crate_pyprojects = sorted(rust_core_dir.glob("*/pyproject.toml"))
-    assert len(crate_pyprojects) > 0, (
-        f"No pyproject.toml files found in {rust_core_dir}/*"
-    )
-
-    for crate_pyproject in crate_pyprojects:
-        with open(crate_pyproject, "rb") as f:
-            crate_data = tomllib.load(f)
-        crate_name = crate_data.get("project", {}).get("name")
-        assert crate_name, f"Missing [project].name in {crate_pyproject}"
-        assert crate_name in declared_rust_packages, (
-            f"Maturin crate '{crate_name}' from {crate_pyproject.relative_to(REPO_ROOT)} "
-            f"is missing from [project.optional-dependencies].rust in pyproject.toml"
-        )
-
-
 def _requirement_name(spec: str) -> str:
     """Return the normalized distribution name from a PEP 508 requirement."""
     match = re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec)
@@ -184,41 +151,89 @@ def _expand_extra(optional_deps: dict[str, list[str]], extra: str) -> set[str]:
     return names
 
 
-def test_all_extra_excludes_unpublished_maturin_crates() -> None:
-    """``pip install -e '.[all]'`` must not look up unpublished PyPI Rust crates.
-
-    The Maturin extension crates under ``rust_core/`` are built locally with
-    maturin; they are not published to PyPI. Pulling the ``rust`` extra into
-    ``all`` therefore breaks a clean install with
-    ``No matching distribution found for upstream-physics`` (#16550).
-    """
-    pyproject_path = REPO_ROOT / "pyproject.toml"
-    with open(pyproject_path, "rb") as f:
-        data = tomllib.load(f)
-
-    optional_deps = data.get("project", {}).get("optional-dependencies", {})
-    assert "all" in optional_deps, "pyproject.toml must define an 'all' extra"
-
-    all_closure = _expand_extra(optional_deps, "all")
-
-    local_crates: set[str] = set()
+def _local_crate_names() -> set[str]:
+    """Return the distribution names of the unpublished crates under rust_core."""
+    names: set[str] = set()
     for crate_pyproject in sorted((REPO_ROOT / "rust_core").glob("*/pyproject.toml")):
         with open(crate_pyproject, "rb") as f:
-            crate_data = tomllib.load(f)
-        crate_name = crate_data.get("project", {}).get("name")
+            crate_name = tomllib.load(f).get("project", {}).get("name")
         assert crate_name, f"Missing [project].name in {crate_pyproject}"
-        local_crates.add(crate_name.lower().replace("_", "-"))
+        names.add(_requirement_name(crate_name))
+    assert names, "No Maturin crates found under rust_core/"
+    return names
 
-    unpublished = sorted(all_closure & local_crates)
-    assert not unpublished, (
-        "The 'all' extra pulls unpublished PyPI Rust crates: "
-        f"{unpublished}. Remove the 'rust' extra from 'all'; build the Rust "
-        "kernel locally with maturin instead (see CONTRIBUTING.md)."
+
+def test_no_extra_depends_on_an_unpublished_package() -> None:
+    """Every extra must be installable from PyPI (#18563, #16550).
+
+    The Maturin crates under ``rust_core/`` are built locally and are not
+    published by this project. Naming one in an extra either fails the install
+    or resolves to a third party's package of the same name.
+    """
+    with open(REPO_ROOT / "pyproject.toml", "rb") as f:
+        optional_deps = tomllib.load(f)["project"]["optional-dependencies"]
+
+    local_crates = _local_crate_names()
+    offenders = {
+        extra: sorted(
+            name
+            for name in map(_requirement_name, specs)
+            if name in local_crates
+            or (name.startswith("upstream-") and name != "upstream-drift")
+        )
+        for extra, specs in optional_deps.items()
+    }
+    offenders = {extra: names for extra, names in offenders.items() if names}
+    assert not offenders, (
+        f"Extras depend on unpublished packages: {offenders}. Build the Rust "
+        "crates locally with maturin instead (see CONTRIBUTING.md)."
     )
 
-    # Guard against a trivial fix that empties `all` instead of dropping `rust`.
-    assert "upstream-drift" in all_closure
-    assert "pytest" in all_closure, "'all' must still aggregate the dev extra"
+    # Guard against a trivial fix that empties `all`.
+    assert "pytest" in _expand_extra(optional_deps, "all")
+
+
+REMOVED_EXTRA_RES = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"\b(?:rust|mocap-io|mocap-preproc)`?\s+extra\b",
+        r"(?:upstream-drift|\.)\[[^\]\n]*\b(?:rust|mocap-io|mocap-preproc)\b[^\]\n]*\]",
+        r"\binstall\s+(?:[\w-]+\s+or\s+)?upstream-mocap-(?:io|preproc)\b",
+        r"\bor\s+upstream-mocap-(?:io|preproc)\)",
+    )
+)
+# Dated records keep the names that were true when they were written.
+HISTORICAL_DOC_DIRS = (
+    "docs/archive/",
+    "docs/audits/",
+    "docs/spec/",
+    "docs/development/technical-scientific-audit/",
+)
+
+
+def _current_text_files() -> list[Path]:
+    """Return the user-facing docs and source files that must stay current."""
+    files = [REPO_ROOT / "README.md", REPO_ROOT / "CONTRIBUTING.md"]
+    for pattern in ("docs/**/*.md", "deploy/**/*.md", "src/**/*.py", "tests/**/*.py"):
+        files.extend(REPO_ROOT.glob(pattern))
+    skipped = (*HISTORICAL_DOC_DIRS, Path(__file__).relative_to(REPO_ROOT).as_posix())
+    return [
+        path
+        for path in files
+        if not path.relative_to(REPO_ROOT).as_posix().startswith(skipped)
+    ]
+
+
+def test_no_current_text_points_to_a_removed_extra() -> None:
+    """Docs and messages must not send users to a removed extra (#18563)."""
+    offenders = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}: {match.group(0)!r}"
+        for path in _current_text_files()
+        for text in [path.read_text(encoding="utf-8", errors="replace")]
+        for pattern in REMOVED_EXTRA_RES
+        for match in pattern.finditer(text)
+    ]
+    assert not offenders, f"Stale references to removed extras: {offenders}"
 
 
 def test_deploy_directory_is_populated() -> None:

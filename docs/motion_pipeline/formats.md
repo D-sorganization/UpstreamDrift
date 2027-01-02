@@ -246,8 +246,9 @@ For MediaPipe objects the reader uses `visibility`, then `presence` if
 
 ### C3D
 
-- **Binary Format**: Parsed by the Rust `upstream_mocap_io` wheel when the
-  `mocap-io` extra is installed, with an `ezc3d` fallback (the `c3d` extra).
+- **Binary Format**: Parsed by the Rust `upstream_mocap_io` wheel when it is
+  built locally with maturin (see [CONTRIBUTING.md](../../CONTRIBUTING.md)), with
+  an `ezc3d` fallback (the `c3d` extra).
   The unrelated `py-c3d` package is **not** used.
 - **Contains**: Analog data (force plates) + point data (markers)
 - **Confidence**: Stored as residuals (lower = better)
