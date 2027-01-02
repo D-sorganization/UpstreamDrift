@@ -36,8 +36,9 @@ function siteGap(a,b){
 function surfaceOffset(frame,key){
   const names=frame.surfaceMarkers?.[key];
   if(!names)return;
-  // Position-only upper-arm sensors are segment samples, not elbow centres.
-  if(names.length===1 && names[0]===key[0]+'UprArm')return {shoulder:key[0]+'S'};
+  // No calibrated attachment exists for a position-only upper-arm sample.
+  // Keep its original joint-target comparison; do not invent a segment fraction.
+  if(names.length===1 && names[0]===key[0]+'UprArm')return;
   const sites=names.map(name=>fitMarkers[name]);
   if(!sites.every(site=>site&&site.body===sites[0].body))throw Error('Missing marker attachment');
   return {body:sites[0].body,offset:mean(...sites.map(site=>site.offset_m))};
@@ -168,11 +169,11 @@ function fitFrame(frame,normalize,previous,iterations,club,faceTarget=null){
     const {frames,bodies}=fk(pose),r=[];
     for(const [key,p,site] of targets){
       const body=site?.body||key,offset=site?.offset;
-      const m=frames[body]||bodies[body],shoulder=frames[site?.shoulder];
+      const m=frames[body]||bodies[body];
       const w=!weighted?1:key==='Clubhead'?2:measured&&key===anchor?1.5:1;
       for(let i=0;i<3;i++){
         const shift=offset?offset[0]*m[i]+offset[1]*m[4+i]+offset[2]*m[8+i]:0;
-        const point=shoulder?(m[12+i]+shoulder[12+i])/2:m[12+i]+shift;
+        const point=m[12+i]+shift;
         r.push(w*(point-p[i]));
       }
     }
@@ -264,8 +265,9 @@ function fitFrame(frame,normalize,previous,iterations,club,faceTarget=null){
   const clubLabel=adjustedClub?
     'Club adjusted (tip discrepancy '+Math.round(1000*clubErrorM/normalize.scale)+' mm)':'Club fitted';
   const source=!club?'No club data':plane?clubLabel+' · face plane adjusted':frame.Clubhead?clubLabel+' · face inferred':'Club and face inferred';
-  const warning=gapM>closureLimitM?' · Grip closure unresolved':'';
-  return {pose,club,segments,gapM,twistRad,clubErrorM,label:rms+warning+' · '+source+' · Joint centers inferred · wrists prior-dominated'};
+  const failedQualityCheck=gapM>closureLimitM;
+  const warning=failedQualityCheck?' · Grip closure unresolved':'';
+  return {pose,club,segments,gapM,twistRad,clubErrorM,failedQualityCheck,label:rms+warning+' · '+source+' · Joint centers inferred · wrists prior-dominated'};
 }
 
 /** Re-solve from the neutral fit, never accumulate edits into measured landmarks. */

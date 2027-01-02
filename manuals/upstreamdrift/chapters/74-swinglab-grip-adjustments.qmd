@@ -156,13 +156,13 @@ identity, distal selection, independent sliders and reference skin pixels.
 
 ### Upper-Arm Sensors and Driver Seating
 
-When digitized or explicit elbow observations are absent, treat an
-UprArm position as a segment proxy at $(S+E)/2$ between the fitted
-shoulder and elbow. This approximation has no subject calibration.
-Original landmark RMS retains the raw joint comparison. With both
-upper-arm proxies, no shoulders and both wrists above the hip, try the
+The uncalibrated upper-arm segment-midpoint proxy is withdrawn.
+When digitized or explicit elbow observations are absent, keep the original
+UprArm-to-elbow target comparison. This fallback does not establish an
+anatomical elbow location. With both upper-arm samples, no shoulders
+and both wrists above the hip, try the
 same bent start with yaw $\theta=\mathrm{atan2}(-d_x,d_y)$ from the
-left minus right proxy vector $d$. Initialize hip yaw at $0.6\theta$
+left minus right sample vector $d$. Initialize hip yaw at $0.6\theta$
 and thoracic yaw at $0.4\theta$ clipped to $\pm0.85$ rad. Apply the
 same weld and target acceptance checks. An address-only initialization
 can converge to a poor raised-club solution.
@@ -178,3 +178,13 @@ Neither a missing hand nor a shaft orientation is independently recovered.
 The colored shoulder-to-wrist lines show inferred joint paths through
 occlusion. Body isolation intentionally excludes both arms and club.
 Use the synthetic checks above to verify short-reach seating and labels.
+
+### Fit Quality Disclosure
+
+The existing grip-closure warning condition, $g > 0.002$ m, also shows the
+plain stage label "Fit failed quality check". No tolerance is changed.
+The label remains visible when either fitted clock fails that check and
+when a visible reference fails it. Isolation does not suppress it.
+Passing this closure check does not qualify the landmark fit or validate
+an inferred swing physically. The fit remains unaccepted; no further fit
+optimization is part of this correction.

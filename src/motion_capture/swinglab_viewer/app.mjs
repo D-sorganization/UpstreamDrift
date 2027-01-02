@@ -403,6 +403,8 @@ function show(frame) {
   measuredOverlay(swing);
   if (swing.centers?.ground.visible) swing.centers.show(trailStart(), frame);
   displayGhost(frame);
+  $('fitQuality').hidden=!(swing.studio.failedQualityCheck ||
+    (ghost?.studio?.object.visible && ghost.studio.failedQualityCheck));
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
   render();
 }

@@ -192,6 +192,7 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
         roll:squareClub(normal(world),gripRig.shaftDirection(world),target)};
     },
     show(i){
+      this.failedQualityCheck=false;
       figure.visible=Boolean(basis);
       if(!basis)return 'Markers only · stance unavailable';
       if(reference)for(const {material} of figure.children){
@@ -201,9 +202,12 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
       }
       const settings=reference||!hasClub?nativeGrip:gripSettings;
       const {fit,world}=solve(tracks[0].targets,clocks?.body??i,settings);
+      this.failedQualityCheck=fit.failedQualityCheck;
       let rendered=world;
       if(clocks && clocks.body!==clocks.arms){
-        const distal=solve(source,clocks.arms,settings).fit.pose;
+        const armFit=solve(source,clocks.arms,settings).fit;
+        this.failedQualityCheck ||= armFit.failedQualityCheck;
+        const distal=armFit.pose;
         const pose=mixFittedPose(fit.pose,distal);
         rendered=gripRig.evaluate(pose,settings);
       }

@@ -105,6 +105,24 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
 });
 
 /** The drawn canvas alone, read in the task that drew it: WebGL clears its buffer afterwards. */
+const cameraRaster = async (page) => {
+  await settleViewer(page);
+  return page.evaluate(() => {
+    document.getElementById('frame').dispatchEvent(new Event('input'));
+    const canvas = document.getElementById('scene');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    // readPixels completes the submitted GPU draw before the buffer is cleared.
+    // Hash the exact RGBA raster, retaining strict equality for camera and reset.
+    const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    if (!pixels.some((value, i) => value !== pixels[i % 4]))
+      throw new Error('Camera comparison requires a nonblank rendered raster');
+    const dimensions = [canvas.width, canvas.height];
+    return crypto.subtle.digest('SHA-256', pixels).then(hash =>
+      [...dimensions, ...new Uint8Array(hash)].join(':'));
+  });
+};
+/** PNG capture for image-decoding probes below. */
 const drawn = async (page) => {
   await settleViewer(page);
   return page.evaluate(() => {
@@ -141,16 +159,16 @@ test('controls: step, speed, keys, cameras, traces and a clear stage', SKIP, asy
       const controlled = (await toggle.getAttribute('aria-controls')).split(' ');
       assert.deepEqual(await page.evaluate((ids) => ids.map((id) => document.getElementById(id)?.contains(document.getElementById('toggle'))), controlled), controlled.map(() => false), 'the switch controls panels, not itself');
 
-      const views = [await drawn(page)];
+      const views = [await cameraRaster(page)];
       for (const name of ['Face-On', 'DTL', 'Overhead', 'Impact']) {
         await page.getByRole('button', { name, exact: true }).click();
-        const image = await drawn(page);
+        const image = await cameraRaster(page);
         assert.ok(!views.includes(image), `${name} changes the view`);
         views.push(image);
       }
       await page.evaluate(() => document.activeElement.blur());
       await page.keyboard.press('r');
-      assert.ok(views[0] === await drawn(page), 'R restores the first view');
+      assert.ok(views[0] === await cameraRaster(page), 'R restores the first view');
 
       if (!await page.locator('#drawer').getAttribute('open').then((open) => open !== null)) await page.locator('#drawer summary').click();
       const active = () => page.locator('#joints input:checked').evaluateAll((boxes) => boxes.map((box) => box.value));

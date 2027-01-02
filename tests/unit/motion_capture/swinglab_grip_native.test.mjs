@@ -28,8 +28,16 @@ test('native wrists and forearms re-solve within bounds and reset deterministica
   runInNewContext(readFileSync(new URL('../../../src/apps/putting_studio/vendor/three.min.js',import.meta.url),'utf8'),ctx);
   const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
   const model=await new AsyncFunction('assets','THREE','createGripRig','defaultGrip','validateGrip','planeDirection','mean',
-    gripSource('kinematics.mjs').replaceAll('export ','')+gripSource('fit.mjs')+';return {fitGripFrame,gripRig,seed,limits,normalizer,mixFittedPose,sparseRaisedWrist};'
+    gripSource('kinematics.mjs').replaceAll('export ','')+gripSource('fit.mjs')+';return {fitGripFrame,gripRig,seed,limits,normalizer,mixFittedPose,sparseRaisedWrist,surfaceOffset,fitFrame};'
   )(assets,ctx.THREE,createGripRig,defaultGrip,validateGrip,planeDirection,(a,b)=>a.map((v,i)=>(v+b[i])/2));
+  for(const side of ['L','R']) {
+    const sample={surfaceMarkers:{[side+'E']:[side+'UprArm']}};
+    assert.equal(model.surfaceOffset(sample,side+'E'),undefined,'uncalibrated upper-arm samples keep the original joint target');
+  }
+  const failed=model.fitFrame({},p=>p,model.seed,0,true);
+  assert.ok(failed.gapM>.002,'the synthetic open seed fails the existing closure check');
+  assert.equal(failed.failedQualityCheck,true);
+  assert.match(failed.label,/Grip closure unresolved/);
   const marker={Hip:[0,0,.86],Head:[.26,0,1.5],LW:[.43,.045,.87],RW:[.46,-.04,.82],
     tibia_l:[.16,.19,.47],tibia_r:[.16,-.19,.47],talus_l:[.07,.24,.09],talus_r:[.07,-.24,.09],Clubhead:[1.12,0,.06]};
   const stance={...marker,cornerA:[0,0,0],cornerB:[0,0,1],cornerC:[0,1,0]};
@@ -39,6 +47,7 @@ test('native wrists and forearms re-solve within bounds and reset deterministica
     .distanceTo(new ctx.THREE.Vector3(...marker.LW))<1e-9);
   const aligned=model.fitGripFrame(stance,normalize,model.seed,24,true,defaultGrip());
   assert.ok(aligned.gapM<.002);
+  assert.equal(aligned.failedQualityCheck,false);
   const sparse={...marker,LE:[.3,.25,1.3],RE:[.4,-.1,1.3],LW:[.4,.2,1.5]};
   delete sparse.RW;
   assert.ok(model.sparseRaisedWrist(sparse,normalize,true));

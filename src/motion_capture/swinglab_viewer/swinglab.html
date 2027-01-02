@@ -209,7 +209,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 </head>
 <body>
 <div id="startup" role="status">SwingLab · Fitting the Golfer…</div>
-<div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas><aside id="poseLegend" aria-label="Pose Provenance"><div id="fitStatus" role="status"></div><label><input id="markers" type="checkbox" checked>Recorded Tracks and Club Markers</label></aside></div>
+<div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas><aside id="poseLegend" aria-label="Pose Provenance"><div id="fitQuality" role="status" hidden>Fit failed quality check</div><div id="fitStatus" role="status"></div><label><input id="markers" type="checkbox" checked>Recorded Tracks and Club Markers</label></aside></div>
 <dialog id="cohort" aria-labelledby="cohortTitle">
 <div class="row"><h2 id="cohortTitle">Cohort explorer</h2>
 <button id="importCohort">Open JSON</button><input id="cohortFile" type="file" accept=".json" multiple hidden>

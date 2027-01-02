@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -67,4 +67,44 @@ test('position-only swings retain independent fitted clocks and a tinted referen
   });
   assert.ok(pink[1]>pink[0]+100,'reference skin stays pink without markers');
   assert.deepEqual(errors,[]);
+});
+
+// Inject the native open-seed pose only into this generated synthetic fixture.
+// The production closure threshold and its failing result remain untouched.
+test('failed native fits stay plainly labeled on desktop and phone, including isolated clocks', {skip:!chromium}, async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'fit-quality-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=buildSwingLabHtml({baseDir:dir});
+  const source=readFileSync(file,'utf8');
+  const fixture=source.replace('fit=fitGripFrame(frame,basis.normalize,',
+    'fit=window.testOpenSeed?{...fitFrame({},p=>p,seed,0,hasClub),neutralPose:seed}:fitGripFrame(frame,basis.normalize,');
+  assert.notEqual(fixture,source);
+  writeFileSync(file,fixture);
+  const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']});
+  t.after(()=>browser.close());
+  for(const [width,height] of [[1280,800],[390,844]]){
+    const page=await browser.newPage({viewport:{width,height},offline:true});
+    await page.goto(pathToFileURL(file).href);
+    await readyViewer(page);
+    assert.equal(await page.locator('#fitQuality').isVisible(),false,'closed fit has no failure label');
+    await page.addInitScript(()=>{window.testOpenSeed=true;});
+    await page.reload();
+    await readyViewer(page);
+    const label=page.locator('#fitQuality');
+    assert.equal(await label.textContent(),'Fit failed quality check');
+    assert.ok(await label.isVisible());
+    const box=await label.boundingBox();
+    assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=height);
+    await page.click('#mix');
+    await page.selectOption('#primarySwing','1');
+    assert.ok(await label.isVisible(),'every selected failing swing is labeled');
+    await page.uncheck('#linkClocks');
+    await page.locator('#armClock').fill('40');
+    assert.ok(await label.isVisible(),'independent clocks retain the failure label');
+    await page.selectOption('#isolate','body');
+    assert.ok(await label.isVisible(),'isolation retains the failure label');
+    await page.selectOption('#isolate','arms');
+    assert.ok(await label.isVisible(),'arms-only retains the failure label');
+    await page.close();
+  }
 });
