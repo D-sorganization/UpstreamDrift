@@ -44,7 +44,7 @@ function compileJoint({ name, unit, reference, axis, anchor }, names) {
  * Verify the exact UTF-8 export before parsing. The caller supplies an independent SHA-256 pin.
  * Returned solver accepts named native positions (m, rad) and returns column-major world matrices.
  */
-export async function loadKinematics(raw, expectedHash) {
+export async function loadKinematics(raw, expectedHash, {alignCuffs=false}={}) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
   if (hex !== expectedHash) throw new Error('Kinematic manifest hash mismatch');
@@ -52,13 +52,23 @@ export async function loadKinematics(raw, expectedHash) {
   requireGeometry(doc?.schema === 'swinglab-kinematics/1' && doc.model === 'full_body_skinned_flex_v2');
   requireGeometry(typeof doc.source_sha256 === 'string' && /^[0-9a-f]{64}$/.test(doc.source_sha256));
   requireGeometry(Array.isArray(doc.bodies));
+  if (alignCuffs) {
+    for (const key of ['LWInputX','RWInputX']) requireGeometry(unitVector(doc.cuffTurns?.[key],4));
+  }
   const names = new Set(), bodyNames = new Set();
   const tree = doc.bodies.map((body, index) => {
     const { parent, name, joints } = body;
     requireGeometry(Number.isInteger(parent) && parent >= 0 && parent <= index);
     requireGeometry(typeof name === 'string' && name && !bodyNames.has(name) && Array.isArray(joints));
     bodyNames.add(name);
-    return { parent, name, local: placement(body), apply: joints.map((joint) => compileJoint(joint, names)) };
+    const apply = joints.map((joint) => compileJoint(joint, names));
+    const key = joints[0]?.name;
+    const turn = alignCuffs && (key==='LWInputX'||key==='RWInputX') && doc.cuffTurns[key];
+    if (turn) {
+      const correction = placement({ pos: [0, 0, 0], quat: turn });
+      apply.push(world => world.multiply(correction));
+    }
+    return { parent, name, local: placement(body), apply };
   });
   requireGeometry((names.size === 52 || (names.size === 55 && names.has('thoracic_flexion') && names.has('lumbar_flexion'))) && DRIVER_SLIDES.every((name) => names.has(name)));
   requireGeometry(doc.frames?.Grip && doc.frames.Clubhead);
