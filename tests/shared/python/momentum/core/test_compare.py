@@ -401,3 +401,58 @@ def test_numpy_body_scale_survives_strict_json():
         "height_m": 2.0,
         "estimated": False,
     }
+
+
+def strict_round_trip(result):
+    return json.loads(json.dumps(to_wire(result), allow_nan=False))
+
+
+def at_frame(swing, index, **changes):
+    """Swing with one frame's fields replaced."""
+    return with_frames(swing, lambda i, f: replace(f, **changes) if i == index else f)
+
+
+def with_legs(swing, index, **changes):
+    """Swing with the legs group replaced in one frame."""
+    groups = swing.visuals.frames[index].groups
+    legs = replace(groups["legs"], **changes)
+    return at_frame(swing, index, groups={**groups, "legs": legs})
+
+
+@pytest.mark.parametrize("name", ["gain", "stretch"])
+def test_numpy_fixture_factors_survive_strict_json(name):
+    pair = synthetic_pair(**{name: np.float32(1.25)})  # type: ignore[arg-type]
+    wire = strict_round_trip(compare(*pair, samples_per_phase=2))
+    native = synthetic_pair(**{name: 1.25})
+    assert wire == strict_round_trip(compare(*native, samples_per_phase=2))
+
+
+@pytest.mark.parametrize("linear", [(np.float32(0),) * 3, np.zeros(3, np.float32)])
+def test_numpy_source_numbers_survive_strict_json(linear):
+    subject, reference = synthetic_pair(gain=1)
+    time = np.float32(subject.visuals.frames[60].time)
+    swing = at_frame(with_legs(subject, 60, linear=linear), 60, time=time)
+    peaks = {k: np.float32(v) for k, v in swing.visuals.h_ref.items()}
+    visuals = replace(swing.visuals, h_ref=peaks, filter_window=np.int64(0))
+    swing = replace(swing, visuals=visuals)
+    result = compare(swing, reference, samples_per_phase=2)
+    wire = strict_round_trip(result)["subject"]
+    assert wire["frames"][60]["time"] == float(time)
+    assert wire["frames"][60]["groups"]["legs"]["linear"] == [0.0, 0.0, 0.0]
+    assert wire["h_ref"] == {k: float(v) for k, v in peaks.items()}
+    # the caller's payload is not rewritten
+    assert result.subject.frames[60].time is time
+
+
+@pytest.mark.parametrize(
+    "value, error", [(NAN, ValueError), (INF, ValueError), (1j, TypeError)]
+)
+def test_unconsumed_payload_values_are_rejected_at_the_boundary(value, error):
+    subject, reference = synthetic_pair(gain=1)
+    angular = subject.visuals.frames[60].groups["legs"].angular
+    group_com = replace(angular["group_com"], vector=(value, 0.0, 0.0))
+    bad = with_legs(subject, 60, angular={**angular, "group_com": group_com})
+    with pytest.raises(error, match="group_com"):
+        compare(bad, reference, samples_per_phase=2)
+    with pytest.raises(error, match="group_com"):
+        compare(subject, bad, samples_per_phase=2)

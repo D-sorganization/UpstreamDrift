@@ -48,6 +48,26 @@ def _non_negative(name: str, value: object) -> None:
         raise ValueError(f"{name} must not be negative")
 
 
+def _native(name: str, value: object) -> object:
+    """value rebuilt from native JSON types, keeping its values.
+
+    NumPy scalars and arrays are converted; NaN, infinity and types with no
+    JSON form are rejected, naming the offending field.
+    """
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, dict):
+        return {k: _native(f"{name}.{k}", v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        items = [_native(f"{name}[{i}]", v) for i, v in enumerate(value)]
+        return tuple(items) if isinstance(value, tuple) else items
+    if isinstance(value, (np.ndarray, np.bool_)):
+        return _native(name, value.tolist())
+    if isinstance(value, Integral):
+        return int(value)
+    return _finite(name, value)
+
+
 @dataclass(frozen=True)
 class BodyScale:
     mass_kg: float
@@ -214,14 +234,17 @@ def _vectors(
 
 
 def _validate_payload(swing: Swing) -> None:
-    """Check the source clock and every consumed vector, before interpolation.
+    """Check the source clock and every vector, before interpolation.
 
-    Only present vectors are checked: a legitimately missing interface
-    sample stays missing (null in the traces), it is not an error.
+    The payload is embedded unchanged in the result, so fields the comparison
+    does not consume must have a strict JSON form too. Only present values are
+    checked: a legitimately missing interface sample stays missing (null in
+    the traces), it is not an error.
     """
     _source_times(swing)
     for i, frame in enumerate(swing.visuals.frames):
         _vectors(frame, i)
+    _native("visuals", asdict(swing.visuals))
 
 
 def _table(swing: Swing) -> dict[tuple[str, str], np.ndarray]:
@@ -373,7 +396,7 @@ def compare(
 
 def to_wire(comparison: Comparison) -> dict:
     """JSON-safe dict (strict JSON: missing samples are null)."""
-    return asdict(comparison)
+    return {k: _native(k, v) for k, v in asdict(comparison).items()}
 
 
 def _rescaled(visuals: MomentumVisuals, gain: float, stretch: float) -> MomentumVisuals:
@@ -415,8 +438,8 @@ def _rescaled(visuals: MomentumVisuals, gain: float, stretch: float) -> Momentum
 
 def synthetic_pair(gain: float = 1.25, stretch: float = 1.0) -> tuple[Swing, Swing]:
     """Analytic subject and reference: momentum scaled by gain, time by stretch."""
-    _positive("gain", gain)
-    _positive("stretch", stretch)
+    gain = _positive("gain", gain)
+    stretch = _positive("stretch", stretch)
     base = synthetic_fixture()
 
     def swing(factor: float, momentum: float) -> Swing:

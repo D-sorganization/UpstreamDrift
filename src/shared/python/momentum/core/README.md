@@ -32,6 +32,8 @@ It excludes marker, inertia and club model error. `score` is RMS difference over
 `thoracic` is the lower body acting on the upper body.
 Comparison validates both source clocks and every consumed vector before interpolation: frame times must be
 finite and strictly increasing, and vector components must be finite real numbers (booleans are rejected).
+Every other number in the embedded payloads must be finite too, consumed or not. NumPy numbers and arrays are
+accepted; `to_wire` writes them as native JSON numbers and lists without changing the caller's payload.
 A legitimately missing interface sample is not an error; it stays null. For a comparison trace,
 `determinable` therefore means the load is present in every frame of both swings and every present load is
 determinable. That differs from v1 `Interface.determinable`, which only says whether a present combined
