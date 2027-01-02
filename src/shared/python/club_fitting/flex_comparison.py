@@ -26,6 +26,7 @@ from src.shared.python.club_fitting.shaft_report import (
     markdown_table,
     metric_rows,
     metric_text,
+    report_limits,
     row_key,
 )
 
@@ -211,12 +212,16 @@ def write_comparison(
 ) -> list[Path]:
     """Write ``<stem>.png`` (the sheet) and ``<stem>.md`` (its table)."""
     s = settings or load_comparison_settings()
+    limits = report_limits(_as_sweep(result), allow_legacy=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     png, md = out_dir / f"{s.sheet_stem}.png", out_dir / f"{s.sheet_stem}.md"
-    render_comparison(result, s).savefig(png)
+    fig = render_comparison(result, s)
+    fig.supxlabel(limits.caption, fontsize=s.font_size)
+    fig.savefig(png, metadata={"Description": limits.notes})
     records = metric_rows(_as_sweep(result), s.metrics)
     caption = f"{result.caption}\n\n" if isinstance(result, FlexComparison) else ""
     md.write_text(
-        caption + markdown_table(records, s.metrics, s.missing_text), encoding="utf-8"
+        caption + markdown_table(records, s.metrics, s.missing_text) + limits.notes,
+        encoding="utf-8",
     )
     return [png, md]

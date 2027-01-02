@@ -150,10 +150,18 @@ def _club_id(club_id: object) -> str:
     return str(club_id).strip()
 
 
+def verify_ei_provenance(provenance: object) -> None:
+    """Only the frequency-derived EI profile is available for fitting (C8)."""
+    _check(
+        isinstance(provenance, str) and provenance == EI_PROVENANCE_DEFAULT,
+        f"ei_profile_provenance must be '{EI_PROVENANCE_DEFAULT}'",
+    )
+
+
 def _validated_metrics(m: DeliveryMetrics, mode: str) -> tuple[np.float64, ...]:
     """Validate frame, EI and fallback provenance of one side; return its metrics."""
     _expect(m.coordinate_frame, CANONICAL_FRAME, "coordinate_frame")
-    _expect(m.ei_profile_provenance, EI_PROVENANCE_DEFAULT, "ei_profile_provenance")
+    verify_ei_provenance(m.ei_profile_provenance)
     _expect(m.shaft_mode, mode, "shaft_mode")
     _check(isinstance(m.fallback_logged, bool), "fallback_logged must be a bool")
     if mode == CHAIN_MODE:
@@ -249,9 +257,7 @@ def verify_flex_sweep_disclosure_envelope(
         not isinstance(count, bool) and isinstance(count, int) and count >= 1,
         f"point_count must be an integer >= 1, got {count!r}",
     )
-    _expect(
-        envelope.ei_profile_provenance, EI_PROVENANCE_DEFAULT, "ei_profile_provenance"
-    )
+    verify_ei_provenance(envelope.ei_profile_provenance)
     grip = _finite_f64(envelope.max_grip_deviation_m, "max_grip_deviation_m", "m", ">=")
     _check(
         grip == 0.0,
