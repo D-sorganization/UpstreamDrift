@@ -1,15 +1,13 @@
-"""One pre-PR command running the repository checks patch lanes must pass.
+"""One pre-PR command running the repository's CI checks before opening a PR.
 
-Runs over explicit files or files changed vs ``origin/main``: ``docstrings``
-(module/class/function), ``typing`` (annotations + mypy via
-``scripts/ci/run_mypy.py``; ``--no-mypy`` skips the subprocess),
-``divergence-record`` (changed or deleted ``src/shared/python`` files vs the
-committed inventory plus its fragments), ``file-size`` (the CI budget in
-``scripts/config/file_size_budget.json``) and ``attribute-chain`` (Law of
-Demeter depth > 2, ``scripts/ci/check_lod.py`` rules). Docstring, annotation
-and attribute-chain findings already present at the merge base with
-``origin/main`` are not reported. Exit 0 = pass, 1 = a check failed,
-2 = invalid invocation or unknown change scope. Issue 18429.
+Runs over explicit files or files changed vs ``origin/main``. Each check reuses
+the CI gate it predicts: ``docstrings`` (``scripts/ci/run_code_quality_check.py``),
+``typing`` (mypy on changed ``src/`` files; ``--no-mypy`` skips it),
+``divergence-record`` (committed inventory plus fragments), ``file-size``,
+``architecture-budget``, ``suite-markers`` and ``attribute-chain`` (``src/``
+only, ``check_lod.py`` rules; chains present at the merge base are not
+reported). Exit 0 = pass, 1 = a check failed, 2 = invalid invocation or unknown
+change scope. Issue 18429.
 
 Usage: ``python -m scripts.pre_pr_checks [files...] [--max-lines N] [--no-mypy]``
 """
@@ -28,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
+from scripts.ci import check_architecture_budget as arch_budget
 from scripts.ci import check_file_size_budget as size_budget
 
 PRE_PR_CHECK_IDS: tuple[str, ...] = (
@@ -36,8 +35,13 @@ PRE_PR_CHECK_IDS: tuple[str, ...] = (
     "divergence-record",
     "file-size",
     "attribute-chain",
+    "architecture-budget",
+    "suite-markers",
 )
-BASE_REF = "origin/main"
+BASE_BRANCH = "main"
+BASE_REF = f"origin/{BASE_BRANCH}"
+QUALITY_RUNNER = "scripts/ci/run_code_quality_check.py"
+MARKER_RATCHET = "scripts/ci/check_suite_marker_ratchet.py"
 SHARED_PYTHON_ROOT = Path("src/shared/python")
 DEFAULT_DIVERGENCE_RECORD = Path("docs/shared_tools/divergence_inventory.v2.jsonl")
 TypingRunner = Callable[[list[str], Path], tuple[bool, str]]
@@ -206,58 +210,56 @@ def _new_findings(path: Path, root: Path, base: _Base, finder: Finder) -> list[s
     return problems
 
 
-def _definitions(node: ast.AST, prefix: str = "") -> Iterator[tuple[str, Definition]]:
-    """Yield ``(qualified name, node)`` for every class and function."""
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            name = f"{prefix}{child.name}"
-            yield name, child
-            yield from _definitions(child, f"{name}.")
-        else:
-            yield from _definitions(child, prefix)
+def _run_script(command: list[str], cwd: Path) -> tuple[bool, str]:
+    """Run a CI script and return ``(passed, combined output)``."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, *command],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=1200,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"{command[0]} could not run: {exc}"
+    output = "\n".join(p.strip() for p in (proc.stdout, proc.stderr) if p.strip())
+    return proc.returncode == 0, output or f"{command[0]} exited {proc.returncode}"
 
 
-def _docstring_findings(tree: ast.Module) -> Iterator[Finding]:
-    """Yield missing module, class and function docstrings."""
-    if ast.get_docstring(tree) is None:
-        yield 1, "missing module docstring"
-    for name, node in _definitions(tree):
-        if not _is_dunder(node.name) and ast.get_docstring(node) is None:
-            kind = "class" if isinstance(node, ast.ClassDef) else "function"
-            yield node.lineno, f"missing {kind} docstring for {name!r}"
+def check_docstrings(
+    files: Sequence[Path], root: Path, base: _Base, *, branch_scope: bool = False
+) -> CheckResult:
+    """Run the CI code-quality runner (public docstrings and placeholders).
 
-
-def _annotation_findings(tree: ast.Module) -> Iterator[Finding]:
-    """Yield missing parameter and return annotations."""
-    for name, node in _definitions(tree):
-        if isinstance(node, ast.ClassDef) or _is_dunder(node.name):
-            continue
-        args = node.args
-        params = [
-            p
-            for p in [*args.posonlyargs, *args.args, *args.kwonlyargs]
-            if p.arg not in {"self", "cls"}
-        ]
-        params += [p for p in (args.vararg, args.kwarg) if p is not None]
-        for param in params:
-            if param.annotation is None:
-                yield (
-                    node.lineno,
-                    f"parameter {param.arg!r} of {name!r} is not annotated",
-                )
-        if node.returns is None:
-            yield node.lineno, f"return of {name!r} is not annotated"
-
-
-def check_docstrings(files: Sequence[Path], root: Path, base: _Base) -> CheckResult:
-    """Fail when a change adds a missing module, class or function docstring."""
-    problems = [
-        message
-        for path in files
-        for message in _new_findings(path, root, base, _docstring_findings)
-    ]
+    With ``branch_scope`` the committed diff is checked by CI's own pull-request
+    invocation; uncommitted, untracked and explicit files go in by name.
+    """
+    runner = _find_script(root, QUALITY_RUNNER)
+    problems: list[str] = []
+    extras = list(files)
+    if branch_scope and base.commit and runner.is_relative_to(root):
+        ran_ok, output = _run_script(
+            [str(runner), "--event", "pull_request", "--base-ref", BASE_BRANCH], root
+        )
+        if not ran_ok:
+            problems.append(output)
+        committed = _git(
+            root, "diff", "--name-only", "--relative", "-z", f"{base.commit}..HEAD"
+        ).split("\0")
+        extras = [p for p in files if _display(p, root) not in committed]
+    if extras:
+        flags = [part for path in extras for part in ("--changed-file", str(path))]
+        ran_ok, output = _run_script([str(runner), *flags], root)
+        if not ran_ok:
+            problems.append(output)
     return _result(
-        "docstrings", problems, f"docstrings present in {len(files)} file(s)", files
+        "docstrings",
+        problems,
+        f"code-quality check passed ({len(files)} file(s))",
+        files,
     )
 
 
@@ -271,6 +273,8 @@ def _default_typing_runner(files: list[str], root: Path) -> tuple[bool, str]:
         if wrapper.is_file()
         else [sys.executable, "-m", "mypy", *files]
     )
+    if (root / "pyproject.toml").is_file():
+        cmd += ["--config-file", "pyproject.toml"]
     try:
         proc = subprocess.run(
             cmd,
@@ -291,24 +295,21 @@ def _default_typing_runner(files: list[str], root: Path) -> tuple[bool, str]:
 
 
 def check_typing(
-    files: Sequence[Path],
-    root: Path,
-    base: _Base,
-    runner: TypingRunner | None = None,
+    files: Sequence[Path], root: Path, runner: TypingRunner | None = None
 ) -> CheckResult:
-    """Fail on newly missing annotations or a failing typing runner."""
+    """Run mypy on changed ``src/`` files; unparsable files always fail."""
     problems = [
-        message
-        for path in files
-        for message in _new_findings(path, root, base, _annotation_findings)
+        f"{_display(p, root)}: cannot be read or parsed"
+        for p in files
+        if _parse(p) is None
     ]
-    rel_files = [_display(p, root) for p in files]
-    runner_ok, runner_message = (runner or _default_typing_runner)(rel_files, root)
-    if not runner_ok:
-        problems.append(runner_message)
-    return _result(
-        "typing", problems, runner_message or "annotations present; mypy clean", files
-    )
+    sources = [n for p in files if (n := _display(p, root)).startswith("src/")]
+    ran_ok, message = True, "mypy: no changed src/ files"
+    if sources:
+        ran_ok, message = (runner or _default_typing_runner)(sources, root)
+    if not ran_ok:
+        problems.append(message)
+    return _result("typing", problems, message, files)
 
 
 def check_file_size(
@@ -360,6 +361,53 @@ def _load_module(name: str, path: Path) -> ModuleType:
     return module
 
 
+def _in_lod_scope(name: str) -> bool:
+    """Return True for paths the CI Law-of-Demeter scan of ``src`` covers."""
+    parts = Path(name).parts
+    return parts[:1] == ("src",) and not {"tests", "examples"} & set(parts)
+
+
+def check_architecture_budget(files: Sequence[Path], root: Path) -> CheckResult:
+    """Apply ``check_architecture_budget.py`` limits and baseline to ``files``."""
+    config_path = _find_script(root, str(arch_budget.DEFAULT_CONFIG_PATH))
+    baseline_path = _find_script(root, str(arch_budget.DEFAULT_BASELINE_PATH))
+    try:
+        problems = arch_budget.collect_violations(
+            repo_root=root,
+            paths=list(files),
+            config=arch_budget._load_config(root, config_path),
+            baseline=arch_budget._load_baseline(root, baseline_path),
+            reference_date=arch_budget.resolve_reference_date(
+                repo_root=root, base_ref=BASE_REF
+            ),
+        )
+    except (OSError, SyntaxError, ValueError) as exc:
+        problems = [f"architecture budget failed: {exc}"]
+    return _result(
+        "architecture-budget", problems, "within architecture budgets", files
+    )
+
+
+def check_suite_markers(files: Sequence[Path], root: Path) -> CheckResult:
+    """Run the whole-tree suite-marker ratchet, as CI does."""
+    script = root / MARKER_RATCHET
+    if not script.is_file():
+        tests = [p for p in files if _display(p, root).startswith("tests/")]
+        return _result(
+            "suite-markers",
+            [f"missing suite-marker ratchet at {script}"] if tests else [],
+            "no suite-marker ratchet and no changed tests",
+            tests,
+        )
+    ran_ok, output = _run_script([str(script)], root)
+    return _result(
+        "suite-markers",
+        [] if ran_ok else [output],
+        "suite-marker ratchet passed",
+        files,
+    )
+
+
 def check_attribute_chain(
     files: Sequence[Path], root: Path, base: _Base
 ) -> CheckResult:
@@ -379,13 +427,16 @@ def check_attribute_chain(
         for line, chain in visitor.violations:
             yield line, f"attribute chain >2 deep: {chain}"
 
+    sources = [p for p in files if _in_lod_scope(_display(p, root))]
     problems = [
-        message for path in files for message in _new_findings(path, root, base, chains)
+        message
+        for path in sources
+        for message in _new_findings(path, root, base, chains)
     ]
     return _result(
         "attribute-chain",
         problems,
-        f"no new deep attribute chains in {len(files)} file(s)",
+        f"no new deep attribute chains in {len(sources)} src file(s)",
         files,
     )
 
@@ -477,6 +528,7 @@ def run_pre_pr_checks(
     max_lines: int | None = None,
     typing_runner: TypingRunner | None = None,
     divergence_record: Path | None = None,
+    branch_scope: bool = False,
 ) -> PrePrReport:
     """Run every pre-PR check over ``files`` and aggregate the results."""
     top = (root or Path.cwd()).resolve()
@@ -485,11 +537,13 @@ def run_pre_pr_checks(
     base = _Base.load(top)
     present, changed = _select(files, top, base)
     results = (
-        check_docstrings(present, top, base),
-        check_typing(present, top, base, runner=typing_runner),
+        check_docstrings(present, top, base, branch_scope=branch_scope),
+        check_typing(present, top, runner=typing_runner),
         check_divergence_record(changed, top, record_path=divergence_record),
         check_file_size(present, top, max_lines=max_lines),
         check_attribute_chain(present, top, base),
+        check_architecture_budget(present, top),
+        check_suite_markers(present, top),
     )
     return PrePrReport(results=results, files=tuple(_display(p, top) for p in present))
 
@@ -534,7 +588,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--no-mypy",
         action="store_true",
-        help="Skip mypy subprocess; keep annotation check.",
+        help="Skip the mypy subprocess.",
     )
     parser.add_argument(
         "--divergence-record",
@@ -550,7 +604,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.no_mypy:
 
         def runner(picked: list[str], picked_root: Path) -> tuple[bool, str]:  # noqa: F811
-            """Skip the mypy subprocess while keeping the annotation check."""
+            """Skip the mypy subprocess."""
             del picked, picked_root
             return True, "mypy skipped (--no-mypy)"
 
@@ -561,6 +615,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_lines=args.max_lines,
             typing_runner=runner,
             divergence_record=args.divergence_record,
+            branch_scope=not args.files,
         )
     except ValueError as exc:
         print(f"pre_pr_checks: {exc}", file=sys.stderr)

@@ -71,7 +71,7 @@ def test_missing_docstring_fails(tmp_path: Path) -> None:
 def test_typing_failure_fails(tmp_path: Path) -> None:
     """A fixture rejected by the typing runner fails the typing check."""
     good = _write(
-        tmp_path / "typed.py",
+        tmp_path / "src/typed.py",
         '"""Synthetic typed module."""\n\n\ndef f(x: int) -> int:\n'
         '    """Identity (synthetic)."""\n    return x\n',
     )
@@ -84,20 +84,15 @@ def test_typing_failure_fails(tmp_path: Path) -> None:
     assert "synthetic" in typing.message
 
 
-def test_unannotated_function_fails_typing_check(tmp_path: Path) -> None:
-    """A public function without annotations fails typing even if mypy is lenient."""
-    bad = _write(
-        tmp_path / "untyped.py",
+def test_annotations_are_not_required_beyond_mypy(tmp_path: Path) -> None:
+    """CI has no annotation rule, so an unannotated function passes typing."""
+    plain = _write(
+        tmp_path / "src/untyped.py",
         '"""Synthetic untyped module."""\n\n\ndef f(x):\n'
         '    """Identity (synthetic)."""\n    return x\n',
     )
 
-    report = run_pre_pr_checks([bad], root=tmp_path, typing_runner=_good_runner)
-
-    assert report.exit_code == 1
-    typing = report.by_id("typing")
-    assert typing is not None and not typing.ok
-    assert "untyped.py" in typing.message
+    assert "typing" not in _failed(_run([plain], tmp_path))
 
 
 def test_oversized_file_fails_size_check(tmp_path: Path) -> None:
@@ -118,7 +113,7 @@ def test_oversized_file_fails_size_check(tmp_path: Path) -> None:
 def test_deep_attribute_chain_fails_lod_check(tmp_path: Path) -> None:
     """A fixture with a >2-deep attribute chain fails the attribute-chain check."""
     bad = _write(
-        tmp_path / "chain.py",
+        tmp_path / "src/chain.py",
         '"""Synthetic chain module."""\n\n\ndef probe(root: object) -> object:\n'
         '    """Return a deep synthetic chain."""\n    return root.alpha.beta.gamma\n',
     )
@@ -231,6 +226,10 @@ def test_main_returns_zero_on_clean_fixture(
 
 
 _CLEAN = '"""Synthetic module."""\n'
+_LEGACY_CHAIN = (
+    '"""Synthetic legacy module."""\n\n\ndef legacy(root: object) -> object:\n'
+    '    """Doc."""\n    return root.alpha.beta.gamma\n'
+)
 _LEGACY = (
     "def legacy(root):\n    return root.alpha.beta.gamma\n"  # four violation kinds
 )
@@ -371,7 +370,7 @@ def test_committed_branch_change_is_discovered(tmp_path: Path) -> None:
 
 def test_syntax_error_fails_every_source_check(tmp_path: Path) -> None:
     """An unparsable file fails instead of being skipped."""
-    bad = _write(tmp_path / "broken.py", _CLEAN + "def f(:\n")
+    bad = _write(tmp_path / "src/broken.py", _CLEAN + "def f(:\n")
 
     report = _run([bad], tmp_path)
 
@@ -387,7 +386,7 @@ def test_missing_mypy_fails_the_real_runner(
     bindir, exe = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
     monkeypatch.setattr(sys, "executable", str(env_dir / bindir / exe))
     bad = _write(
-        tmp_path / "typed.py",
+        tmp_path / "src/typed.py",
         _CLEAN + '\n\ndef f() -> int:\n    """Wrong type."""\n    return "x"\n',
     )
 
@@ -420,34 +419,146 @@ def test_size_budget_honours_configured_exceptions(tmp_path: Path) -> None:
     assert "file-size" in _failed(_run([unlisted], tmp_path))
 
 
-def test_untouched_legacy_violations_are_grandfathered(tmp_path: Path) -> None:
-    """Only violations absent from the base revision fail."""
-    legacy = _write(tmp_path / "legacy.py", _LEGACY)
+def test_untouched_legacy_chains_are_grandfathered(tmp_path: Path) -> None:
+    """Only attribute chains absent from the base revision fail."""
+    legacy = _write(tmp_path / "src/legacy.py", _LEGACY_CHAIN)
     _commit_all(tmp_path)
-    _write(legacy, "# shifted\n" + _LEGACY)
+    _write(legacy, "# shifted\n" + _LEGACY_CHAIN)
 
     assert _run([legacy], tmp_path).ok
 
 
-def test_new_violations_in_legacy_file_fail(tmp_path: Path) -> None:
-    """Added violations fail, and only they are reported."""
-    legacy = _write(tmp_path / "legacy.py", _LEGACY)
+def test_new_chains_in_legacy_file_fail(tmp_path: Path) -> None:
+    """Added chains fail, and only they are reported."""
+    legacy = _write(tmp_path / "src/legacy.py", _LEGACY_CHAIN)
     _commit_all(tmp_path)
-    _write(legacy, _LEGACY + "\n\ndef added(node):\n    return node.a.b.c\n")
+    added = '\n\ndef added(node: object) -> object:\n    """Doc."""\n    return node.a.b.c\n'
+    _write(legacy, _LEGACY_CHAIN + added)
 
     report = _run([legacy], tmp_path)
 
-    assert _failed(report) == {"docstrings", "typing", "attribute-chain"}
-    for result in report.results:
-        assert "legacy(" not in result.message
-        assert "'legacy'" not in result.message
-        assert "root.alpha" not in result.message
+    assert _failed(report) == {"attribute-chain"}
+    chain = report.by_id("attribute-chain")
+    assert chain is not None and "root.alpha" not in chain.message
 
 
 def test_renamed_legacy_file_stays_grandfathered(tmp_path: Path) -> None:
     """Moving a legacy file does not turn its old violations into new ones."""
-    legacy = _write(tmp_path / "legacy.py", _LEGACY)
+    legacy = _write(tmp_path / "src/legacy.py", _LEGACY_CHAIN)
     _commit_all(tmp_path)
-    _git(tmp_path, "mv", legacy.name, "moved.py")
+    _git(tmp_path, "mv", "src/legacy.py", "src/moved.py")
 
-    assert _run([tmp_path / "moved.py"], tmp_path).ok
+    assert _run([tmp_path / "src/moved.py"], tmp_path).ok
+
+
+def test_docstrings_follow_the_ci_rule(tmp_path: Path) -> None:
+    """Module, class, private and nested docstrings are not required by CI."""
+    source = (
+        "class Thing:\n    def _private(self) -> None:\n        return None\n\n\n"
+        'def outer() -> None:\n    """Doc."""\n\n'
+        "    def inner() -> None:\n        return None\n"
+    )
+    module = _write(tmp_path / "src/quiet.py", source)
+
+    assert "docstrings" not in _failed(_run([module], tmp_path))
+
+
+def test_mypy_runs_on_changed_src_files_only(tmp_path: Path) -> None:
+    """The typing runner receives ``src/`` files, as the CI mypy step does."""
+    seen: list[str] = []
+
+    def spy(files: list[str], root: Path) -> tuple[bool, str]:
+        """Record the files handed to mypy."""
+        del root
+        seen.extend(files)
+        return True, "mypy clean"
+
+    files = [
+        _write(tmp_path / name, _CLEAN)
+        for name in ("src/a.py", "scripts/b.py", "tests/test_c.py")
+    ]
+    run_pre_pr_checks(files, root=tmp_path, typing_runner=spy)
+
+    assert seen == ["src/a.py"]
+
+
+def test_attribute_chains_are_checked_in_src_only(tmp_path: Path) -> None:
+    """The CI LoD gate scans ``src`` without tests or examples."""
+    files = [
+        _write(tmp_path / name, _LEGACY_CHAIN)
+        for name in ("scripts/a.py", "tests/b.py", "src/examples/c.py")
+    ]
+
+    assert "attribute-chain" not in _failed(_run(files, tmp_path))
+
+
+def test_architecture_budget_violation_fails(tmp_path: Path) -> None:
+    """A function over the CI architecture budget fails."""
+    body = "    x = 1\n" * 300
+    long = _write(
+        tmp_path / "src/long.py",
+        _CLEAN + '\n\ndef long() -> None:\n    """Doc."""\n' + body,
+    )
+
+    assert "architecture-budget" in _failed(_run([long], tmp_path))
+
+
+def _marker_root(root: Path) -> None:
+    """Copy the real suite-marker ratchet into a synthetic repository."""
+    repo = Path(__file__).resolve().parents[2]
+    for name in (
+        "scripts/ci/check_suite_marker_ratchet.py",
+        "tests/__init__.py",
+        "tests/support/__init__.py",
+        "tests/support/suite_markers.py",
+    ):
+        _write(root / name, (repo / name).read_text(encoding="utf-8"))
+
+
+def test_unmarked_test_fails_the_marker_ratchet(tmp_path: Path) -> None:
+    """A new test without a suite marker fails, as in CI."""
+    _marker_root(tmp_path)
+    bad = _write(
+        tmp_path / "tests/test_new.py", "def test_x() -> None:\n    assert 1\n"
+    )
+
+    report = _run([bad], tmp_path)
+
+    ratchet = report.by_id("suite-markers")
+    assert ratchet is not None and not ratchet.ok
+    assert "test_x" in ratchet.message
+
+
+def test_missing_marker_ratchet_is_not_a_pass_for_tests(tmp_path: Path) -> None:
+    """Changed tests cannot pass when the ratchet script is absent."""
+    test = _write(tmp_path / "tests/test_new.py", _CLEAN)
+
+    assert "suite-markers" in _failed(_run([test], tmp_path))
+
+
+_STUB_RUNNER = """import pathlib, sys
+with pathlib.Path("calls.log").open("a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+sys.exit(1 if "--changed-file" in sys.argv else 0)
+"""
+
+
+def test_discovery_calls_the_ci_code_quality_command(tmp_path: Path) -> None:
+    """Committed changes use CI's event form; uncommitted files are added."""
+    _write(tmp_path / "scripts/ci/run_code_quality_check.py", _STUB_RUNNER)
+    _commit_all(tmp_path)
+    _write(tmp_path / "src/committed.py", _CLEAN)
+    _commit_all(tmp_path, publish=False)
+
+    assert main(["--root", str(tmp_path), "--no-mypy"]) == 0
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    assert calls == ["--event pull_request --base-ref main"]
+
+    (tmp_path / "calls.log").unlink()
+    _write(tmp_path / ".gitignore", "calls.log\n")
+    _write(tmp_path / "src/dirty.py", _CLEAN)
+
+    assert main(["--root", str(tmp_path), "--no-mypy"]) == 1
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    assert calls[1].endswith("src/dirty.py")
+    assert "committed.py" not in calls[1]
