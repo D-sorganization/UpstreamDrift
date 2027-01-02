@@ -30,8 +30,6 @@ from src.shared.python.motion_matching.pipeline.address import (
     fit_closure_from_address,
     posture_summary,
     prepare_hip_spec,
-    scaled_offsets,
-    search_segment_scales,
     solve_address_stage,
     static_offsets,
     static_trial,
@@ -92,6 +90,10 @@ from src.shared.python.motion_matching.pipeline.reference import (
     render_playback,
     smooth_reference,
     smooth_reference_bayesian,
+)
+from src.shared.python.motion_matching.segment_scale_search import (
+    scaled_offsets,
+    search_segment_scales,
 )
 
 __all__ = [
