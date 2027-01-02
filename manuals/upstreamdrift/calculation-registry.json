@@ -619,7 +619,7 @@
       "title": "SwingLab Grip Adjustments",
       "owner": "Refs #18533",
       "evidence_class": "provisional",
-      "manual_chapter": "manuals/upstreamdrift/chapters/swinglab-grip-adjustments.qmd",
+      "manual_chapter": "manuals/upstreamdrift/chapters/74-swinglab-grip-adjustments.qmd",
       "implementation_paths": [
         "src/motion_capture/swinglab_viewer/grip.mjs",
         "src/motion_capture/swinglab_viewer/grip_controls.mjs",

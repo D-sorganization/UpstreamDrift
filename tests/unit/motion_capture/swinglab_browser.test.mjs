@@ -1,3 +1,4 @@
+import { openAnalysisControls, settleViewer } from './swinglab_browser_controls.mjs';
 /** Build the viewer and drive it offline in Chromium; skipped where Playwright is absent (#17960). */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -46,7 +47,7 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
     const problems = [];
     page.on('pageerror', (error) => problems.push(String(error)));
     await page.goto(pathToFileURL(html).href);
-    await page.locator('#toggle').click();
+    await openAnalysisControls(page);
     await page.locator('#metrics summary').click();
     const shots = {};
     for (const mode of ['studio-dark', 'studio-light', 'parkland']) {
@@ -101,10 +102,13 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
 });
 
 /** The drawn canvas alone, read in the task that drew it: WebGL clears its buffer afterwards. */
-const drawn = (page) => page.evaluate(() => {
-  document.getElementById('frame').dispatchEvent(new Event('input'));
-  return document.getElementById('scene').toDataURL();
-});
+const drawn = async (page) => {
+  await settleViewer(page);
+  return page.evaluate(() => {
+    document.getElementById('frame').dispatchEvent(new Event('input'));
+    return document.getElementById('scene').toDataURL();
+  });
+};
 const SKIP = { skip: playwright() ? false : 'Playwright is not installed' };
 
 test('controls: step, speed, keys, cameras, traces and a clear stage', SKIP, async () => {
@@ -578,4 +582,39 @@ test('the analytics bundle uses the 55-coordinate fit for main and reference', (
   assert.ok(page.includes('body_skin_shirt') && page.includes('fitFrame('));
   assert.ok(page.includes('id="fitStatus"') && page.includes('id="armClock"'));
   assert.ok(!page.includes('function headHeight('));
+});
+
+test('native grip reset leaves saved settings intact until Save', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 844 } });
+    await page.goto(pathToFileURL(html).href);
+    await page.click('#mix');
+    await page.click('#gripPanel summary');
+    await page.selectOption('#leadGrip', '15');
+    await page.click('#saveGrip');
+    await page.click('#resetGrip');
+    assert.equal(await page.inputValue('#leadGrip'), '0');
+    await page.click('#reloadGrip');
+    assert.equal(await page.inputValue('#leadGrip'), '15', 'resetting the view preserves the saved grip');
+    await page.click('#resetGrip');
+    await page.click('#saveGrip');
+    await page.click('#reloadGrip');
+    assert.equal(await page.inputValue('#leadGrip'), '0', 'Save explicitly replaces the saved grip');
+    assert.match(await page.innerText('#fitStatus'), /Inferred|inferred/);
+    assert.ok(await page.isVisible('#fitStatus'), 'fit provenance remains visible with Inspector closed');
+  } finally { await browser.close(); }
+});
+
+test('computed fit provenance is clear of desktop navigation', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 844 } });
+    await page.goto(pathToFileURL(html).href);
+    await openAnalysisControls(page);
+    assert.ok(await page.locator('#poseLegend').evaluate(legend => {
+      const box = legend.getBoundingClientRect();
+      return legend.contains(document.elementFromPoint(box.left + 8, box.top + box.height / 2));
+    }), 'navigation must not cover the computed fit labels or recorded-overlay control');
+  } finally { await browser.close(); }
 });

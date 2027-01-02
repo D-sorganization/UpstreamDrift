@@ -1,3 +1,4 @@
+import { openAnalysisControls } from './swinglab_browser_controls.mjs';
 /** Drive the built export panel in Chromium; skipped where Playwright is absent (#17943). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -85,6 +86,7 @@ async function withViewer(body, { init = [] } = {}) {
     page.on('download', (download) => downloads.push(download));
     for (const script of init) await page.addInitScript(script);
     await page.goto(pathToFileURL(html).href);
+    await openAnalysisControls(page);
     await page.locator('#export summary').click();
     await body(page, { browser, downloads });
     assert.deepEqual(problems, []);

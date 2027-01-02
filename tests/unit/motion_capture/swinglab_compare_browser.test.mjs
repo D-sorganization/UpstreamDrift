@@ -1,3 +1,4 @@
+import { openAnalysisControls } from './swinglab_browser_controls.mjs';
 /** Side-by-side compare page: deltas, two views and no leaked GPU buffers (#17937). */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -34,6 +35,7 @@ test('load the reference, compare side by side and remove it without leaks', { s
     page.setDefaultTimeout(4000);
     await page.addInitScript(countGpu);
     await page.goto(pathToFileURL(html).href);
+    await openAnalysisControls(page);
     await page.locator('#events summary').click();
     const cycle = async () => {
       await page.locator('#reference17937').click();
@@ -58,7 +60,11 @@ test('load the reference, compare side by side and remove it without leaks', { s
     await page.click('#events summary');
     await page.click('#coach summary');
     await page.selectOption('#coachKind', 'plane');
-    const halves = () => page.locator('#scene').evaluate(source => {
+    // V3 frames the fitted golfer; put the guide on a visible body landmark.
+    await page.selectOption('#coachStart', 'Pelvis');
+    const halves = () => page.locator('#scene').evaluate(async source => {
+      // Panel content can change the split viewport through ResizeObserver.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       document.getElementById('frame').dispatchEvent(new Event('input'));
       const copy = Object.assign(document.createElement('canvas'), { width: source.width / 2, height: source.height });
       const read = x => { copy.getContext('2d').drawImage(source, x, 0); return copy.toDataURL(); };
@@ -67,7 +73,8 @@ test('load the reference, compare side by side and remove it without leaks', { s
     const [player, reference] = await halves();
     await page.click('#addCoach');
     const [marked, other] = await halves();
-    assert.ok(marked !== player && other === reference, 'the guide belongs to Player A alone');
+    assert.ok(marked !== player && other === reference,
+      `the guide belongs to Player A alone (player changed: ${marked !== player}, reference unchanged: ${other === reference})`);
     await page.click('#coach summary');
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));

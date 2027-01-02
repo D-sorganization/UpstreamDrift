@@ -19,6 +19,7 @@ import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.
 import { createCoach } from './coach_view.mjs';
 
 import { confirmAxes, inspectCapture, rotateAxes, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
+import { playbackAdvance } from './playback.mjs';
 
 const $ = (id) => document.getElementById(id);
 const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints';
@@ -131,10 +132,11 @@ function render() {
   const views = split ? stageViews() : [{ x: 0, y: 0, w, h }];
   viewNames.forEach((label, i) => {
     const subject = i ? ghost : swing;
-    label.hidden = !split;
+    label.hidden = i ? !split : !(split || swing && mixer.active);
     if (!label.hidden) {
       const tag = subject?.skeleton.clubLabel ?? 'Markers only';
-      const caption = (i ? 'Reference' : 'Player A')+' · '+tag;
+      const caption = (i ? 'Reference' : 'Player A')+' · '+tag
+        + (!i && !split && ghost && !soloMix() ? ' · Reference Overlay' : '');
       if (label.textContent!==caption) label.textContent=caption;
     }
     if (!label.hidden) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
@@ -176,11 +178,13 @@ function createSkeleton(tracks, { parsed = null, overlay = false }) {
   const byItem = new Map(tracks.map((track) => [track.item, track]));
   const club = createClubView(tracks,overlay,tint);
   const bones = SKELETON_PAIRS.filter(([,b])=>b!=='Club').map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
-  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial(tint), tracks.length);
+  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.022, 16, 12), new THREE.MeshBasicMaterial({ ...tint, depthTest: false, depthWrite: false }), tracks.length);
   // Allocated before the first render: r128 compiles instance colors in only when they exist.
   joints.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * tracks.length), 3);
   const position = new THREE.BufferAttribute(new Float32Array(6 * bones.length), 3);
   const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: overlay ? 0xff93ca : 0x8fa6b0, ...tint }));
+  // Transparent reference markers must render after the fitted reference skin.
+  for (const object of [joints, lines, ...club.objects]) object.renderOrder = 2;
   joints.frustumCulled = lines.frustumCulled = false;
   return {
     objects: [joints, lines, ...club.objects],
@@ -869,9 +873,12 @@ $('play').onclick = () => {
   if (timer) return stop();
   let previous = performance.now(), cursor = swing.frame === swing.last ? 0 : swing.frame;
   const tick = (now) => {
-    cursor += Math.max(0, now - previous) * swing.playbackRate * Number($('rate').value) / 1000; previous = now;
+    cursor += playbackAdvance(now - previous, swing.playbackRate, Number($('rate').value));
     if (cursor >= swing.last) return seek(swing.last);
-    show(Math.floor(cursor)); timer = requestAnimationFrame(tick);
+    show(Math.floor(cursor));
+    // Fitting and skinning are synchronous; their work must not cause catch-up jumps.
+    previous = performance.now();
+    timer = requestAnimationFrame(tick);
   };
   $('play').textContent = 'Pause'; timer = requestAnimationFrame(tick);
 };
@@ -907,7 +914,7 @@ $('address').addEventListener('input', resetCenters);
 for (const id of [...eventFields, 'axialLead']) $(id).oninput = updateRotation;
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'export', 'drawer', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
+for (const id of ['head', 'error', 'delivery', 'inspector', 'events', 'metrics', 'rotation', 'export', 'drawer', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 /* Export (#17943): PNG snapshot, browser video recording, player report. */
 const exportStatus = (text) => { $('exportStatus').textContent = text; };

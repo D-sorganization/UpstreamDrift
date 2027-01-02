@@ -180,7 +180,7 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
       this.armBounds=part==='arms'?new THREE.Box3().setFromPoints(
         ['LS','RS','LE','RE','LW','RW','Grip'].map(k=>vec(world.frames[k].slice(12,15)).applyMatrix4(basis.toDisplay))):null;
       draw.forEach(fn=>fn(world,fit.club,part,settings));
-      return '55 DOF · '+fit.label;
+      return 'Inferred 55-DOF Pose · '+fit.label;
     },
     layers(distal){layered=Boolean(distal);},
     tint(enabled){paint(enabled?'sides':null);},

@@ -110,3 +110,12 @@ A direct tip fit can reduce tip error at the expense of elbow alignment.
 Run the grip tests above and `node --test tests/unit/motion_capture/swinglab_fit.test.mjs`.
 Check stance round-trip, signed half-turn, weld separation and the original
 landmark score. Inspect random seeks and sequential fits separately.
+
+## View Reset and Recorded Data
+
+Reset Grip restores the live zero-offset view without replacing saved settings.
+Only Save replaces the local grip settings; Reload restores them. The stage
+labels the computed canonical pose as inferred while recorded skeleton and club
+samples remain independently visible. Reset, fitting and replay never alter the
+recorded landmark values. Browser admission covers these display and persistence
+contracts, not independent wrist calibration or physical validation.

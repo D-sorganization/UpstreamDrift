@@ -578,10 +578,10 @@ python3 -m src.motion_capture.swinglab_coaching swing.c3d swing.rw3
 
 ## Mixing Body and Arm Clocks
 
-Choose **Mix** and clear **Link** to hold either clock while moving the other.
+Choose **Swing & Grip** and clear **Link** to hold either clock while moving the other.
 Playback and the transport follow the last clock moved. Use arrow keys while a
 slider has focus. **Reset** restores both clocks to that source frame.
-Teal marks the body and amber marks arms carried by the thorax. Arms-only
+The fitted golfer keeps its native materials during isolation. Arms-only
 display retains the thorax attachment. **Save pose** exports one labelled
 kinematic replay sample in display metres with both source times in seconds.
 The same thorax gate and rigid carry as Motion Layers apply. Source samples
@@ -607,7 +607,7 @@ two synthetic examples. Files above 32 MiB are excluded by the launcher.
 Each recording uses its inferred display axes, in metres with Z up. Subtract
 the difference between the two display centres to align the overlay.
 Anatomical left and right, stance and target orientation still need inspection.
-There is no avatar fitting, rescaling or force calculation.
+The canonical golfer is fitted kinematically to recorded landmarks. There is no force calculation or physical validation.
 
 Without manually edited pins, the display estimates P7 from the largest
 valid consecutive club displacement, leaving room for all ten events. P4
@@ -622,3 +622,42 @@ onto the corresponding reference interval and round to a native frame.
 Playback outside the reference window hides the ghost. Verify the estimates
 and set pins in **Analysis** before interpreting differences.
 Reproduce with the synthetic library and `node --test tests/unit/motion_capture/swinglab_library.test.mjs`.
+
+## Analytics Feature Port Status
+
+The launcher and CLI build this same page (#18529, #18533). Recorded channels
+and computed or inferred values keep separate labels; a fitted pose is never a
+recorded skeleton. The recorded skeleton and club are visible initially. The
+scene overlay checkbox can hide those samples, while fit status stays on the
+stage. Reference markers remain pink over the native-material fitted ghost.
+
+| Analytics Feature                                                  | Unified Page Status                                                                          |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| RW3 and Intel C3D import, drag and drop, failed-import restoration | Ported; Open Swing and local library                                                         |
+| Local references, overlays and split views                         | Ported; Swing & Grip and Event Pins                                                          |
+| Native clock, speed, stepping and keyboard controls                | Ported; playback toolbar                                                                     |
+| Camera presets, orbit and zoom                                     | Ported; camera toolbar and workspace                                                         |
+| Joint traces, status rail, gap jumps and interpolated samples      | Ported; Traces and playback toolbar                                                          |
+| Axis confirmation, triads, signed readings and integrity           | Ported; Validation Inspector                                                                 |
+| Source P1-P10 guides and manual pins                               | Ported; Event Pins; guides remain inferred                                                   |
+| Metrics, delivery and axial rotation                               | Ported; separate analytics panels; existing provenance badges retained                       |
+| Motion Layers, mixed clocks, isolation and replay import/export    | Ported; Motion Layers and Swing & Grip; labelled Kinematic Replay                            |
+| Coaching notes, cohorts and offline comparisons                    | Ported; Coaching, Cohort and Open Comparison                                                 |
+| PNG, video and player report export                                | Ported; Export                                                                               |
+| Side tint and three backdrops                                      | Ported; display controls                                                                     |
+| Bounded per-hand grip, club roll and Square at Address             | Added; Grip and Club Face; inferred or user-adjusted values                                  |
+| Native wrist/forearm bounds and physical fit acceptance            | Not qualified by browser tests; native admission and independent observations still required |
+
+Reset Grip changes the live view. Save explicitly replaces locally saved grip
+settings; Reload restores the saved settings. No recording is stored with them.
+Playback excludes synchronous fitting time and caps a stalled animation tick at
+500 ms, so slow fitting pauses display time rather than jumping ahead. This can
+reduce effective playback speed under load; it is not a timing benchmark.
+
+The browser suites run with pinned Playwright in the required unit gate.
+`SWINGLAB_REQUIRE_BROWSER=1` rejects skipped browser tests; local installations
+without Playwright retain their optional browser behavior. Run the suites with
+`node --test tests/unit/motion_capture/swinglab_*browser.test.mjs`.
+
+Marker glyphs use a 22 mm display radius and draw over the fitted meshes for
+legibility. Glyph size is not anatomical geometry or a measured body dimension.
