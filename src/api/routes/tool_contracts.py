@@ -28,6 +28,7 @@ from src.shared.python.tool_contract import (
 )
 from src.tools.bunker_shot_gui.tool_contract import bunker_shot_contract
 from src.tools.character_builder.tool_contract import character_builder_contract
+from src.tools.momentum_visuals.tool_contract import momentum_visuals_contract
 from src.tools.putting_analytics_gui.tool_contract import putting_analytics_contract
 from src.tools.shadow_tracker.tool_contract import shadow_tracker_contract
 from src.tools.shot_pattern_analysis.tool_contract import shot_pattern_contract
@@ -41,6 +42,7 @@ _REGISTRY = ToolContractRegistry(
     [
         bunker_shot_contract(),
         character_builder_contract(),
+        momentum_visuals_contract(),
         perturbation_contract(),
         putting_analytics_contract(),
         shadow_tracker_contract(),

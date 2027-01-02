@@ -28,6 +28,8 @@ from src.shared.python.tool_contract import (
     input_digest,
     validate_inputs,
 )
+from src.tools.momentum_visuals import tool_contract as momentum
+from src.tools.momentum_visuals.controls import MomentumControls
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -76,12 +78,17 @@ def _build_default_runners() -> ToolRunnerRegistry:
         "perturbation_analysis",
         lambda: ToolRunner("perturbation_analysis", ("study",), _invoke_perturbation),
     )
+    registry.register(
+        momentum.TOOL_ID,
+        lambda: ToolRunner(momentum.TOOL_ID, (momentum.RESULT_KIND,), momentum.invoke),
+    )
     return registry
 
 
 _RUNNER_REGISTRY = _build_default_runners()
 _PREFLIGHT: dict[str, Callable[[Mapping[str, JsonValue]], Any]] = {
     "perturbation_analysis": _parse_perturbation,
+    momentum.TOOL_ID: MomentumControls.model_validate,
 }
 
 

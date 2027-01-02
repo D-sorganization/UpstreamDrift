@@ -58,7 +58,15 @@ _AGENT_CAPABILITY_TOOLS = (
     "native_export_status",
     "kinetic_match",
     "predict_intervention",
+    "render_momentum",
 )
+
+# Tools whose optional runtime is probed apart from the shared agent services.
+_MOMENTUM_RENDER_MODULES = (
+    "src.shared.python.momentum.render.capture",
+    "src.shared.python.momentum.compare_views.capture",
+)
+_OWN_PROBE_TOOLS = {"render_momentum": _MOMENTUM_RENDER_MODULES}
 
 
 def _env_truthy(name: str) -> bool:
@@ -131,7 +139,7 @@ def _probe_import(module_name: str) -> tuple[RuntimeStatus, str | None]:
     try:
         importlib.import_module(module_name)
     except ImportError as exc:
-        return "unavailable", f"import failed (ImportError: {exc})"
+        return "unavailable", f"module not importable (ImportError: {exc})"
     return "available", None
 
 
@@ -143,8 +151,14 @@ def _putting_core_status() -> tuple[RuntimeStatus, str | None]:
     return _probe_import("src.shared.python.putting_dynamics")
 
 
-def _agent_capability_status() -> tuple[RuntimeStatus, str | None]:
-    for module in ("src.sim_run.counterfactual_run", "src.sim_run.golf_simulator_run"):
+def _agent_capability_status(
+    modules: tuple[str, ...] = (
+        "src.sim_run.counterfactual_run",
+        "src.sim_run.golf_simulator_run",
+    ),
+) -> tuple[RuntimeStatus, str | None]:
+    """Return ``available`` only when every module in ``modules`` imports."""
+    for module in modules:
         status, reason = _probe_import(module)
         if status != "available":
             return status, reason
@@ -196,13 +210,16 @@ def build_capability_inventory() -> dict[str, Any]:
     agent_status, agent_reason = _agent_capability_status()
     agent_capabilities: list[dict[str, Any]] = []
     for tool_id in _AGENT_CAPABILITY_TOOLS:
+        status, reason = agent_status, agent_reason
+        if tool_id in _OWN_PROBE_TOOLS:
+            status, reason = _agent_capability_status(_OWN_PROBE_TOOLS[tool_id])
         agent_capabilities.append(
             CapabilityRow(
                 id=tool_id,
                 kind="agent_capability",
                 description=f"Agent API capability `{tool_id}` via sim_run",
-                runtime_status=agent_status,
-                unavailable_reason=agent_reason,
+                runtime_status=status,
+                unavailable_reason=reason,
             ).to_json()
         )
 

@@ -7,7 +7,7 @@ Generated from [`src/config/feature_parity.json`](../../src/config/feature_parit
 The PyQt6 desktop app is the canonical model; the web app must match
 (epic #7462, registry mechanism #7445).
 
-**Summary:** 52 parity · 18 gap · 24 exempt (12 pending decision in #7460).
+**Summary:** 52 parity · 18 gap · 25 exempt (12 pending decision in #7460).
 
 | Feature | Status | PyQt6 | API | Web | Tracking |
 | --- | --- | --- | --- | --- | --- |
@@ -89,6 +89,7 @@ The PyQt6 desktop app is the canonical model; the web app must match
 | `tools.model_explorer.results_playback`<br>Model Explorer results playback on the shared-appearance golfer | 🔴 gap | `src/tools/model_explorer/results_playback_panel.py` | — | — | #12878 |
 | `tools.model_explorer.results_playback_ball`<br>Ball, ball flight, shot shape and aim line in live results playback | 🔴 gap | `src/tools/model_explorer/playback_ball_overlay.py` | — | — | #15150 |
 | `tools.model_explorer.run_simulation_dock`<br>Model Explorer Run Simulation dock | 🔴 gap | `src/tools/model_explorer/run_dock.py` | — | — | #15150 |
+| `tools.momentum_visuals`<br>Momentum Visuals Controls | ⚪ exempt | — | `src/api/routes/tool_contracts.py` | `ui/src/pages/ToolPage.tsx` | Headless tool contract served to the web page, API, MCP and command line (#18496, #18508); the PyQt6 widget freeze (ADR-0066) means there is no desktop widget. |
 | `tools.motion_matching`<br>Motion Matching tour-average and club-only Excel matching | ✅ parity | `src/tools/motion_matching/gui.py` | — | — | — |
 | `tools.native_viewer_export`<br>Native per-engine viewer video export (CLI) | 🔴 gap | `src/tools/native_viewer_export/cli.py` | `src/api/routes/agent_sim_run.py` | — | #15150 |
 | `tools.necromatcher`<br>Historical Player Library And Source Review | ✅ parity | `src/tools/necromatcher/gui.py` | `src/api/routes/necromatcher.py` | `ui/src/pages/Necromatcher.tsx` | — |
@@ -150,6 +151,7 @@ Tiles from `src/config/launcher_manifest.json` mapped to registry entries:
 | `matlab_suite` | `tools.matlab_suite` |
 | `mediapipe_analysis` | `mocap.breadth` |
 | `model_explorer` | `tools.model_explorer` |
+| `momentum_visuals` | `tools.momentum_visuals` |
 | `motion_capture` | `mocap.breadth` |
 | `motion_matching` | `tools.motion_matching` |
 | `motion_pipeline` | `mocap.breadth` |

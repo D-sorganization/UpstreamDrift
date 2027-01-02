@@ -617,6 +617,20 @@ models:
       logo: "assets/matched_swing_browser.png"
       status: "beta"
 
+  - id: "momentum_visuals"
+    help: "docs/help/momentum_visuals.md"
+    name: "Momentum Visuals"
+    description: "Choose momentum representations for one swing or a two-swing comparison and render them"
+    type: "special_app"
+    path: "src/tools/momentum_visuals/__main__.py"
+    capabilities:
+      - "video_export"
+      - "report_export"
+    launcher:
+      category: "tool"
+      logo: "assets/matched_swing_browser.png"
+      status: "experimental"
+
   - id: "necromatcher"
     help: "docs/help/necromatcher.md"
     name: "Necromatcher"

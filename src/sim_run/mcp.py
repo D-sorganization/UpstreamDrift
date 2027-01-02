@@ -37,6 +37,7 @@ from .agent_capability_tools import (
 from .ball_flight_tools import ball_flight_tool_handlers, ball_flight_tool_specs
 from .fleet_agent_api import CONTRACT_VERSION, client_run_record_v1
 from .models import RunRecord, RunRequest, export_schemas
+from .momentum_tools import momentum_tool_handlers, momentum_tool_specs
 from .putting_core_tools import core_tool_handlers, core_tool_specs
 from .putting_tools import putting_tool_handlers, putting_tool_specs
 from .store import RunNotFoundError, SimulationRunStore
@@ -230,6 +231,9 @@ class SimulationMcpServer:
             **core_tool_handlers(self.security.check_auth),
             **ball_flight_tool_handlers(self.security.check_auth),
             **agent_capability_tool_handlers(self.security.check_auth, self.store),
+            **momentum_tool_handlers(
+                self.security.check_auth, self.security.check_execution_allowed
+            ),
         }
 
     @staticmethod
@@ -258,6 +262,7 @@ class SimulationMcpServer:
             *core_tool_specs(),
             *ball_flight_tool_specs(),
             *agent_capability_tool_specs(),
+            *momentum_tool_specs(),
         ]
 
     def _tools(self) -> list[dict[str, Any]]:
