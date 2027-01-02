@@ -1,0 +1,11 @@
+{
+  "physics_revision": 3,
+  "launch": {
+    "velocity_m_s": 70.0,
+    "launch_angle_deg": 12.0,
+    "spin_rate_rpm": 2500.0
+  },
+  "dt_s": 0.01,
+  "max_time_s": 10.0,
+  "carry_distance_m": 226.8804110987804
+}

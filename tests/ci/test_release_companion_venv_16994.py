@@ -187,7 +187,7 @@ def _expand(text: str, location: str) -> str:
 def _raw_step_texts(job: dict[str, Any]) -> list[tuple[int, str, str]]:
     """Return ``(index, name, run)`` for every step of ``job`` with a shell body."""
     texts: list[tuple[int, str, str]] = []
-    for index, step in enumerate(job["steps"]):
+    for index, step in enumerate(job.get("steps", [])):  # "uses" jobs
         run = step.get("run")
         if isinstance(run, str) and run.strip():
             texts.append((index, str(step.get("name", step.get("uses", ""))), run))
