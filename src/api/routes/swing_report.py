@@ -38,6 +38,7 @@ import zipfile
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from fastapi.routing import APIRoute
+import numpy as np
 
 from src.api.models.swing_report import (
     MAX_HTTP_BODY_BYTES,
@@ -298,7 +299,8 @@ def read_rate_of_closure(request: RateOfClosureRequest) -> dict[str, Any]:
             request.times_s, request.clubhead_positions_m, request.plane_window_s
         )
         club = conventions.SegmentRotation(
-            request.club_rotations, request.grip_to_head_local
+            np.asarray(request.club_rotations, dtype=float),
+            np.asarray(request.grip_to_head_local, dtype=float),
         )
         result = rate_of_closure(
             request.times_s,

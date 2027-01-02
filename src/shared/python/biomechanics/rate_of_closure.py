@@ -119,7 +119,11 @@ def rate_of_closure(
     rates = [twist, in_plane, closing, elevation, relation]
     return RateOfClosure(
         times,
-        *rates,
+        twist,
+        in_plane,
+        closing,
+        elevation,
+        relation,
         twist_release_time_s=_release_time(times, twist, impact),
         at_impact=_impact(times, impact, rates),
     )
