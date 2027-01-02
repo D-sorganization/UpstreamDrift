@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -79,8 +81,7 @@ def _inputs(tmp_path: Path) -> build.Inputs:
 
 
 def test_build_runs_every_step_and_writes_an_offline_report(tmp_path: Path) -> None:
-    out = tmp_path / "out"
-    calls: list[list[str]] = []
+    out, calls = tmp_path / "out", list[list[str]]()
 
     def runner(args: list[str]) -> None:
         calls.append(args)
@@ -93,14 +94,11 @@ def test_build_runs_every_step_and_writes_an_offline_report(tmp_path: Path) -> N
             (target / "view.png").write_bytes(b"png")
             (target / "view.mp4").write_bytes(b"mp4")
 
-    report = build.build(_inputs(tmp_path), out, runner=runner, clips=("torus",))
+    inputs = _inputs(tmp_path)  # available=bool: every module name counts as present
+    report = build.build(inputs, out, runner=runner, clips=("torus",), available=bool)
 
-    assert [c[0].rsplit("momentum.", 1)[1] for c in calls] == [
-        "core.dynamics",
-        "compare_views.capture",
-        "render.capture",
-        "render.capture",
-    ]
+    steps = "core.dynamics compare_views.capture render.capture render.capture"
+    assert [c[0].rsplit("momentum.", 1)[1] for c in calls] == steps.split()
     assert calls[1][calls[1].index("--clips") + 1] == "torus"
     page = report.read_text(encoding="utf-8")
     assert 'src="compare/view.png"' in page
@@ -117,24 +115,16 @@ def test_build_refuses_output_inside_a_git_work_tree(tmp_path: Path) -> None:
         build.build(_inputs(tmp_path), tmp_path / "repo" / "out", runner=print)
 
 
-def test_inputs_must_exist_and_have_positive_heights(tmp_path: Path) -> None:
-    good = _inputs(tmp_path)
-    with pytest.raises(ValueError, match="height"):
-        build.Inputs(good.subject, good.reference, 0.0, 1.7)
-    with pytest.raises(ValueError, match="not found"):
-        build.Inputs(tmp_path / "missing.npz", good.reference, 1.8, 1.7)
-
-
 def test_missing_momentum_modules_are_reported(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="no_such_module"):
         build.run_module(["src.shared.python.momentum.no_such_module"])
 
 
-@pytest.mark.parametrize("bad", [float("inf"), float("nan"), -1.0, True, "1.8", None])
+@pytest.mark.parametrize("bad", [float("inf"), float("nan"), 0, -1, True, "1.8", None])
 @pytest.mark.parametrize("role", [0, 1])
 def test_inputs_reject_unusable_heights(tmp_path: Path, bad: object, role: int) -> None:
     good = _inputs(tmp_path)
-    heights: list[object] = [1.8, 1.7]
+    heights: list = [1.8, 1.7]
     heights[role] = bad
     with pytest.raises(ValueError, match="height"):
         build.Inputs(good.subject, good.reference, *heights)
@@ -148,3 +138,29 @@ def test_relative_inputs_survive_the_change_of_working_directory(
     inputs = build.Inputs(Path("a.npz"), Path("b.npz"), 1.8, 1.7)
     assert inputs.subject == tmp_path.resolve() / "a.npz"
     assert inputs.reference == tmp_path.resolve() / "b.npz"
+    with pytest.raises(ValueError, match="not found"):
+        build.Inputs(Path("missing.npz"), Path("b.npz"), 1.8, 1.7)
+
+
+def test_build_fails_before_any_step_when_a_module_is_absent(tmp_path: Path) -> None:
+    out, calls = tmp_path / "out", list[list[str]]()
+    absent = lambda module: not module.endswith("render.capture")  # noqa: E731
+    with pytest.raises(RuntimeError, match="not installed: .*render.capture"):
+        build.build(_inputs(tmp_path), out, runner=calls.append, available=absent)
+    assert not calls
+    assert not out.exists()
+    assert build.available("src.shared.python.momentum.report.build")
+    assert not build.available("src.shared.python.momentum.no_such.module")
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_step_flags_exist_on_the_real_module_cli(tmp_path: Path, index: int) -> None:
+    step = build._steps(_inputs(tmp_path), tmp_path / "out", ("torus",))[index]
+    if not build.available(step[0]):
+        pytest.skip(f"{step[0]} is not installed yet (#18513)")
+    command = [sys.executable, "-m", step[0], "--help"]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=50)
+    assert done.returncode == 0, done.stderr
+    assert {a for a in step if a.startswith("--")} <= set(
+        done.stdout.replace("[", " ").replace("]", " ").split()
+    )

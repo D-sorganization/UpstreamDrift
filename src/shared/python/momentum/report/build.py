@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
 import math
@@ -48,6 +49,14 @@ class Inputs:
         for height in (self.subject_height_m, self.reference_height_m):
             if not _is_height(height):
                 raise ValueError(f"height must be a positive finite number: {height!r}")
+
+
+def available(module: str) -> bool:
+    """Whether ``module`` and its parent packages are installed."""
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:
+        return False
 
 
 def run_module(args: list[str]) -> None:
@@ -97,17 +106,21 @@ def build(
     *,
     runner: Runner = run_module,
     clips: Sequence[str] = (),
+    available: Callable[[str], bool] = available,
 ) -> Path:
     """Render all media, write ``summary.json`` and return ``report.html``.
 
     Outputs hold private capture results, so ``out`` must not lie inside a git
-    work tree (ValueError).
+    work tree (ValueError). Absent step modules (#18513) raise RuntimeError first.
     """
     out = out.resolve()
     if any((folder / ".git").exists() for folder in (out, *out.parents)):
         raise ValueError(f"output must be outside any git work tree: {out}")
+    dynamics, *renders = steps = _steps(inputs, out, clips)
+    missing = sorted({step[0] for step in steps if not available(step[0])})
+    if missing:
+        raise RuntimeError(f"step modules not installed: {', '.join(missing)}")
     out.mkdir(parents=True, exist_ok=True)
-    dynamics, *renders = _steps(inputs, out, clips)
     runner(dynamics)
     wire = json.loads((out / "comparison.json").read_text(encoding="utf-8"))
     for role in ("subject", "reference"):

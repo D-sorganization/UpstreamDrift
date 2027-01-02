@@ -1,1 +1,1 @@
-"""One-command two-swing comparison report (#18507)."""
+"""Two-swing comparison report assembly (#18507)."""

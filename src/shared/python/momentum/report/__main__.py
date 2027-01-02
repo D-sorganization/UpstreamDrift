@@ -1,4 +1,4 @@
-"""Build the whole two-swing comparison report with one command.
+"""Assemble a two-swing comparison report (needs the #18513 step modules).
 
 python -m src.shared.python.momentum.report SUBJECT.npz REFERENCE.npz
     --subject-height 1.8 --reference-height 1.7 --out DIR [--clips torus]

@@ -14,16 +14,10 @@ _STYLE = (
     "table{border-collapse:collapse}td,th{border:1px solid #555;padding:4px 8px}"
     "img,video{max-width:100%}.wide{overflow-x:auto}"
 )
-_HEADINGS = (
-    "Rank",
-    "Part",
-    "Quantity",
-    "Axis",
-    "Subject vs Reference",
-    "Peak Difference",
-    "Nearest Event",
-    "Score",
-    "Notes",
+_HEAD_ROW = (
+    "<tr><th>Rank</th><th>Part</th><th>Quantity</th><th>Axis</th>"
+    "<th>Subject vs Reference</th><th>Peak Difference</th>"
+    "<th>Nearest Event</th><th>Score</th><th>Notes</th></tr>"
 )
 
 
@@ -60,13 +54,9 @@ def _media(path: Path, out: Path) -> str:
 
 
 def write_page(
-    out: Path,
-    rows: Sequence[Difference],
-    limits: Sequence[str],
-    folders: Sequence[str],
+    out: Path, rows: Sequence[Difference], limits: Sequence[str], folders: Sequence[str]
 ) -> Path:
     """Write ``out/report.html`` embedding the PNG and MP4 files of ``folders``."""
-    head = "".join(f"<th>{escape(h)}</th>" for h in _HEADINGS)
     body = "".join(_row(i, r) for i, r in enumerate(rows, 1))
     sections = "".join(
         f"<h2>{escape(_words(folder))}</h2>"
@@ -87,7 +77,7 @@ def write_page(
         "<p>Model-derived estimates. Differences are body-size normalised; "
         "score is RMS difference over RMS uncertainty.</p>"
         "<h2>Ranked Characteristic Differences</h2>"
-        f'<div class="wide"><table><tr>{head}</tr>{body}</table></div>'
+        f'<div class="wide"><table>{_HEAD_ROW}{body}</table></div>'
         f"<h2>Limits</h2><ul>{items}</ul>{sections}",
         encoding="utf-8",
     )
