@@ -7,8 +7,9 @@ forces or energy, so every record says so and dynamics code refuses it.
 from __future__ import annotations
 
 import json
-from copy import deepcopy
+import re
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -33,6 +34,7 @@ from .takes import ReplayFrame
 SCHEMA: Final = "motion-layers/v1"
 REPLAY_NOTICE: Final = "Kinematic replay - not a dynamic simulation"
 GRIP_LIMIT_M: Final = 0.005
+_SHA256: Final = re.compile(r"[0-9a-f]{64}")
 _ARRAYS: Final = (
     "pivot_time_s",
     "arm_time_s",
@@ -98,11 +100,17 @@ def clearance_lines(
 
 @dataclass(frozen=True)
 class MotionLayerReplay:
-    """Recomposed coordinates, both clocks and the grip residual per frame."""
+    """Recomposed coordinates, both clocks and the grip residual per frame.
+
+    ``recording_sha256`` identifies the recorded swing the replay came from
+    (see ``SourceSwing.recording_sha256``). Archives written before this field
+    existed load with ``None``.
+    """
 
     coordinate_order: tuple[str, ...]
     layers: Mapping[str, Any]
     arrays: Mapping[str, np.ndarray]
+    recording_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if set(self.arrays) != set(_ARRAYS):
@@ -112,6 +120,11 @@ class MotionLayerReplay:
             raise ValueError("every array needs one row per frame")
         if self.arrays["q"].shape[1:] != (len(self.coordinate_order),):
             raise ValueError("q must be (frames, coordinates)")
+        if self.recording_sha256 is not None and (
+            not isinstance(self.recording_sha256, str)
+            or not _SHA256.fullmatch(self.recording_sha256)
+        ):
+            raise ValueError("recording_sha256 must be 64 lowercase hex digits")
         grip = self.arrays["grip_residual_m"]
         if (
             grip.ndim != 1
@@ -229,8 +242,28 @@ class MotionLayerReplay:
             [finite_scalar(grip_residual_m(row), "grip_residual_m") for row in q]
         )
         return cls(
-            swing.coordinate_order, layers, {**clocks, "q": q, "grip_residual_m": grip}
+            swing.coordinate_order,
+            layers,
+            {**clocks, "q": q, "grip_residual_m": grip},
+            recording_sha256=swing.recording_sha256,
         )
+
+    def require_capture(self, capture: SourceSwing) -> None:
+        """Raise ``ValueError`` unless this replay was recorded from ``capture``.
+
+        A record with no recording identity cannot be confirmed against any
+        capture, so it is refused rather than assumed to match.
+        """
+        if self.recording_sha256 is None:
+            raise ValueError(
+                "Kinematic replay has no recording identity; cannot confirm it "
+                "was recorded from this capture"
+            )
+        if self.recording_sha256 != capture.recording_sha256:
+            raise ValueError(
+                "Kinematic replay was recorded from a different capture "
+                f"({self.recording_sha256} != {capture.recording_sha256})"
+            )
 
     def grip_line(self, frame: int) -> str:
         """Display the observed gap, including an explicit release even at zero gap."""
@@ -242,7 +275,7 @@ class MotionLayerReplay:
     def manifest(self) -> dict[str, Any]:
         """Schema, units, frames, layer membership and diagnostics."""
         grip = self.arrays["grip_residual_m"]
-        return {
+        manifest: dict[str, Any] = {
             "schema": SCHEMA,
             "kinematic_replay": True,
             "notice": REPLAY_NOTICE,
@@ -256,6 +289,9 @@ class MotionLayerReplay:
                 "grip_flagged_frames": np.flatnonzero(grip > GRIP_LIMIT_M).tolist(),
             },
         }
+        if self.recording_sha256 is not None:
+            manifest["recording_sha256"] = self.recording_sha256
+        return manifest
 
     def save(self, path: Path) -> None:
         """Write one compressed ``.npz`` with the manifest beside the arrays."""
@@ -264,11 +300,25 @@ class MotionLayerReplay:
         np.savez_compressed(path, **record)
 
     @classmethod
-    def load(cls, path: Path) -> MotionLayerReplay:
-        """Read a replay; ``ValueError`` for another schema."""
+    def load(
+        cls, path: Path, *, capture: SourceSwing | None = None
+    ) -> MotionLayerReplay:
+        """Read a replay; ``ValueError`` for another schema or a different capture.
+
+        ``capture`` is the recorded swing this replay is opened against. When
+        given, the record must carry a matching ``recording_sha256``.
+        """
         with np.load(path, allow_pickle=False) as data:
             manifest = json.loads(str(data["manifest"]))
             if manifest.get("schema") != SCHEMA:
                 raise ValueError(f"unsupported schema {manifest.get('schema')!r}")
             arrays = {name: data[name] for name in _ARRAYS}
-        return cls(tuple(manifest["coordinate_order"]), manifest["layers"], arrays)
+        replay = cls(
+            tuple(manifest["coordinate_order"]),
+            manifest["layers"],
+            arrays,
+            recording_sha256=manifest.get("recording_sha256"),
+        )
+        if capture is not None:
+            replay.require_capture(capture)
+        return replay

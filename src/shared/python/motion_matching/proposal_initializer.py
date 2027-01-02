@@ -14,9 +14,20 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ProposalInitializer",
+    "ProposalUnavailableError",
     "StubProposalInitializer",
+    "UnavailableProposalInitializer",
     "validate_proposal",
 ]
+
+
+class ProposalUnavailableError(RuntimeError):
+    """A named proposal source declined to propose (fail closed, never clipped)."""
+
+    def __init__(self, reason: str, *, source_id: str = "", sha256: str = "") -> None:
+        super().__init__(reason)
+        self.source_id = source_id
+        self.sha256 = sha256
 
 
 @runtime_checkable
@@ -28,7 +39,6 @@ class ProposalInitializer(Protocol):
 
     def propose(self, package: MjxPackage) -> tuple[np.ndarray, str, str]:
         """Generate a knot proposal for the given MJX package."""
-        ...
 
 
 class StubProposalInitializer:
@@ -47,6 +57,7 @@ class StubProposalInitializer:
         self.source_id = source_id
 
     def propose(self, package: MjxPackage) -> tuple[np.ndarray, str, str]:
+        """Return the configured delta (or a zero delta) with its sha256."""
         if self._delta is not None:
             delta = self._delta
         else:
@@ -57,6 +68,20 @@ class StubProposalInitializer:
 
         sha = hashlib.sha256(delta.tobytes()).hexdigest()
         return delta, self.source_id, sha
+
+
+class UnavailableProposalInitializer:
+    """Named source standing in for an unloadable checkpoint: always declines."""
+
+    def __init__(self, reason: str) -> None:
+        if not reason.strip():
+            raise ValueError("an unavailable proposal source needs a reason")
+        self._reason = reason
+        self.source_id = ""
+
+    def propose(self, package: MjxPackage) -> tuple[np.ndarray, str, str]:
+        """Decline with the loader's reason; a bad checkpoint never proposes."""
+        raise ProposalUnavailableError(self._reason, source_id=self.source_id)
 
 
 def validate_proposal(

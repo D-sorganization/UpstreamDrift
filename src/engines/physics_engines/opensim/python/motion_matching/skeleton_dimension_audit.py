@@ -10,8 +10,12 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
-from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
+
+from src.shared.python.opensim_parity.osim_xml_reader import (
+    OsimXmlSyntaxError,
+    parse_osim_xml,
+)
 
 Vec3 = tuple[float, float, float]
 AxisRecord = tuple[str, Vec3]
@@ -118,16 +122,17 @@ def _load_osim(path: Path) -> Any | OsimSkeletonAuditReport:
             p, "", False, 0, 0, 0, 0.0, violations=("missing_file",), diagnostic=diag
         )
     try:
-        root = SafeET.parse(path).getroot()
+        root = parse_osim_xml(path.read_bytes())
         model = root if root.tag == "Model" else root.find("Model")
         if model is not None:
             return model
         diag = OsimXmlDiagnostic(p, 1, 1, "Missing <Model> element", "SchemaError")
         viol = "missing_model_element"
-    except (SafeET.ParseError, DefusedXmlException, OSError) as exc:
-        pos = getattr(exc, "position", None)
-        ln, col = (int(pos[0]), int(pos[1])) if pos else (None, None)
-        diag = OsimXmlDiagnostic(p, ln, col, str(exc), type(exc).__name__)
+    except OsimXmlSyntaxError as exc:
+        diag = OsimXmlDiagnostic(p, exc.line, exc.column, str(exc), "ParseError")
+        viol = "xml_parse_error"
+    except (DefusedXmlException, OSError) as exc:
+        diag = OsimXmlDiagnostic(p, None, None, str(exc), type(exc).__name__)
         viol = "xml_parse_error"
     return OsimSkeletonAuditReport(
         p, "", False, 0, 0, 0, 0.0, violations=(viol,), diagnostic=diag

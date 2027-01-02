@@ -114,14 +114,10 @@ function trailStart() {
 }
 const railTrack = () => swing.tracks.find((track) => track.item === $('joint').value);
 
-function render() {
-  const { yaw, pitch, distance, target } = orbit, flat = distance * Math.cos(pitch);
-  camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
-  camera.lookAt(target);
-  drawViews();
-}
-
-const splitOn = () => !swing?.replay && Boolean(ghost) && $('split').checked;
+// Mix compares a reference only against a whole pose on one shared source clock.
+const soloMix = () => mixer.active
+  && ($('layout').value==='solo' || $('isolate').value!=='both' || !$('linkClocks').checked);
+const splitOn = () => !swing?.replay && Boolean(ghost) && !soloMix() && $('split').checked;
 const viewNames = ['Player A', 'Reference'].map((name) => {
   const label = Object.assign(document.createElement('span'), { className: 'view-name', textContent: name, hidden: true });
   $('stage').append(label);
@@ -130,17 +126,30 @@ const viewNames = ['Player A', 'Reference'].map((name) => {
 const stageViews = () => splitViewports($('stage').clientWidth || 1, $('stage').clientHeight || 1);
 
 /** One view, or Player A beside the reference, each framed on its own golfer. */
-function drawViews() {
+function render() {
   const split = splitOn(), { clientWidth: w, clientHeight: h } = $('stage');
   const views = split ? stageViews() : [{ x: 0, y: 0, w, h }];
   viewNames.forEach((label, i) => {
-    label.hidden = !split;
-    if (split) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
+    const subject = i ? ghost : swing;
+    label.hidden = !split && (i===1 || !swing || !mixer.active);
+    if (!label.hidden) {
+      const tag = subject?.skeleton.clubLabel ?? 'Markers only';
+      const other = !split && ghost && !soloMix() ? ' / Ref · '+ghost.skeleton.clubLabel : '';
+      const caption = (i ? 'Reference' : 'Player A')+' · '+tag+other;
+      if (label.textContent!==caption) label.textContent=caption;
+    }
+    if (!label.hidden) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
   });
   camera.aspect = Math.max(1, views[0].w) / Math.max(1, views[0].h); camera.updateProjectionMatrix();
+  // Frame each viewport after layout changes without resetting the user's orbit or zoom.
+  const { yaw, pitch, target } = orbit;
+  const distance = orbit.distance * Math.min(1.8, Math.max(1, 1 / camera.aspect));
+  const flat = distance * Math.cos(pitch);
+  camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
+  camera.lookAt(target);
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
-  views[0].hide = ghost.skeleton.objects;
+  views[0].hide = ghost.studio ? [...ghost.skeleton.objects,ghost.studio.object] : ghost.skeleton.objects;
   views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   if (swing.centers) views[1].hide.push(swing.centers.object);
   renderViews(renderer, h, views, (view) => {
@@ -158,7 +167,8 @@ function createSkeleton(tracks, { parsed = null, overlay = false }) {
   const warnings = new Map(parsed ? tracks.map((track) => [track, triadWarnings(parsed, track)]) : []);
   const tint = overlay ? { transparent: true, opacity: 0.72, depthTest: false, depthWrite: false } : {};
   const byItem = new Map(tracks.map((track) => [track.item, track]));
-  const bones = SKELETON_PAIRS.map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
+  const club = createClubView(tracks,overlay,tint);
+  const bones = SKELETON_PAIRS.filter(([,b])=>b!=='Club').map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
   const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial(tint), tracks.length);
   // Allocated before the first render: r128 compiles instance colors in only when they exist.
   joints.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * tracks.length), 3);
@@ -166,8 +176,9 @@ function createSkeleton(tracks, { parsed = null, overlay = false }) {
   const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: overlay ? 0xff93ca : 0x8fa6b0, ...tint }));
   joints.frustumCulled = lines.frustumCulled = false;
   return {
-    objects: [joints, lines],
+    objects: [joints, lines, ...club.objects],
     show(frame) {
+      this.clubLabel = club.show(frame);
       let vertex = 0, drawn = 0;
       for (const track of tracks) {
         if (!isPlaced(track, frame)) continue;
@@ -359,21 +370,22 @@ function updateRotation() {
 }
 
 function show(frame) {
-  if (!swing.replay) coach.show(frame);
+  if (!swing.replay && !mixer.active) coach.show(frame);
   swing.frame = frame;
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = frameDescription(railTrackAt(frame), frame);
   if (swing.replay) layerControls.show(frame);
-  else {
+  else if (!mixer.active) {
     showAngle();
     if ($('inspector').open || frame === 0) showInspector(frame);
     const values = swing.metrics(frame);
     for (const update of metricCells) update(values);
     showDelivery();
   }
-  swing.skeleton.show(frame);
-  swing.studio.show(frame);
+  const visibleFrame = mixer.active ? mixer.draw(frame) : frame;
+  swing.skeleton.show(visibleFrame);
+  swing.studio.show(visibleFrame);
   if (swing.centers?.ground.visible) swing.centers.show(trailStart(), frame);
   displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
@@ -419,6 +431,8 @@ function fitStage() {
     const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : 0];
     inset = sides.map((px) => `${Math.ceil(px)}px`).join(' ');
   }
+  if (document.body.classList.contains('mixing'))
+    inset = Math.ceil($('mixHead').getBoundingClientRect().bottom)+'px 0 '+Math.ceil(innerHeight-$('mixDeck').getBoundingClientRect().top)+'px';
   $('stage').style.inset = inset;
 }
 
@@ -505,7 +519,7 @@ function applyFrameRotation(tracks, matrix) {
         positions[i+j] = x*sourcePositions[i]+y*sourcePositions[i+1]+z*sourcePositions[i+2];
       }
     }
-    return {...track, sourcePositions, positions};
+    return {...track, sourcePositions, positions, ...(track.club ? {club:applyFrameRotation(track.club,matrix)} : {})};
   });
 }
 /* frame-end */
@@ -513,6 +527,8 @@ function applyFrameRotation(tracks, matrix) {
 function captureTracks(parsed) {
   const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => fillTrack(buildTrack(parsed, item), parsed.sampleRate));
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
+  const club = tracks.find(t=>t.item==='Club');
+  if (club) club.club = digitizedClub(parsed);
   return tracks;
 }
 
@@ -525,6 +541,7 @@ function load(parsed, source, override, anchors = []) {
   const [x, y, z] = state.matrix;
   const rotation = [x, z.map((v) => -v), y];
   const tracks = applyFrameRotation(raw, rotation);
+  mixer.leave();
   layerControls.leave();
   layerControls.reset();
   // New axes for the same recording keep its pins and ghost; another recording clears them.
@@ -558,7 +575,8 @@ function load(parsed, source, override, anchors = []) {
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
-  swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation, filename: source === 'Local file' ? parsed.fileName : source };
+  const display = tracks.map(track => ({...track}));
+  swing = { display, metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(display, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation, filename: source === 'Local file' ? parsed.fileName : source };
   swing.frameConfirmed = false; // Only the Confirm control sets this.
   $('upAxis').value = state.up; $('targetAxis').value = state.target;
   clearAxes(); captureSummary(parsed, tracks);
@@ -570,7 +588,7 @@ function load(parsed, source, override, anchors = []) {
   updatePins();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   placeFloor(tracks);
-  swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
+  swing.studio = createStudio(THREE, display, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
   resize(); aim('Home');
   scene.add(guides);
@@ -602,8 +620,6 @@ function resetCaptureExport() {
 function aim(name) {
   const { target, ...angles } = cameraPreset(name, swing.view);
   Object.assign(orbit, angles);
-  // A narrow window needs a longer view to keep the swing's width in frame.
-  orbit.distance *= Math.min(1.8, Math.max(1, 1 / camera.aspect));
   orbit.target.fromArray(target); render();
 }
 
@@ -649,7 +665,7 @@ function setCompact(on) {
 
 /** The demo loses the club briefly and the lead hand for longer. */
 function demoCapture() {
-  const parsed = parseRW3(generateDemoRW3(), 'demo.rw3');
+  const parsed = parseRW3(demoClubRW3(generateDemoRW3()), 'demo.rw3');
   for (const [item, start, end] of [['Club', 126, 129], ['Club', 150, 162], ['LHand', 60, 62]]) {
     for (const axis of ['X', 'Y', 'Z']) for (let f = start; f <= end; f++) parsed.rows[f][parsed.itemMap[item][axis]] = Number.NaN;
   }
@@ -672,7 +688,10 @@ async function openFile(file) {
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       parsed.captureId = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
     }
-    if (request === generation) load(parsed, 'Local file');
+    if (request === generation) {
+      if (mixer.active && libraryUpload) libraryUpload(parsed);
+      else load(parsed, 'Local file');
+    }
   } catch (error) { failed(error); }
 }
 
@@ -683,8 +702,13 @@ const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixe
 
 function displayGhost(frame) {
   if (!ghost || swing.replay) return;
-  const mapped = ghostFrame(swing.pins, ghost.pins, frame);
+  const mapped = soloMix() ? null : mixer.active && ghost.sync
+    ? ghostFrame(swing.sync,ghost.sync,frame) : ghostFrame(swing.pins,ghost.pins,frame);
   for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
+  if (ghost.studio) {
+    ghost.studio.object.visible = mapped !== null && splitOn();
+    if (ghost.studio.object.visible) ghost.studio.show(mapped);
+  }
   if (mapped !== null) ghost.skeleton.show(mapped);
   $('ghostTime').textContent = mapped === null ? 'Ghost outside P1–P10' : `Ghost · ${nativeStamp(mapped, ghost.rate)}`;
 }
@@ -731,16 +755,37 @@ function removeGhost() {
     object.geometry.dispose();
     object.material.dispose();
   }
+  if (ghost.studio) {
+    scene.remove(ghost.studio.object);
+    ghost.studio.dispose();
+  }
   ghost = null;
   $('ghostTime').textContent = '';
 }
 
 /** Show a ghost in the main recording's display axes; both files must share their source axes. */
-function placeGhost({ raw, pins, rate, parsed }) {
-  const tracks = applyFrameRotation(raw, swing.rotation), skeleton = createSkeleton(tracks, { overlay: true });
+function placeGhost({ raw, pins, rate, parsed, aligned=false, tracks:prepared }) {
+  const tracks = aligned ? prepared : applyFrameRotation(raw, swing.rotation), skeleton = createSkeleton(tracks, { overlay: true });
   removeGhost();
   const offset = new THREE.Vector3(...addressView(tracks).center).sub(point.fromArray(swing.view.center));
-  ghost = { raw, skeleton, pins, rate, parsed, tracks, offset };
+  ghost = { raw, skeleton, pins, rate, parsed, tracks, offset, aligned };
+  if (aligned) {
+    // Align display centres in overlay. Keep source coordinates and clocks intact.
+    for (const object of skeleton.objects) object.position.copy(offset).negate();
+    offset.set(0,0,0);
+    const studio = createStudio(THREE,tracks,measuredBox(tracks),floorGrid.position.z);
+    studio.object.position.copy(skeleton.objects[0].position);
+    studio.layers(new Set());
+    for (const child of studio.object.children) {
+      if (child.name==='Floor') child.visible=false;
+      else if (child.material && child.name!=='Head') {
+        child.material.color.setHex(0xb46289);
+        child.material.emissive.setHex(0x291328);
+      }
+    }
+    ghost.studio = studio;
+    scene.add(studio.object);
+  }
   scene.add(...skeleton.objects);
 }
 
@@ -769,7 +814,7 @@ $('addGhost').onclick = () => $('ghostFile').click();
 $('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
 $('clearGhost').onclick = () => { removeGhost(); updatePins(); fitStage(); resize(); };
 $('reference17937').onclick = () => openGhost(new File([syntheticReferenceRW3()], 'synthetic-reference.rw3'));
-$('split').onchange = () => { fitStage(); resize(); };
+$('split').onchange = () => { fitStage(); resize(); show(swing.frame); };
 $('deltaOn').onchange = updateDeltas;
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
@@ -1046,7 +1091,10 @@ $('reportExport').onclick = () => {
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
 if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
+let libraryUpload;
+const mixer = setupMixer();
 const layerControls = setupLayerControls();
 panels.observe($('layerBanner'));
 $('demo').click();
 setupCohort($, stop);
+setupLibrary();

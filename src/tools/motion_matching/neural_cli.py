@@ -20,6 +20,7 @@ __all__ = [
     "enforce_neural_gate",
     "match_request_from_ground_support_args",
     "prepare_ground_support_neural",
+    "reconcile_neural_receipt",
 ]
 
 
@@ -97,7 +98,7 @@ def build_neural_receipt(
     block: dict[str, Any] = {
         "requested_mode": request.neural_mode,
         "executed_mode": _executed_mode(disposition),
-        "model_id": request.neural_model,
+        "model_id": disposition.model_id,
         "allow_fallback": request.allow_fallback,
         "disposition_status": disposition.status,
     }
@@ -110,3 +111,42 @@ def build_neural_receipt(
     if disposition.neural_report is not None:
         block["inference_report"] = disposition.neural_report
     return block
+
+
+def reconcile_neural_receipt(
+    block: dict[str, Any] | None,
+    proposal: dict[str, Any] | None,
+) -> None:
+    """Align a preview ``neural`` receipt block with the proposal that ran.
+
+    The gate can only vouch for the named proposal source; the trajectory
+    optimiser stage is what applies or declines it. ``proposal`` is that
+    stage's ``neural_proposal`` record, or ``None`` when no proposal was
+    applied (no optimiser stage ran). Raises ``NeuralRunRejectedError`` when
+    the gate accepted a preview source, no fallback is allowed, and the
+    proposal was not applied.
+    """
+    if not isinstance(block, dict) or block.get("requested_mode") != "preview":
+        return
+    gate_accepted = block.get("disposition_status") == "neural_accepted"
+    if proposal is None and not gate_accepted:
+        return
+    if isinstance(proposal, dict):
+        block["proposal"] = proposal
+        if proposal.get("source"):
+            block["model_id"] = proposal["source"]
+        if proposal.get("accepted") is True:
+            block["executed_mode"] = "preview"
+            block["disposition_status"] = "neural_accepted"
+            block.pop("reason", None)
+            block.pop("fallback_reason", None)
+            return
+    detail = (
+        proposal.get("fallback_reason") if isinstance(proposal, dict) else None
+    ) or "no trajectory optimiser stage applied a proposal"
+    if not block.get("allow_fallback", True):
+        raise NeuralRunRejectedError(f"rejected neural proposal: {detail}")
+    block["executed_mode"] = "classical_fallback"
+    block["disposition_status"] = "classical_fallback"
+    block["reason"] = detail
+    block["fallback_reason"] = detail

@@ -93,8 +93,7 @@ def test_torus_glyph_flags_fade_estimated_and_undeterminable() -> None:
         (0, 0, 0),
         "legs",
         0.0,
-        estimated=True,
-        determinable=False,
+        look=glyphs.RingLook(estimated=True, determinable=False),
     )
     roles = {p.role for p in parts}
     assert {"ring", "dashed", "hatch"} <= roles
@@ -104,7 +103,8 @@ def test_torus_glyph_flags_fade_estimated_and_undeterminable() -> None:
 
 @pytest.mark.parametrize("kind", ["tornado", "gears"])
 def test_stack_orders_groups_and_adds_neutral_whole_ring(kind) -> None:
-    parts = glyphs.stack_glyphs(_frame(), 10.0, (1.0, 0.0, 0.0), kind=kind)
+    layout = glyphs.StackLayout(kind=kind)
+    parts = glyphs.stack_glyphs(_frame(), 10.0, (1.0, 0.0, 0.0), layout=layout)
     rings = [p for p in parts if p.role == "ring"]
     heights = [r.vertices[:, 2].mean() for r in rings]
     assert len(rings) == 6 and heights == sorted(heights)
@@ -112,7 +112,7 @@ def test_stack_orders_groups_and_adds_neutral_whole_ring(kind) -> None:
     assert rings[-1].color == whole
     assert any(p.role == "ribbon" for p in parts)
     with pytest.raises(ValueError):
-        glyphs.stack_glyphs(_frame(), 10.0, (0, 0, 0), kind="cube")
+        glyphs.StackLayout(kind="cube")
 
 
 def test_linear_arrow_length_direction_and_shade() -> None:

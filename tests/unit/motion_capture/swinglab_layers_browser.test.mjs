@@ -12,6 +12,18 @@ import { buildSwingLabHtml } from '../../../src/motion_capture/swinglab_viewer/b
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)('playwright')); } catch { /* optional browser */ }
 
+/** Count reference-ghost pixels in the real WebGL image. */
+const pinkPixels = page => page.evaluate(() => {
+  document.getElementById('frame').dispatchEvent(new Event('input'));
+  const scene = document.getElementById('scene'), copy = document.createElement('canvas');
+  copy.width = scene.width; copy.height = scene.height;
+  const ctx = copy.getContext('2d'); ctx.drawImage(scene,0,0);
+  const data = ctx.getImageData(0,0,copy.width,copy.height).data;
+  let pink = 0;
+  for (let i=0; i<data.length; i+=4) if (data[i]>185 && data[i]-data[i+1]>45 && data[i+2]-data[i+1]>24) pink++;
+  return pink;
+});
+
 test('offline Motion Layers controls, replay export, restoration, C3D tracking gate and v1 clocks', { skip: !chromium }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'swinglab-layers-'));
   t.after(() => rmSync(folder, {recursive:true}));
@@ -30,16 +42,54 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   const text = id => el(id).innerText();
   assert.match(await text('summary'), /240 frames/);
   assert.equal(await el('layers').count(), 1, 'the built viewer offers Motion Layers');
-  const pixels = () => page.evaluate(() => {
-    document.getElementById('frame').dispatchEvent(new Event('input'));
-    const scene = document.getElementById('scene'), copy = document.createElement('canvas');
-    copy.width = scene.width; copy.height = scene.height;
-    const ctx = copy.getContext('2d'); ctx.drawImage(scene,0,0);
-    const data = ctx.getImageData(0,0,copy.width,copy.height).data;
-    let pink = 0;
-    for (let i=0; i<data.length; i+=4) if (data[i]>185 && data[i]-data[i+1]>45 && data[i+2]-data[i+1]>24) pink++;
-    return pink;
-  });
+  const pixels = () => pinkPixels(page);
+  await click('mix');
+  assert.match(await text('mixHead'), /Kinematic replay/);
+  await el('linkClocks').uncheck();
+  const mixPixels = () => el('scene').screenshot();
+  const initial = await mixPixels();
+  await el('bodyClock').fill('44');
+  const moved = await mixPixels();
+  assert.ok(!initial.equals(moved), 'body input redraws the scene');
+  await el('armClock').fill('93');
+  assert.ok(!moved.equals(await mixPixels()), 'arm input redraws the scene');
+  assert.equal(await el('bodyClock').inputValue(),'44');
+  await el('armClock').press('ArrowRight');
+  assert.equal(await el('armClock').inputValue(),'94');
+  await el('isolate').selectOption('arms');
+  const saved = page.waitForEvent('download');
+  await click('savePose');
+  const pose = JSON.parse(readFileSync(await (await saved).path()));
+  assert.equal(pose.kinematic_replay,true);
+  assert.equal(pose.frames[0].pivot_time_s,44/240);
+  assert.equal(pose.frames[0].arm_time_s,94/240);
+  assert.equal(pose.frames[0].positions_m[pose.items.indexOf('Pelvis')],null);
+  assert.equal(pose.frames[0].source_status[pose.items.indexOf('Pelvis')],0);
+  assert.equal(pose.isolation,'arms');
+  await click('resetClocks');
+  assert.equal(await el('bodyClock').inputValue(),'94');
+  assert.ok(await el('linkClocks').isChecked());
+  await click('closeMix');
+
+  // A manual Analysis ghost must not leak into isolated poses in Mix.
+  await el('reference17937').evaluate(button=>button.click());
+  await page.waitForFunction(()=>!document.getElementById('clearGhost').hidden);
+  for (const split of [false,true]) {
+    await el('split').evaluate((box,on)=>{
+      box.checked=on;
+      box.dispatchEvent(new Event('change'));
+    },split);
+    await click('mix');
+    await el('isolate').selectOption('arms');
+    const labels = await page.locator('.view-name:visible').allTextContents();
+    assert.deepEqual(labels,['Player A · Shaft + face'],'only the primary club label remains');
+    assert.equal(await pixels(),0,'manual ghost is hidden in isolated Mix');
+    await click('closeMix');
+    assert.equal(await page.locator('.view-name:visible').count(),split ? 2 : 0);
+    assert.ok(await pixels()>0,'manual ghost returns in Analysis');
+  }
+  await el('clearGhost').evaluate(button=>button.click());
+
   await el('frame').fill('80');
   await click('layers');
   await page.keyboard.press('ArrowRight');
@@ -99,6 +149,10 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await page.setViewportSize({width:390, height:844});
   await el('file').setInputFiles(join(folder,'poor.c3d'));
   await page.waitForFunction(() => document.getElementById('summary').textContent.includes('12 frames'));
+  await click('mix');
+  assert.ok(await el('bodyClock').isDisabled());
+  assert.match(await text('mixMethod'),/rigid.*11/i);
+  await click('closeMix');
   await click('layers');
   assert.match(await text('layerGate'), /rigid.*11/i);
   assert.deepEqual(await el('layerPreset').evaluate(picker => [...picker.options].map(o => [o.value, o.matches(':disabled')])),
@@ -113,6 +167,12 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await click('closeLayers');
   await el('file').setInputFiles(join(folder,'rigid.c3d'));
   await page.waitForFunction(() => document.getElementById('layerGate').textContent === '');
+  await click('mix');
+  await el('linkClocks').uncheck();
+  await el('bodyClock').fill('3');
+  await el('armClock').fill('8');
+  assert.equal(await el('bodyClock').inputValue(),'3');
+  await click('closeMix');
   await click('layers');
   await el('layerFile').setInputFiles(join(folder,'replay.json'));
   await el('layerBanner').waitFor();
@@ -144,4 +204,116 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   assert.equal(await el('layerBanner').isVisible(), false);
   assert.equal(await el('frame').getAttribute('max'), '239');
   assert.deepEqual(errors, []);
+});
+
+test('local library compares uploads, reports failures and falls back offline', {skip: !chromium}, async t => {
+  const dir = mkdtempSync(join(tmpdir(),'library-'));
+  t.after(()=>rmSync(dir,{recursive:true}));
+  const body = readFileSync(buildSwingLabHtml({baseDir:dir}),'utf8');
+  const browser = await chromium.launch({args:['--enable-unsafe-swiftshader']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror',e=>errors.push(e.message));
+  const {generateDemoRW3} = await import('../../../src/motion_capture/rw3_viewer/core.mjs');
+  const data = generateDemoRW3();
+  const cwd = fileURLToPath(new URL('../../../', import.meta.url));
+  const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  execFileSync(python,['-m','tests.unit.motion_capture.test_swinglab_layers',dir],{cwd});
+  const c3d = readFileSync(join(dir,'rigid.c3d'));
+  let slots = ['1.rw3','2.c3d','3.rw3'];
+  await page.route('**/*',route=>{
+    assert.equal(new URL(route.request().url()).pathname,'/');
+    const captures = Object.fromEntries(slots.map(key=>[key,key==='3.rw3'?null:Buffer.from(key==='2.c3d'?c3d:data).toString('base64')]));
+    const payload = JSON.stringify({captures,message:''});
+    const html = body.replace('<body>','<body><script id="localLibrary" type="application/json">'+payload+'</script>');
+    return route.fulfill({body:html,contentType:'text/html'});
+  });
+  await page.goto('http://127.0.0.1/#library');
+  await page.locator('#primarySwing').waitFor();
+  assert.equal(await page.locator('#primarySwing option').count(),2);
+  assert.match(await page.innerText('#libraryStatus'),/unreadable/i);
+  assert.match(await page.innerText('#referenceSwing'),/C3D/);
+  await page.selectOption('#referenceSwing','1');
+  await page.selectOption('#layout','split');
+  assert.ok(await page.isChecked('#split'));
+  await page.locator('#phaseImpact').tap();
+  const splitImage = await page.locator('#scene').screenshot();
+  await page.locator('#mixCamera').dispatchEvent('change');
+  assert.ok(splitImage.equals(await page.locator('#scene').screenshot()),
+    'switching to split must frame the same view as applying Home at the new aspect');
+  await page.setInputFiles('#file',{name:'sample.rw3',mimeType:'text/plain',buffer:Buffer.from(data)});
+  await page.waitForFunction(()=>document.querySelector('#primarySwing')?.value==='2');
+  await page.selectOption('#layout','overlay');
+  assert.equal(await page.isChecked('#split'),false);
+  await page.locator('#phaseTop').tap();
+  assert.ok(Number(await page.inputValue('#frame'))>0);
+  assert.equal(await page.evaluate(()=>document.body.scrollWidth),390);
+  // A loaded reference must not stay over an isolated or unlinked pose.
+  for (const layout of ['overlay','split']) {
+    await page.selectOption('#layout',layout);
+    const panes = layout==='split' ? 2 : 1;
+    const names = page.locator('.view-name:visible',{hasText:/^Reference/});
+    const shown = async why => {
+      assert.ok(await pinkPixels(page)>0, layout+': reference shown '+why);
+      const captions = await page.locator('.view-name:visible').allTextContents();
+      assert.equal(captions.length,panes);
+      assert.equal(await names.count(),panes-1);
+      assert.match(captions.join(' '),/Ref/);
+    };
+    const gone = async why => {
+      assert.equal(await pinkPixels(page),0, layout+': reference hidden '+why);
+      const captions = await page.locator('.view-name:visible').allTextContents();
+      assert.equal(captions.length,1);
+      assert.equal(await names.count(),0);
+      assert.match(captions[0],/^Player A/);
+      assert.doesNotMatch(captions[0],/Ref/);
+    };
+    await shown('with both parts');
+    for (const part of ['arms','body']) {
+      await page.selectOption('#isolate',part);
+      await gone('over '+part+' only');
+    }
+    await page.selectOption('#isolate','both');
+    await shown('again with both parts');
+    await page.locator('#linkClocks').uncheck();
+    await gone('with unlinked clocks');
+    await page.locator('#linkClocks').check();
+    await shown('again with linked clocks');
+  }
+  await page.selectOption('#layout','overlay');
+  await page.locator('#closeMix').tap();
+  await page.locator('#upAxis').selectOption('+X',{force:true});
+  await page.evaluate(()=>document.getElementById('reference17937').click());
+  await page.waitForFunction(()=>!document.getElementById('clearGhost').hidden);
+  await page.locator('#mix').tap();
+  await page.locator('#closeMix').tap();
+  assert.equal(await page.inputValue('#upAxis'),'+X');
+  assert.equal(await page.locator('#clearGhost').evaluate(e=>e.hidden),false);
+  slots=['1.rw3','3.rw3'];
+  await page.reload();
+  await page.locator('#primarySwing').waitFor();
+  assert.equal(await page.inputValue('#referenceSwing'),'');
+  assert.ok(await page.isDisabled('#layout'));
+  assert.match(await page.innerText('#libraryStatus'),/unreadable.*open another swing/i);
+  await page.setInputFiles('#file',{name:'second.rw3',mimeType:'text/plain',buffer:Buffer.from(data)});
+  await page.waitForFunction(()=>document.querySelector('#primarySwing').value==='1');
+  assert.equal(await page.inputValue('#referenceSwing'),'0');
+  assert.ok(await page.isEnabled('#layout'));
+  await page.selectOption('#layout','split');
+  assert.ok(await page.isChecked('#split'));
+  await page.selectOption('#primarySwing','0');
+  assert.equal(await page.inputValue('#referenceSwing'),'1');
+  assert.ok(await page.locator('#referenceSwing option[value="0"]').evaluate(o=>o.disabled));
+  slots=[];
+  await page.reload();
+  await page.locator('#primarySwing').waitFor();
+  assert.match(await page.innerText('#primarySwing'),/Synthetic/);
+  await page.selectOption('#layout','split');
+  await page.locator('#phaseTop').tap();
+  for (const label of await page.locator('.view-name').allTextContents()) assert.match(label,/Shaft \+ face/);
+  await page.selectOption('#isolate','body');
+  assert.doesNotMatch(await page.locator('.view-name').first().innerText(),/Shaft/);
+  assert.deepEqual(errors,[]);
 });

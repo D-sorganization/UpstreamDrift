@@ -59,8 +59,8 @@ class SteeringWheel:
         radius: float = 0.18,
     ) -> SteeringWheel:
         """Centre the wheel on the grip, normal to the shaft, at address."""
-        if not radius > 0:
-            raise ValueError("radius must be positive")
+        if not 0 < radius < np.inf:
+            raise ValueError("radius must be positive and finite")
         rotation = _rotation(wrist_rotation)
         axis = unit(shaft_axis, "shaft_axis")
         offset = point(grip_center, "grip_center") - point(wrist_mid, "wrist_mid")
@@ -119,14 +119,11 @@ def moment_arc(
     reference: float,
     radius: float = 0.24,
 ) -> MomentArc | None:
-    """Right-hand-rule arc for the combined two-hand moment (N·m).
-
-    The two hands form a closed loop, so no per-hand split is drawn.  Sweep is
-    proportional to ``|moment| / reference`` (capped at 300 degrees).  Returns
-    ``None`` when the moment is unavailable or zero.
+    """Right-hand-rule arc for the two-hand moment (N·m); no per-hand split.
+    Sweep follows ``|moment| / reference`` (max 300 deg); ``None`` if no moment.
     """
-    if not reference > 0 or not radius > 0:
-        raise ValueError("reference and radius must be positive")
+    if not (0 < reference < np.inf and 0 < radius < np.inf):
+        raise ValueError("reference and radius must be positive and finite")
     if moment is None:
         return None
     vector = point(moment, "moment")
