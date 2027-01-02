@@ -12,6 +12,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from src.shared.python.motion_matching.loaders._align import detect_impact_index
+from src.shared.python.motion_matching.marker_replay_report import (
+    marker_errors,
+    observed_rms,
+)
 from src.shared.python.motion_matching.video_frame_source import (
     MarkerFrameSource,
     load_marker_frame_source,
@@ -67,30 +71,24 @@ def load_preview_data(results: Path | str) -> PreviewData:
     return PreviewData(frames, labels, events, lefty)
 
 
-def marker_errors(data: PreviewData) -> MarkerErrors:
-    """Distance of every model marker from its captured marker."""
-    delta = data.frames.model_markers_m - data.frames.target_markers_m
-    distance = np.where(data.valid(), np.linalg.norm(delta, axis=2) * 1000.0, np.nan)
-    seen = np.isfinite(distance)
+def preview_errors(data: PreviewData) -> MarkerErrors:
+    """The shared replay-report marker errors, in millimetres."""
+    seen = data.valid()
     if not seen.any():
         raise ValueError("no marker sample has both a capture and a model position")
-    squared = np.where(seen, distance, 0.0) ** 2
-    count = seen.sum(axis=1)
-    rms = np.sqrt(squared.sum(axis=1) / np.maximum(count, 1))
-    worst = np.where(seen, distance, -np.inf).max(axis=1)
+    model = np.nan_to_num(data.frames.model_markers_m)  # unseen entries are masked
+    distance = marker_errors(data.frames.target_markers_m, model, seen) * 1000.0
+    rms = [observed_rms(d, s) for d, s in zip(distance, seen, strict=True)]
     return MarkerErrors(
         distance,
-        float(np.sqrt(squared.sum() / seen.sum())),
-        np.where(count > 0, rms, np.nan),
-        np.where(count > 0, worst, np.nan),
+        float(observed_rms(distance, seen) or 0.0),
+        np.array([np.nan if r is None else r for r in rms]),
+        np.where(seen.any(axis=1), np.where(seen, distance, 0.0).max(axis=1), np.nan),
     )
 
 
 def _detect_top_impact(data: PreviewData) -> tuple[int, int]:
-    """Top is the slowest sample before peak speed; impact returns to address.
-
-    Uses the quickest captured marker (the club end), gaps interpolated.
-    """
+    """Top is the slowest sample before peak speed; impact returns to address."""
     t = data.frames.time_s
     valid = data.valid()
     target = data.frames.target_markers_m
@@ -116,10 +114,7 @@ def _detect_top_impact(data: PreviewData) -> tuple[int, int]:
 def key_frames(
     data: PreviewData, overrides: Mapping[str, int] | None = None
 ) -> tuple[dict[str, int], str]:
-    """Frame of each of :data:`EVENTS` and where top and impact came from.
-
-    ``overrides`` beat the results file, which beats detection.
-    """
+    """Frame of each of :data:`EVENTS` and its source (overrides, file, detection)."""
     count = data.frames.frame_count
     given = dict(overrides or {})
     for name, index in given.items():
@@ -149,10 +144,8 @@ def view_axes(
     address = data.frames.target_markers_m[0]
     lateral: NDArray[np.float64] = np.zeros(3)
     for label, k in index.items():
-        if label.startswith("L"):
-            other = index.get("R" + label[1:])
-        else:
-            other = index.get(label.replace("Left", "Right"))
+        short = "R" + label[1:] if label.startswith("L") else label
+        other = index.get(label.replace("Left", "Right") if "Left" in label else short)
         if other is not None and other != k:
             lateral += np.nan_to_num(address[k] - address[other])
     lateral[2] = 0.0
@@ -241,10 +234,9 @@ def _save(figure: Any, footer: str, path: Path) -> Path:
     return path
 
 
-def _write_clip(painter: _Painter, path: Path) -> Path:
+def _write_clip(painter: _Painter, times: NDArray[Any], path: Path) -> Path:
     from src.shared.python.motion_matching.export import write_video_frames
 
-    times = painter.data.frames.time_s
     figure, grid = _figure(len(VIEWS), 1)
     images = []
     for frame in np.unique(np.linspace(0, len(times) - 1, 60).round().astype(int)):
@@ -266,9 +258,8 @@ def render_preview(
 ) -> tuple[tuple[Path, ...], Mapping[str, Any]]:
     """Write the stills, a contact sheet, ``summary.json`` and an optional clip.
 
-    ``receipt`` defaults to ``receipt.json`` beside ``results`` when present.
-    Returns the files written and the summary. Raises ``ValueError`` for
-    unplayable results, bad events or ``clip``.
+    Returns the files and summary; ``receipt`` defaults to the sibling
+    ``receipt.json``. Raises ``ValueError`` for bad results, events or ``clip``.
     """
     if clip not in (None, "mp4", "gif"):
         raise ValueError(f"clip must be 'mp4' or 'gif', got {clip!r}")
@@ -280,7 +271,7 @@ def render_preview(
     failed = failed_checks(
         None if receipt is None else json.loads(Path(receipt).read_text("utf-8"))
     )
-    errors = marker_errors(data)
+    errors = preview_errors(data)
     painter = _Painter(data, left_handed)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -292,7 +283,8 @@ def render_preview(
     for column, (name, frame) in enumerate(frames.items()):
         rms = float(errors.frame_rms_mm[frame])
         worst = float(errors.frame_max_mm[frame])
-        per_event[name] = {"frame": frame, "rms_mm": rms, "max_mm": worst}
+        seen_mm = (rms, worst) if rms == rms else (None, None)  # JSON has no NaN
+        per_event[name] = {"frame": frame, "rms_mm": seen_mm[0], "max_mm": seen_mm[1]}
         row_mm = errors.distance_mm[frame]
         label = data.labels[int(np.nanargmax(row_mm))] if rms == rms else "none"
         numbers = f"RMS {rms:.1f} mm, worst {worst:.1f} mm ({label})"
@@ -306,7 +298,7 @@ def render_preview(
     footer = f"swing RMS {errors.overall_rms_mm:.1f} mm. {note}"
     files.append(_save(sheet, footer, out / "sheet.png"))
     if clip is not None:
-        files.append(_write_clip(painter, out / f"preview.{clip}"))
+        files.append(_write_clip(painter, data.frames.time_s, out / f"preview.{clip}"))
 
     summary = {
         "stamp": STAMP,

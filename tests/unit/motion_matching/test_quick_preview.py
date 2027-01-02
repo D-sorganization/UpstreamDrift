@@ -39,7 +39,7 @@ def _write_results(path: Path, n: int = 60) -> Path:
 
 def test_errors_are_marker_distances_in_mm(tmp_path: Path) -> None:
     data = qp.load_preview_data(_write_results(tmp_path / "r.npz"))
-    errors = qp.marker_errors(data)
+    errors = qp.preview_errors(data)
     assert errors.overall_rms_mm == pytest.approx(10.0)
     assert errors.frame_rms_mm.shape == (60,)
     assert errors.frame_max_mm[0] == pytest.approx(10.0)
@@ -64,6 +64,21 @@ def test_views_face_the_golfer_and_look_down_the_line(tmp_path: Path) -> None:
     np.testing.assert_allclose(views["down_the_line"][0], [0.0, 1.0, 0.0], atol=1e-9)
     left = qp.view_axes(data, left_handed=True)
     np.testing.assert_allclose(left["down_the_line"][0], [0.0, -1.0, 0.0], atol=1e-9)
+
+
+def test_word_labels_pair_and_unseen_frames_are_null(tmp_path: Path) -> None:
+    results = _write_results(tmp_path / "r.npz")
+    with np.load(results) as npz:
+        arrays = dict(npz)
+    sides = ("LeftArm", "RightArm", "LeftToe", "RightToe", "Club")
+    arrays["labels"], arrays["valid"][0] = np.array(sides), False
+    np.savez(results, **arrays)
+    face_on = qp.view_axes(qp.load_preview_data(results))["face_on"][0]
+    np.testing.assert_allclose(face_on, [-1.0, 0.0, 0.0], atol=1e-9)
+    qp.render_preview(results, tmp_path)
+    text = (tmp_path / "summary.json").read_text("utf-8")
+    assert "NaN" not in text
+    assert json.loads(text)["events"]["address"]["rms_mm"] is None
 
 
 def test_failed_checks_come_from_the_receipt() -> None:

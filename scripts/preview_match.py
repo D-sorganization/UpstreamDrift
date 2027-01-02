@@ -4,9 +4,6 @@
 Usage (candidate package or replay record, about a minute):
     python3 scripts/preview_match.py RESULTS.npz --out DIR [--clip mp4]
         [--receipt receipt.json] [--top N] [--impact N] [--left-handed]
-
-Writes stills at address, top, impact and finish (face-on, down the line),
-``sheet.png``, ``summary.json`` and optionally a clip, all stamped as preview.
 Keep real outputs outside the repository.
 """
 
@@ -31,15 +28,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("results", type=Path, help="candidate or replay NPZ")
     parser.add_argument("--out", type=Path, required=True, help="output directory")
-    parser.add_argument(
-        "--receipt",
-        type=Path,
-        help="receipt JSON for failed checks (default: beside RESULTS)",
-    )
+    parser.add_argument("--receipt", type=Path, help="default: beside RESULTS")
     parser.add_argument("--clip", choices=("mp4", "gif"), help="also write a clip")
-    parser.add_argument(
-        "--left-handed", action="store_true", default=None, help="left-handed golfer"
-    )
+    parser.add_argument("--left-handed", action="store_true", default=None)
     for name in EVENTS:
         parser.add_argument(f"--{name}", type=int, help=f"frame index of {name}")
     args = parser.parse_args(argv)
