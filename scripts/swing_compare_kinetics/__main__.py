@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.shared.python.swing_comparison.kinetics_pair import Swing, align, sample
+from src.shared.python.swing_comparison.kinetics_pair import Swing, align
 
 from .packages import KINDS, PACKAGES
 from .render import render_package
@@ -45,11 +45,12 @@ def _rows(swings, frames, clock) -> list[dict[str, object]]:
     valid = np.logical_and(*(s.valid(f) for s, f in zip(swings, frames, strict=True)))
     for package in PACKAGES:
         for channel in package.channels:
-            for kind, unit, read in (
-                ("absolute", KINDS[channel.kind][0], channel.values),
-                ("normalised", KINDS[channel.kind][2], channel.normalised),
+            for kind, unit, normalised in (
+                ("absolute", KINDS[channel.kind][0], False),
+                ("normalised", KINDS[channel.kind][2], True),
             ):
-                a, b = (sample(read(s), f) for s, f in zip(swings, frames, strict=True))
+                a, b = (channel.sampled(s, f, normalised)
+                        for s, f in zip(swings, frames, strict=True))
                 worst = int(np.argmax(np.abs(a - b)))
                 trusted = _extrema(a[valid], b[valid], clock[valid])
                 rows.append({

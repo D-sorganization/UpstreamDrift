@@ -3,10 +3,12 @@
 
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
 from scripts.swing_compare_kinetics import __main__ as cli
+from scripts.swing_compare_kinetics import render
 from scripts.swing_compare_kinetics.packages import (
     PACKAGES,
     _integral,
@@ -171,3 +173,53 @@ def test_summary_reports_maxima_over_valid_samples_only(case: str) -> None:
             assert row["valid_largest_difference"] == pytest.approx(1.0 / scale)
             assert row["valid_reference_peak"] == 0.0
             assert row["valid_at_reference_time_s"] == pytest.approx(0.1)
+
+def _plotted(swing: Swing, frames: np.ndarray, key: str, channel: int) -> list:
+    """Absolute and normalised axes of one channel, drawn by the renderer."""
+    package = next(p for p in PACKAGES if p.key == key)
+    figure = plt.figure()
+    grid = figure.add_gridspec(len(package.channels), 4)
+    time = np.arange(len(frames), dtype=float)
+    render._traces(figure, grid, package, (swing, swing), (frames, frames), time)
+    plt.close(figure)
+    return figure.axes[2 * channel : 2 * channel + 2]
+
+
+def test_impulse_plots_and_tables_are_zero_at_a_fractional_top() -> None:
+    arrays = synthetic()
+    arrays["grip_F"] = np.tile([1.0, 0.0, 0.0], (60, 1))
+    swing = Swing(arrays, "A", 1.8)
+    frames = np.array([swing.event("top")])  # frame 23.6
+    rows = cli._rows((swing, swing), (frames, frames), frames / 100)
+    found = [r for r in rows if r["channel"] == "Impulse from top"]
+    assert [r["kind"] for r in found] == ["absolute", "normalised"]
+    for row in found:
+        assert row["swing_peak"] == pytest.approx(0.0, abs=1e-12)
+        assert row["valid_swing_peak"] == pytest.approx(0.0, abs=1e-12)
+    for axis in _plotted(swing, frames, "K04", 2):
+        assert axis.lines[0].get_ydata()[0] == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    "frames, rejected",
+    [
+        ([29.0, 30.25, 30.5, 30.75, 32.0], [False, True, True, True, False]),
+        ([10.0, 20.0, 31.0, 40.0], [False, False, True, False]),
+        ([10.0, 20.0, 40.0, 31.0], [False, False, False, True]),
+    ],
+)
+def test_shading_marks_every_sample_the_summary_rejects(
+    frames: list[float], rejected: list[bool]
+) -> None:
+    arrays = synthetic() | {"last_trusted": np.array(50)}
+    arrays["fit_residual_F"][31, 0] = 51.0
+    swing = Swing(arrays, "A", 1.8)
+    assert (~swing.valid(np.array(frames))).tolist() == rejected
+    for axis in _plotted(swing, np.array(frames), "K04", 0):
+        paths = [p for c in axis.collections for p in c.get_paths()]
+        inside = [[any(p.contains_point((x + step, 0.5)) for p in paths)
+                   for x in range(len(frames))] for step in (-0.25, 0.25)]
+        # The outermost samples only have an inward half-interval.
+        inside[0][0], inside[1][-1] = inside[1][0], inside[0][-1]
+        shaded = [left and right for left, right in zip(*inside, strict=True)]
+        assert shaded == rejected

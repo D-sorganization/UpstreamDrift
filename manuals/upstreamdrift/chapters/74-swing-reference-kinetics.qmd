@@ -41,6 +41,11 @@ between knots. The clock starts at address and ends at the earlier of the two
 sampled by linear interpolation at the fractional frames. Videos show time
 from the reference impact. The summary tables give absolute reference time.
 
+A channel that reports the size of a vector interpolates the signed vector
+first and then takes the norm. This applies to plots and tables, so an
+integral's size is zero at a fractional top. The K10 radius and the K13
+drift share are formed from norms per frame and then interpolated.
+
 ### Residual and Validity Screen
 
 A frame is flagged when the norm of `fit_residual_F` is strictly greater than
@@ -160,8 +165,8 @@ The caller must keep those with the private run record.
 - Ground reaction is a model total. No force plate measured it.
 - The 50 N residual limit is a display screen. It is not a validated accuracy
   bound, and it tests only the pelvis force residual, not moment residuals.
-- Shading marks flagged frames. Plotted curves and the all-sample columns
-  still include them.
+- Shading marks the samples rejected by the validity screen, each over its own
+  sample interval. Plotted curves and the all-sample columns still include them.
 - `K11` and the turn offset of `K12` read the frame at the integer part of a
   fractional event, not an interpolated value.
 - Hand-path force is plotted at any hand speed. Near rest its direction is

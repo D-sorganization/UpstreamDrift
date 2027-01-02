@@ -40,16 +40,22 @@ def _arrows(package: Package, swings, frames) -> tuple[list, list, float]:
     return tail, [t + 0.9 * v / max(peak, 1e-9) for t, v in zip(tail, vector, strict=True)], peak
 
 
+def _shade(axis, time: np.ndarray, rejected: np.ndarray, colour: str) -> None:
+    """Shade each rejected sample's own interval, so an isolated one stays visible."""
+    middles = (time[1:] + time[:-1]) / 2
+    edges = np.concatenate([time[:1], middles, time[-1:]])
+    axis.fill_between(np.repeat(edges, 2)[1:-1], 0, 1, where=np.repeat(rejected, 2),
+                      transform=axis.get_xaxis_transform(), color=colour, alpha=0.18)
+
+
 def _traces(fig, grid, package: Package, swings, frames, time) -> list:
     cursors = []
     for row, channel in enumerate(package.channels):
         for column, normalised in ((2, False), (3, True)):
             axis = fig.add_subplot(grid[row, column])
             for swing, at, colour in zip(swings, frames, COLOURS, strict=True):
-                series = channel.normalised(swing) if normalised else channel.values(swing)
-                axis.plot(time, sample(series, at), color=colour, lw=2)
-                axis.fill_between(time, 0, 1, where=sample(swing.over_limit(), at) > 0.5,
-                                  transform=axis.get_xaxis_transform(), color=colour, alpha=0.18)
+                axis.plot(time, channel.sampled(swing, at, normalised), color=colour, lw=2)
+                _shade(axis, time, ~swing.valid(at), colour)
             unit = KINDS[channel.kind][2 if normalised else 0]
             axis.set_title(f"{channel.label} [{unit}]", fontsize=12)
             axis.grid(alpha=0.3)
@@ -97,7 +103,7 @@ def render_package(
     if arrows:
         fig.text(0.02, 0.07, f"Arrow: 0.9 m = {arrows[2]:.0f} N (same for both)")
     moving = _figures(fig, grid, bones)
-    fig.text(0.98, 0.93, "Shaded: that swing's pelvis force residual is over 50 N",
+    fig.text(0.98, 0.93, "Shaded: excluded, pelvis force residual over 50 N or untrusted",
              ha="right", fontsize=11)
     stamp = fig.text(0.98, 0.955, "", ha="right", fontsize=14)
     animated = [stamp, *cursors, *(a for *_, lines, f in moving for a in [*lines, f])]

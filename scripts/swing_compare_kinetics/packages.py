@@ -6,6 +6,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 
@@ -33,13 +34,37 @@ KINDS: dict[str, tuple[str, Callable[[Swing], float], str]] = {
 
 @dataclass(frozen=True)
 class Channel:
+    """One plotted quantity.
+
+    ``series`` is signed, per frame. With ``size`` set it is a (T, 3) vector and
+    the channel reports its norm, taken after any interpolation.
+    """
+
     label: str
     kind: str
-    values: Series
+    series: Series
+    size: bool = False
+
+    def _reduce(self, x: np.ndarray) -> np.ndarray:
+        return _norm(x) if self.size else x
+
+    def values(self, swing: Swing) -> np.ndarray:
+        """Per-frame channel values."""
+        return self._reduce(self.series(swing))
 
     def normalised(self, swing: Swing) -> np.ndarray:
-        """Channel values divided by the swing's body-size scale."""
+        """Per-frame values divided by the swing's body-size scale."""
         return np.asarray(self.values(swing) / KINDS[self.kind][1](swing))
+
+    def sampled(self, swing: Swing, frames: np.ndarray, normalised: bool) -> np.ndarray:
+        """Values at fractional frames, as plotted and tabulated.
+
+        The signed series is interpolated first, so a size is zero wherever the
+        interpolated vector is zero.
+        """
+        values = self._reduce(sample(self.series(swing), frames))
+        scale = KINDS[self.kind][1](swing) if normalised else 1.0
+        return np.asarray(values / scale)
 
 
 @dataclass(frozen=True)
@@ -129,8 +154,8 @@ def _gpower(case: str) -> Series:
                       + _dot(s.data[f"grip_M{case}"], s.data["grip_omega"]))
 
 
-def _jsize(field: str, joint: str) -> Series:
-    return lambda s: _norm(s.joint(field, joint))
+def _joint(field: str, joint: str) -> Series:
+    return lambda s: s.joint(field, joint)
 
 
 def _jpower(*joints: str) -> Series:
@@ -143,15 +168,16 @@ def _drift(s: Swing) -> np.ndarray:
 
 
 C, P = Channel, Package
+V = partial(Channel, size=True)  # size of a vector
 PACKAGES: tuple[Package, ...] = (
     P("K00", "Upper and Lower Body Angular Momentum", (
-        C("Upper, size", "momentum", lambda s: _norm(upper_lower_momentum(s)[0])),
-        C("Lower, size", "momentum", lambda s: _norm(upper_lower_momentum(s)[1])),
+        V("Upper, size", "momentum", lambda s: upper_lower_momentum(s)[0]),
+        V("Lower, size", "momentum", lambda s: upper_lower_momentum(s)[1]),
         C("Upper, vertical", "momentum", lambda s: upper_lower_momentum(s)[0][:, 2]),
         C("Lower, vertical", "momentum", lambda s: upper_lower_momentum(s)[1][:, 2]))),
     P("K01", "Force and Torque, Lower on Upper Body", (
-        C("Force, size", "force", _jsize("joint_F", "thoracic")),
-        C("Torque, size", "moment", _jsize("joint_M", "thoracic")),
+        V("Force, size", "force", _joint("joint_F", "thoracic")),
+        V("Torque, size", "moment", _joint("joint_M", "thoracic")),
         C("Vertical force", "force", lambda s: s.joint("joint_F", "thoracic")[:, 2]),
         C("Vertical torque", "moment", lambda s: s.joint("joint_M", "thoracic")[:, 2])),
         ("joint_pos:thoracic", "joint_F:thoracic")),
@@ -164,9 +190,9 @@ PACKAGES: tuple[Package, ...] = (
         C("Shoulders", "power", _jpower("l_shoulder", "r_shoulder")),
         C("Lead elbow and wrist", "power", _jpower("l_elbow", "l_wrist")))),
     P("K04", "Force and Impulse at the Grip", (
-        C("Net force on club", "force", lambda s: _norm(s.data["grip_F"])),
-        C("Net torque on club", "moment", lambda s: _norm(s.data["grip_M"])),
-        C("Impulse from top", "impulse", lambda s: _norm(_integral(s.data["grip_F"], s)))),
+        V("Net force on club", "force", lambda s: s.data["grip_F"]),
+        V("Net torque on club", "moment", lambda s: s.data["grip_M"]),
+        V("Impulse from top", "impulse", lambda s: _integral(s.data["grip_F"], s))),
         ("hands_pos", "grip_F")),
     P("K05", "Hand-Path Force and Work", (
         C("Force along hand path", "force", _path("")),
@@ -176,8 +202,8 @@ PACKAGES: tuple[Package, ...] = (
           lambda s: _integral(_dot(s.data["grip_M"], s.data["grip_omega"]), s)))),
     P("K06", "Grip Force and the Swing Plane", (
         C("Normal to plane", "force", _off_plane),
-        C("In plane, size", "force", lambda s: _norm(
-            s.data["grip_F"] - np.outer(_off_plane(s), s.data["fsp_normal"])))),
+        V("In plane, size", "force", lambda s:
+            s.data["grip_F"] - np.outer(_off_plane(s), s.data["fsp_normal"]))),
         ("hands_pos", "grip_F")),
     P("K07", "Ground Reaction, Model Total", (
         C("Vertical force", "force", lambda s: s.data["grf_F"][:, 2]),
@@ -191,15 +217,15 @@ PACKAGES: tuple[Package, ...] = (
         C("Zero torque (drift)", "force", _path("_ztcf")),
         C("Control", "force", _path("_zvcf")))),
     P("K09", "Net Forces Between Segments", (
-        C("Lead shoulder", "force", _jsize("joint_F", "l_shoulder")),
-        C("Lead elbow", "force", _jsize("joint_F", "l_elbow")),
-        C("Lead wrist", "force", _jsize("joint_F", "l_wrist"))),
+        V("Lead shoulder", "force", _joint("joint_F", "l_shoulder")),
+        V("Lead elbow", "force", _joint("joint_F", "l_elbow")),
+        V("Lead wrist", "force", _joint("joint_F", "l_wrist"))),
         ("joint_pos:l_shoulder", "joint_F:l_shoulder")),
     P("K10", "Club Rotation, Radius and Handle Twist", (
         C("Face radius about turn axis", "length", _radius),
         C("Handle twist rate", "rate", lambda s: np.degrees(_dot(
             s.data["grip_omega"], _unit(s.data["face_pos"] - s.data["hands_pos"])))),
-        C("Clubhead speed", "speed", lambda s: _norm(s.data["face_vel"])))),
+        V("Clubhead speed", "speed", lambda s: s.data["face_vel"]))),
     P("K11", "Pelvis and Trunk Movement Toward Target", (
         C("Pelvis (lumbar joint)", "length", lambda s: _shift(s, "lumbar")),
         C("Upper trunk (thoracic joint)", "length", lambda s: _shift(s, "thoracic")),
