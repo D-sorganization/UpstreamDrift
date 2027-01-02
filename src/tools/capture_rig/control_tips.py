@@ -24,6 +24,8 @@ __all__ = [
     "DETAILS_TIP",
     "JOURNEY_TIPS",
     "MATCH_TIPS",
+    "NEXT_ASSIGN_TIP",
+    "NEXT_CALIBRATE_TIP",
     "OVERLAY_TIPS",
     "PLAYBACK_TIPS",
     "PROCESS_TIPS",
@@ -184,6 +186,8 @@ STEP_TIPS: tuple[str, ...] = (
 )
 
 CONNECT_TIP = "Start the live picture from every camera in the rig plan."
+NEXT_ASSIGN_TIP = "Go on to Step 2. Opens once a camera shows a live picture."
+NEXT_CALIBRATE_TIP = "Go on to Step 3. Opens once every camera has an angle."
 ANGLE_TIP = (
     "Where this camera stands. The set of angles you choose decides which "
     "capture plan records the swing."

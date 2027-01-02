@@ -105,6 +105,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1053 | `src/shared/python/motion_matching/pinocchio_g2_g3.py` |
 | 1052 | `src/api/services/chat_service.py` |
 | 1050 | `src/engines/physics_engines/opensim/python/spine/inverse_dynamics.py` |
+| 1048 | `src/tools/capture_rig/simple_panel.py` |
 | 1042 | `src/shared/python/grip_contact/matlab_kernel.py` |
 | 1042 | `src/tools/tour_matching_viewer/gui.py` |
 | 1040 | `src/bunkershot3d/solvers/mpm/order_of_accuracy.py` |
@@ -131,7 +132,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1000 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_opengl_renderer.py` |
 | 999 | `src/shared/python/estimation/dime_contracts.py` |
 | 998 | `src/engines/physics_engines/myosuite/python/myohand_grip_controller.py` |
-| 995 | `src/tools/capture_rig/simple_panel.py` |
 | 994 | `src/api/models/responses.py` |
 | 990 | `src/shared/python/estimation/map_estimator.py` |
 | 988 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_data_core.py` |
