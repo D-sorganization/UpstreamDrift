@@ -159,8 +159,8 @@ def test_step_flags_exist_on_the_real_module_cli(tmp_path: Path, index: int) -> 
     if not build.available(step[0]):
         pytest.skip(f"{step[0]} is not installed yet (#18513)")
     command = [sys.executable, "-m", step[0], "--help"]
-    done = subprocess.run(command, capture_output=True, text=True, timeout=50)
-    assert done.returncode == 0, done.stderr
-    assert {a for a in step if a.startswith("--")} <= set(
-        done.stdout.replace("[", " ").replace("]", " ").split()
+    done = subprocess.run(
+        command, cwd=build._REPO_ROOT, capture_output=True, text=True, timeout=50
     )
+    assert done.returncode == 0, done.stderr
+    assert {a for a in step if a.startswith("--")} <= set(done.stdout.split())
