@@ -4,7 +4,7 @@ Swings are aligned by shared events, sampled on one phase axis and differenced
 (subject minus reference) in world SI and in body-size-normalised units.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from math import isfinite
 from numbers import Integral, Real
@@ -162,20 +162,66 @@ def _divisor(quantity: str, scale: BodyScale) -> float:
     }[quantity]
 
 
-def _vectors(frame: Frame) -> dict[tuple[str, str], tuple[float, float, float]]:
+def _checked_vector(name: str, value: object) -> tuple[float, float, float]:
+    """A 3-component vector with every component checked as a finite real.
+
+    Checks run on the supplied objects, before any numeric coercion, so
+    booleans and other wrong types fail closed instead of becoming 1.0/0.0.
+    """
+    if isinstance(value, (str, bytes)) or not isinstance(value, Iterable):
+        raise TypeError(f"{name} must be a 3-component vector")
+    items = tuple(value)
+    if len(items) != 3:
+        raise ValueError(f"{name} must have 3 components")
+    axes = ("x", "y", "z")
+    checked = [
+        _finite(f"{name}[{axis}]", item) for axis, item in zip(axes, items, strict=True)
+    ]
+    return checked[0], checked[1], checked[2]
+
+
+def _source_times(swing: Swing) -> tuple[float, ...]:
+    """Frame times checked finite and strictly increasing, as supplied."""
+    frames = swing.visuals.frames
+    if len(frames) < 2:
+        raise ValueError("frames must contain strictly increasing times")
+    times = tuple(_finite(f"frames[{i}].time", f.time) for i, f in enumerate(frames))
+    if any(b <= a for a, b in zip(times, times[1:], strict=False)):
+        raise ValueError("frame times must be strictly increasing")
+    return times
+
+
+def _vectors(
+    frame: Frame, index: int = 0
+) -> dict[tuple[str, str], tuple[float, float, float]]:
     out = {}
     for name, group in {**frame.groups, "whole": frame.whole}.items():
-        out[name, "angular_momentum"] = group.angular["system_com"].vector
-        out[name, "linear_momentum"] = group.linear
+        prefix = f"frames[{index}].groups[{name!r}]"
+        out[name, "angular_momentum"] = _checked_vector(
+            f"{prefix}.angular[system_com].vector", group.angular["system_com"].vector
+        )
+        out[name, "linear_momentum"] = _checked_vector(f"{prefix}.linear", group.linear)
     for name, load in frame.interfaces.items():
-        out[name, "force"] = load.force
-        out[name, "moment"] = load.moment
+        prefix = f"frames[{index}].interfaces[{name!r}]"
+        out[name, "force"] = _checked_vector(f"{prefix}.force", load.force)
+        out[name, "moment"] = _checked_vector(f"{prefix}.moment", load.moment)
     return out
+
+
+def _validate_payload(swing: Swing) -> None:
+    """Check the source clock and every consumed vector, before interpolation.
+
+    Only present vectors are checked: a legitimately missing interface
+    sample stays missing (null in the traces), it is not an error.
+    """
+    _source_times(swing)
+    for i, frame in enumerate(swing.visuals.frames):
+        _vectors(frame, i)
 
 
 def _table(swing: Swing) -> dict[tuple[str, str], np.ndarray]:
     """(name, quantity) to frames x (x, y, z, magnitude), NaN when absent."""
-    rows = [_vectors(f) for f in swing.visuals.frames]
+    rows = [_vectors(f, i) for i, f in enumerate(swing.visuals.frames)]
     table = {}
     for key in {k for row in rows for k in row}:
         xyz = np.array([row.get(key, (np.nan,) * 3) for row in rows])
@@ -194,12 +240,13 @@ def _rms(x: np.ndarray) -> float:
 class _Sampler:
     def __init__(self, swing: Swing, phase: np.ndarray) -> None:
         self.swing = swing
-        self.source = np.array([f.time for f in swing.visuals.frames])
-        knots = [swing.events[k] for k in EVENTS]
+        # payload validation precedes every coercion and interpolation below
+        self.source = np.array(_source_times(swing))
+        self.table = _table(swing)
+        knots = [_finite(f"events[{k!r}]", swing.events[k]) for k in EVENTS]
         if knots[0] < self.source[0] or knots[-1] > self.source[-1]:
             raise ValueError("events must lie inside the sampled time range")
         self.time = np.interp(phase, np.arange(len(EVENTS)), knots)
-        self.table = _table(swing)
 
     def frames(self) -> tuple[int, ...]:
         """Index of the source frame nearest to each phase sample."""
@@ -235,6 +282,11 @@ def _trace(
     use = window & np.isfinite(delta) & np.isfinite(sigma)
     noise = _rms(sigma[use]) if use.any() else 0.0
     loads = [x for s in (subject, reference) for x in s.swing.loads(name)]
+    # a load missing from any frame is unavailable, even when every load
+    # that is present is determinable; momentum quantities have no loads
+    available = quantity not in ("force", "moment") or len(loads) == (
+        len(subject.swing.visuals.frames) + len(reference.swing.visuals.frames)
+    )
     return Trace(
         f"{name}.{quantity}.{AXES[column]}",
         *_UNITS[quantity],
@@ -250,7 +302,7 @@ def _trace(
         subject.swing.estimated
         or reference.swing.estimated
         or any(x.estimated for x in loads),
-        all(x.determinable for x in loads),
+        available and all(x.determinable for x in loads),
     )
 
 
@@ -278,6 +330,8 @@ def compare(
     _positive("samples_per_phase", samples_per_phase)
     # a narrow NumPy integer would wrap in the grid size arithmetic
     count = int(samples_per_phase)
+    _validate_payload(subject)
+    _validate_payload(reference)
     frames = (*subject.visuals.frames, *reference.visuals.frames)
     if len({_partition(f) for f in frames}) != 1:
         raise ValueError("both swings need the same groups with the same members")
