@@ -136,7 +136,8 @@ def _broken_links(root: Path, files: Iterable[Path]) -> list[str]:
             try:
                 resolved.relative_to(root.resolve())
             except ValueError:
-                continue  # link escapes the repo (e.g. absolute-ish); not ours to gate
+                errors.append(f"{path.name}: link escapes the repository '{target}'")
+                continue
             if not resolved.exists():
                 errors.append(f"{path.name}: broken relative link '{target}'")
     return errors
@@ -189,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     if args.write:
-        print(f"wrote {index_path(ROOT)}")
+        print(f"wrote {write_index(ROOT)}")
         return 0
     errors = check(ROOT)
     for error in errors:

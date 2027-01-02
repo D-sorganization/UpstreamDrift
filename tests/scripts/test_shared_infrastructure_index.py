@@ -80,3 +80,20 @@ def test_check_detects_entry_without_heading(tmp_path: Path) -> None:
     entries.mkdir(parents=True)
     (entries / "headless.md").write_text("No heading here.\n", encoding="utf-8")
     assert any("headless.md" in e for e in sii.check(tmp_path))
+
+
+def test_check_rejects_relative_link_escaping_the_repo(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    (tmp_path / "outside.md").write_text("exists\n", encoding="utf-8")
+    _entry(root, "alpha-topic.md", "Alpha Topic", body="[o](../../../../outside.md)")
+    sii.write_index(root)
+    assert any("outside.md" in e for e in sii.check(root))
+
+
+def test_main_write_regenerates_the_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _entry(tmp_path, "alpha-topic.md", "Alpha Topic")
+    monkeypatch.setattr(sii, "ROOT", tmp_path)
+    assert sii.main(["--write"]) == 0
+    assert sii.check(tmp_path) == []
