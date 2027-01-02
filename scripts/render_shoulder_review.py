@@ -10,7 +10,7 @@ import argparse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeAlias
+from typing import Any, TypeAlias
 
 import numpy as np
 from numpy.typing import NDArray
@@ -118,6 +118,219 @@ def load_track(path: Path) -> ShoulderTrack:
     )
 
 
+@dataclass(frozen=True)
+class _Plotting:
+    """Matplotlib modules, imported lazily so archive loading stays headless."""
+
+    module: Any
+    plt: Any
+    style: Any
+    poly3d: Any
+
+
+@dataclass(frozen=True)
+class _SheetLayout:
+    """Fixed world bounds shared by every event still on both sheets."""
+
+    low: FloatArray
+    high: FloatArray
+    span: FloatArray
+    rows: Mapping[str, int]
+    azimuth: float
+
+
+@dataclass(frozen=True)
+class _SheetSpec:
+    """One camera sheet to write: destination, view and provenance text."""
+
+    out: Path
+    camera: str
+    azim: float
+    connectors: Sequence[str]
+    provenance: str
+    label: str
+
+
+def _select_rows(track: ShoulderTrack) -> dict[str, int]:
+    rows = {
+        name: track.events[name]
+        for name in ("address", "top", "delivery", "impact")
+        if name in track.events
+    }
+    if not rows:
+        raise ValueError("need at least one named address/top/delivery/impact event")
+    return rows
+
+
+def _midpoint(track: ShoulderTrack, pair: str, row: int) -> FloatArray:
+    return (track.joints[f"left_{pair}"][row] + track.joints[f"right_{pair}"][row]) / 2
+
+
+def _sheet_layout(track: ShoulderTrack, rows: Mapping[str, int]) -> _SheetLayout:
+    cloud = np.concatenate(
+        [value[list(rows.values())] for value in track.joints.values()]
+    )
+    low, high = cloud.min(axis=0) - 0.16, cloud.max(axis=0) + 0.16
+    # Derive face-on from address hips toward hands, matching the pose frame.
+    address = track.events.get("address", 0)
+    forward = _midpoint(track, "wrists", address) - _midpoint(track, "hips", address)
+    azimuth = float(np.degrees(np.arctan2(forward[1], forward[0])))
+    return _SheetLayout(low, high, high - low, rows, azimuth)
+
+
+def _draw_body_chain(ax: Any, joints: Mapping[str, FloatArray]) -> None:
+    for side in ("left", "right"):
+        chain = np.array(
+            [
+                joints[f"{side}_{p}"]
+                for p in ("knees", "hips", "shoulders", "elbows", "wrists")
+            ]
+        )
+        ax.plot(*chain.T, color="#a0b2c2", lw=3, alpha=0.55)
+
+
+def _draw_shoulder_oval(
+    ax: Any, joints: Mapping[str, FloatArray], plotting: _Plotting
+) -> None:
+    board = shoulder_board(
+        joints["left_shoulders"],
+        joints["right_shoulders"],
+        (joints["left_hips"] + joints["right_hips"]) / 2,
+    )
+    ax.add_collection3d(
+        plotting.poly3d(
+            [board.outline],
+            facecolor=COLORS["shoulders"],
+            edgecolor=COLORS["shoulders"],
+            alpha=0.35,
+        )
+    )
+    shoulders = np.array([joints[f"{s}_shoulders"] for s in ("left", "right")])
+    ax.scatter(*shoulders.T, s=55, c=COLORS["shoulders"], depthshade=False)
+    for side, point in zip(("L", "R"), shoulders, strict=True):
+        ax.text(*point, side, fontsize=12, color="#ffffff")
+
+
+def _draw_event_panel(
+    ax: Any,
+    track: ShoulderTrack,
+    event: str,
+    row: int,
+    layout: _SheetLayout,
+    spec: _SheetSpec,
+    plotting: _Plotting,
+) -> None:
+    joints = {key: value[row] for key, value in track.joints.items()}
+    _draw_body_chain(ax, joints)
+    for link in joint_connectors(joints, spec.connectors):
+        ax.plot(*np.array([link.start, link.end]).T, color=COLORS[link.name], lw=2.4)
+    _draw_shoulder_oval(ax, joints, plotting)
+    ax.set(
+        xlim=(layout.low[0], layout.high[0]),
+        ylim=(layout.low[1], layout.high[1]),
+        zlim=(layout.low[2], layout.high[2]),
+        title=event.title(),
+    )
+    ax.set_box_aspect(layout.span, zoom=1.3)
+    ax.set_proj_type("ortho")
+    ax.view_init(elev=12, azim=spec.azim)
+    ax.set_axis_off()
+    ax.set_facecolor("#111923")
+
+
+def _draw_trace_panel(
+    fig: Any, grid: Any, track: ShoulderTrack, layout: _SheetLayout
+) -> None:
+    ax = fig.add_subplot(grid[1, :])
+    ax.plot(
+        track.time_s,
+        track.turn_deg,
+        color="#ffd166",
+        label="Turn from First Frame (deg)",
+    )
+    ax.plot(
+        track.time_s,
+        track.tilt_deg,
+        color="#6fd3ee",
+        label="Left Shoulder Elevation (deg)",
+    )
+    for row in layout.rows.values():
+        ax.axvline(track.time_s[row], color="#ffffff", alpha=0.2, lw=0.7)
+    ax.set_facecolor("#111923")
+    ax.set_xlabel("Time (s)", fontsize=12)
+    ax.set_ylabel("Angle (deg)", fontsize=12)
+    ax.legend(loc="upper left", fontsize=12, ncols=2)
+    ax.tick_params(labelsize=12)
+
+
+def _add_sheet_labels(fig: Any, spec: _SheetSpec) -> None:
+    camera_title = "Face On" if spec.camera == "face_on" else "Down the Line"
+    fig.suptitle(
+        f"{spec.label} | Surfing the Shoulders | {camera_title}", fontsize=16, y=0.965
+    )
+    fig.text(
+        0.5, 0.905, STAMP, ha="center", color="#ffd166", fontsize=15, weight="bold"
+    )
+    fig.text(
+        0.5,
+        0.855,
+        "  /  ".join(name.title() for name in spec.connectors) or "Connectors Off",
+        ha="center",
+        fontsize=12,
+    )
+    fig.text(
+        0.035,
+        0.065,
+        spec.provenance + "; Shoulder Plane Inferred from Shoulder Line and Mid-Hips.",
+        fontsize=12,
+    )
+    fig.text(
+        0.035,
+        0.035,
+        "Joint-Centre Study; Nearest-Sample Events; Wrist/Face Angles Unavailable; Dynamics Unqualified.",
+        fontsize=12,
+    )
+
+
+def _render_sheet(
+    track: ShoulderTrack, layout: _SheetLayout, spec: _SheetSpec, plotting: _Plotting
+) -> Path:
+    fig = plotting.plt.figure(figsize=(12, 7), dpi=200, facecolor="#111923")
+    try:
+        grid = fig.add_gridspec(
+            2,
+            len(layout.rows),
+            height_ratios=(3.6, 1),
+            left=0.09,
+            right=0.98,
+            bottom=0.15,
+            top=0.82,
+            wspace=0.08,
+            hspace=0.24,
+        )
+        for column, (event, row) in enumerate(layout.rows.items()):
+            ax = fig.add_subplot(grid[0, column], projection="3d")
+            _draw_event_panel(ax, track, event, row, layout, spec, plotting)
+        _draw_trace_panel(fig, grid, track, layout)
+        _add_sheet_labels(fig, spec)
+        path = spec.out / f"shoulders_{spec.camera}.png"
+        fig.savefig(path, metadata={"Description": STAMP + "; " + spec.provenance})
+        return path
+    finally:
+        plotting.plt.close(fig)
+
+
+def _load_plotting() -> _Plotting:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from matplotlib import pyplot as plt
+    from matplotlib import style as plot_style
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+    return _Plotting(matplotlib, plt, plot_style, Poly3DCollection)
+
+
 def render_review(
     track: ShoulderTrack,
     out: Path,
@@ -131,172 +344,19 @@ def render_review(
     One sheet per camera includes the oval, highlighted shoulders, selected
     bilateral links and turn/tilt traces. Returns the written paths.
     """
-    import matplotlib
-
-    matplotlib.use("Agg")
-    from matplotlib import pyplot as plt
-    from matplotlib import style as plot_style
-    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
-
     joint_connectors({key: value[0] for key, value in track.joints.items()}, connectors)
-    rows = {
-        name: track.events[name]
-        for name in ("address", "top", "delivery", "impact")
-        if name in track.events
-    }
-    if not rows:
-        raise ValueError("need at least one named address/top/delivery/impact event")
-    cloud = np.concatenate(
-        [value[list(rows.values())] for value in track.joints.values()]
-    )
-    low, high = cloud.min(axis=0) - 0.16, cloud.max(axis=0) + 0.16
-    span = high - low
+    layout = _sheet_layout(track, _select_rows(track))
     out.mkdir(parents=True, exist_ok=True)
+    plotting = _load_plotting()
     results = []
-    # Derive face-on from address hips toward hands, matching the pose frame.
-    address = track.events.get("address", 0)
-
-    def mid(pair: str) -> FloatArray:
-        return (
-            track.joints[f"left_{pair}"][address]
-            + track.joints[f"right_{pair}"][address]
-        ) / 2
-
-    forward = mid("wrists") - mid("hips")
-    azimuth = float(np.degrees(np.arctan2(forward[1], forward[0])))
-    with matplotlib.rc_context():
-        plot_style.use("dark_background")
-        for camera, azim in (("face_on", azimuth), ("down_the_line", azimuth + 90)):
-            fig = plt.figure(figsize=(12, 7), dpi=200, facecolor="#111923")
-            try:
-                grid = fig.add_gridspec(
-                    2,
-                    len(rows),
-                    height_ratios=(3.6, 1),
-                    left=0.09,
-                    right=0.98,
-                    bottom=0.15,
-                    top=0.82,
-                    wspace=0.08,
-                    hspace=0.24,
-                )
-                for column, (event, row) in enumerate(rows.items()):
-                    ax = fig.add_subplot(grid[0, column], projection="3d")
-                    joints = {key: value[row] for key, value in track.joints.items()}
-                    # Body chains keep the shoulder emphasis unobscured.
-                    for side in ("left", "right"):
-                        chain = np.array(
-                            [
-                                joints[f"{side}_{p}"]
-                                for p in (
-                                    "knees",
-                                    "hips",
-                                    "shoulders",
-                                    "elbows",
-                                    "wrists",
-                                )
-                            ]
-                        )
-                        ax.plot(*chain.T, color="#a0b2c2", lw=3, alpha=0.55)
-                    for link in joint_connectors(joints, connectors):
-                        ax.plot(
-                            *np.array([link.start, link.end]).T,
-                            color=COLORS[link.name],
-                            lw=2.4,
-                        )
-                    board = shoulder_board(
-                        joints["left_shoulders"],
-                        joints["right_shoulders"],
-                        (joints["left_hips"] + joints["right_hips"]) / 2,
-                    )
-                    ax.add_collection3d(
-                        Poly3DCollection(
-                            [board.outline],
-                            facecolor=COLORS["shoulders"],
-                            edgecolor=COLORS["shoulders"],
-                            alpha=0.35,
-                        )
-                    )
-                    shoulders = np.array(
-                        [joints[f"{s}_shoulders"] for s in ("left", "right")]
-                    )
-                    ax.scatter(
-                        *shoulders.T, s=55, c=COLORS["shoulders"], depthshade=False
-                    )
-                    for side, point in zip(("L", "R"), shoulders, strict=True):
-                        ax.text(*point, side, fontsize=12, color="#ffffff")
-                    ax.set(
-                        xlim=(low[0], high[0]),
-                        ylim=(low[1], high[1]),
-                        zlim=(low[2], high[2]),
-                        title=event.title(),
-                    )
-                    ax.set_box_aspect(span, zoom=1.3)
-                    ax.set_proj_type("ortho")
-                    ax.view_init(elev=12, azim=azim)
-                    ax.set_axis_off()
-                    ax.set_facecolor("#111923")
-                ax = fig.add_subplot(grid[1, :])
-                ax.plot(
-                    track.time_s,
-                    track.turn_deg,
-                    color="#ffd166",
-                    label="Turn from First Frame (deg)",
-                )
-                ax.plot(
-                    track.time_s,
-                    track.tilt_deg,
-                    color="#6fd3ee",
-                    label="Left Shoulder Elevation (deg)",
-                )
-                for row in rows.values():
-                    ax.axvline(track.time_s[row], color="#ffffff", alpha=0.2, lw=0.7)
-                ax.set_facecolor("#111923")
-                ax.set_xlabel("Time (s)", fontsize=12)
-                ax.set_ylabel("Angle (deg)", fontsize=12)
-                ax.legend(loc="upper left", fontsize=12, ncols=2)
-                ax.tick_params(labelsize=12)
-                fig.suptitle(
-                    f"{label} | Surfing the Shoulders | "
-                    + ("Face On" if camera == "face_on" else "Down the Line"),
-                    fontsize=16,
-                    y=0.965,
-                )
-                fig.text(
-                    0.5,
-                    0.905,
-                    STAMP,
-                    ha="center",
-                    color="#ffd166",
-                    fontsize=15,
-                    weight="bold",
-                )
-                fig.text(
-                    0.5,
-                    0.855,
-                    "  /  ".join(name.title() for name in connectors)
-                    or "Connectors Off",
-                    ha="center",
-                    fontsize=12,
-                )
-                fig.text(
-                    0.035,
-                    0.065,
-                    provenance
-                    + "; Shoulder Plane Inferred from Shoulder Line and Mid-Hips.",
-                    fontsize=12,
-                )
-                fig.text(
-                    0.035,
-                    0.035,
-                    "Joint-Centre Study; Nearest-Sample Events; Wrist/Face Angles Unavailable; Dynamics Unqualified.",
-                    fontsize=12,
-                )
-                path = out / f"shoulders_{camera}.png"
-                fig.savefig(path, metadata={"Description": STAMP + "; " + provenance})
-                results.append(path)
-            finally:
-                plt.close(fig)
+    with plotting.module.rc_context():
+        plotting.style.use("dark_background")
+        for camera, azim in (
+            ("face_on", layout.azimuth),
+            ("down_the_line", layout.azimuth + 90),
+        ):
+            spec = _SheetSpec(out, camera, azim, connectors, provenance, label)
+            results.append(_render_sheet(track, layout, spec, plotting))
     return results
 
 
