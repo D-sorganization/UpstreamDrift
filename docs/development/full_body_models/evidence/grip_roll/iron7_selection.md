@@ -119,6 +119,34 @@ motion and open-loop dynamics remain unqualified. The new outputs are
 local. The following results and regeneration record document the
 pre-correction experiment at 11ada040.
 
+## Bounded Swing Solve and Feedback Tracking
+
+For a newly seated selected iron, solve the damped normal equations
+H Δq = −Jᵀr with H = JᵀJ + λ diag(diag(JᵀJ) + 1e−9).
+Clipping the unconstrained step discarded part of the coupled weld
+correction. Pin each violating increment at the corresponding distance
+to its stop. For remaining indices F and pinned indices A, solve
+H_FF Δq_F = −(Jᵀr)_F − H_FA Δq_A until feasible. Reset the active set
+each iteration and retain the existing cost-decrease check. This local
+step need not find the global constrained minimum.
+
+Redistribution alone still missed the closure gate. In full trajectory,
+consistency and ZMP solves, quadruple the squared-error weight on weld
+translation in metres from 100 to 400. Keep the rotation weight at 100
+for radians. Address calibration and strided scale search stay unchanged.
+The nominal fit still missed tracking at 30 rad/s. On identical welded
+references, compare KKT feedback frequencies using whole-swing marker RMS,
+peak torque and support loads. Use 20 rad/s for both selected iron runs
+with critical damping and unchanged balance gains. Higher gains worsened
+nominal whole-swing RMS. This is in-sample tuning of feedback-assisted
+dynamics. It cannot qualify open-loop motion, joint loads or contact.
+
+Use the two commands below and the local receipt test above. Require
+maximum IK and reference closure at most 5 mm and replay marker RMS at
+most 95 mm. Inspect every ZMP pass and all independent acceptance gates.
+The earlier receipts remain historical. The local runs retain their
+capture, candidate and scaled model hashes.
+
 ## Historical Address Recovery and Static-Seed Comparison
 
 The initial nominal run failed because the smoothed tracking reference put

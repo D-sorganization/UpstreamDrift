@@ -336,9 +336,22 @@ GIRDLE_COORDINATES: tuple[str, ...] = tuple(
 GIRDLE_RANGE_MAX_DEG: float = 20.0
 
 
+def trajectory_weld_options(lane: Lane) -> dict[str, Any]:
+    """Weight translation separately from rotation on the seated iron swing."""
+    if getattr(lane, "seated_iron", False) is not True:
+        return {}
+    return {
+        "redistribute_bounds": True,
+        "closure_weight": 400.0,
+        "closure_rotation_weight": 100.0,
+    }
+
+
 class Lane:
     """Capture, ground, stance and bounds shared by every stage."""
 
+    #: Re-solve bounded LM steps only on the selected seated iron trajectory.
+    seated_iron: bool = False
     #: How the tracking reference crossed impact (#16082 Option B); set by
     #: ``smooth_lane``.
     impulse_ramp_report: dict[str, Any] | None = None
@@ -913,6 +926,7 @@ class Lane:
             q_start,
             ground=self.ground,
             frames=frames,
+            **(trajectory_weld_options(self) if frames is None else {}),
             prior_weight=PRIOR,
             **self.stance_settings(consecutive=frames is None),
             bounds=self.bounds,

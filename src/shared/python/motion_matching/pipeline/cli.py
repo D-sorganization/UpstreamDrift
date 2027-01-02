@@ -1514,7 +1514,9 @@ def calibrate_run(args: argparse.Namespace) -> CalibratedRun:
         )
         provenance = BaseSpecProvenance.of(base_spec, mode, seed)
         base_spec = seeded
-    base_spec = seated_iron_spec(base_spec)
+    seated = seated_iron_spec(base_spec)
+    lane.seated_iron = seated is not base_spec
+    base_spec = seated
     if args.bound_wrists and args.free_wrists:
         raise ValueError("--bound-wrists and --free-wrists exclude each other")
     if args.bound_wrists or (fitted_grip(base_spec) and not args.free_wrists):

@@ -79,3 +79,54 @@ def test_address_wrist_bounds(stage: str) -> None:
     assert receipt["address"]["wrist_within_bounds"][stage] == dict.fromkeys(
         wrist_bounds(), True
     )
+
+
+def test_wrist_stop_redistributes_weld_correction() -> None:
+    """A saturated wrist must not discard the free arm's closure correction."""
+    from src.shared.python.motion_matching.full_body_ik import _run_lm_loop
+
+    jac = np.array([[10.0, 10.0], [1.0, 0.0]])
+    target = np.array([-1.0, -0.2])
+    q, _, _ = _run_lm_loop(
+        lambda x: (jac @ x - target, jac),
+        np.zeros(2),
+        np.ones(2, dtype=bool),
+        np.array([0.0, -1.0]),
+        np.ones(2),
+        iterations=3,
+        redistribute_bounds=True,
+    )
+    assert q[0] == 0.0
+    assert abs(q.sum() + 0.1) < 1e-5
+
+
+def test_iron_run_tracking_and_closure() -> None:
+    folder = os.environ.get("UD_IRON_GRIP_RUN")
+    if not folder:
+        pytest.skip("set UD_IRON_GRIP_RUN to the completed iron pipeline output")
+    receipt = json.loads((Path(folder) / "receipt.json").read_text(encoding="utf-8"))
+    assert receipt["ik"]["closure_error_max_m"] <= 0.005
+    assert receipt["ik"]["reference"]["closure_error_max_m"] <= 0.005
+    assert receipt["dynamics"]["marker_rms_m"] <= 0.095
+    assert receipt["dynamics"]["controller"]["omega_rad_s"] == 20.0
+    for correction in (receipt["dynamics"]["zmp_filter"] or {}).get("passes", []):
+        assert correction["closure_error_max_m"] <= 0.005
+
+
+def test_seated_iron_solver_scope() -> None:
+    from src.shared.python.motion_matching.pipeline.dynamics import (
+        TrackerGains,
+        _replay_gains,
+    )
+    from src.shared.python.motion_matching.pipeline.lane import (
+        Lane,
+        trajectory_weld_options,
+    )
+
+    lane = Lane.__new__(Lane)
+    assert trajectory_weld_options(lane) == {}
+    assert _replay_gains(lane, "kkt") == TrackerGains()
+    lane.seated_iron = True
+    assert trajectory_weld_options(lane)["redistribute_bounds"]
+    assert _replay_gains(lane, "kkt").omega_rad_s == 20.0
+    assert _replay_gains(lane, "mj-inverse") == TrackerGains()
