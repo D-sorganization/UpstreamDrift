@@ -1,8 +1,7 @@
-"""Drive the full-body model through a swing with joint torques only (#18585).
+"""Drive the full-body model through a swing with joint torques (#18585).
 
-One command integrates an actuated swing and the same swing with one
-intervention, then writes metrics and traces. Use, method and
-limits: ``docs/development/full_body_models/FORWARD_DEMO.md``.
+A feedback tracker chooses the torques, with and without one intervention. Use,
+method and limits: ``docs/development/full_body_models/FORWARD_DEMO.md``.
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import json
+import multiprocessing
 import os
 from pathlib import Path
 from typing import Any
@@ -45,8 +45,7 @@ from src.shared.python.motion_matching.tracking_controller import (
 
 Array = NDArray[np.float64]
 REPOSITORY = Path(__file__).resolve().parents[4]
-#: Relative effort (fraction of strength) against acceleration error (rad/s^2):
-#: small, so effort only picks among torques that track equally well.
+#: Small, so effort (per strength) only picks among equally good trackers.
 EFFORT_WEIGHT = 0.01
 #: SciPy stops at one iteration per joint, too few once many torques saturate.
 MAX_ITERATIONS = 2000
@@ -57,9 +56,8 @@ def allocate(
 ) -> tuple[Array, float]:
     """Torques inside hard bounds that best give ``response @ tau = demand``.
 
-    Ties go to the least effort relative to strength. Returns the torques and
-    the largest unmet acceleration. ``ValueError`` unless the inputs are finite,
-    aligned and every range contains zero.
+    Returns them (ties go to least relative effort) and the worst unmet value.
+    ``ValueError`` unless inputs are finite, aligned and ranges contain zero.
     """
     n = demand.size
     if response.shape != (n, n) or not lower.shape == upper.shape == (n,):
@@ -146,9 +144,8 @@ def simulate(
 ) -> ForwardRun:
     """Integrate the torque-driven model from the bundle's start to ``impact``.
 
-    ``strength`` multiplies every population torque limit and ``intervention``
-    scales named joints on top. Each torque is held for one bundle step. A run
-    that diverges keeps its completed prefix and names the failure.
+    ``strength`` scales every torque limit, ``intervention`` named joints on top.
+    A run that diverges keeps its completed prefix and names the failure.
     """
     if not 0 < strength < np.inf:
         raise ValueError("strength must be finite and positive")
@@ -200,17 +197,10 @@ def simulate(
             samples.append(sample(sim, q, v, held, []))
     except (FloatingPointError, np.linalg.LinAlgError, OverflowError) as error:
         failure = f"{type(error).__name__}: {error}"
+    torque = np.array(torques).reshape(-1, len(joints))
+    q_run, short = np.array(states), np.array(unmet)
     return ForwardRun(
-        joints=joints,
-        columns=active,
-        q=np.array(states),
-        torque=np.array(torques).reshape(-1, len(joints)),
-        unmet=np.array(unmet),
-        lower=lower,
-        upper=upper,
-        samples=samples,
-        expected=impact,
-        failure=failure,
+        joints, active, q_run, torque, short, lower, upper, samples, impact, failure
     )
 
 
@@ -222,15 +212,16 @@ def club_paths(run: ForwardRun, bundle: InputBundle) -> tuple[Array, Array]:
 
 
 def summarise(run: ForwardRun, bundle: InputBundle) -> dict[str, Any]:
-    """Tracking, limit and residual metrics of the completed part of ``run``.
+    """Feedback-tracked metrics of the completed part of ``run``.
 
-    Impact metrics are ``None`` unless the run reached impact. Strength use is
-    relative to the unmodified limit, whatever strength was run.
+    Metrics without data (no impact, or no first sample) are ``None``. Strength
+    use is relative to the unmodified limit, whatever strength was run.
     """
     goal = np.asarray(bundle.target_q)[: len(run.q)]
     angles, wanted = (np.rad2deg(x[:, run.columns]) for x in (run.q, goal))
     path, reference = club_paths(run, bundle)
-    gap = np.linalg.norm(path - reference, axis=1)
+    sampled = bool(run.samples)
+    gap: Any = np.linalg.norm(path - reference, axis=1) if sampled else None
     reached = run.failure is None
     speeds: list[float | None] = [None, None]
     if reached:
@@ -243,6 +234,10 @@ def summarise(run: ForwardRun, bundle: InputBundle) -> dict[str, Any]:
 
     bound = (run.torque >= run.upper - 1e-9) | (run.torque <= run.lower + 1e-9)
     use = np.maximum(run.torque / positive, -run.torque / negative)
+    worst = {
+        key: np.max([s[i] for s in run.samples], axis=0).tolist() if sampled else None
+        for key, i in (("root_residual_max_n_nm", 3), ("weld_max_m_rad", 4))
+    }
     table = {
         "peak_torque_nm": np.abs(run.torque).max(axis=0, initial=0.0),
         "peak_use_of_population_limit": use.max(axis=0, initial=0.0),
@@ -252,19 +247,19 @@ def summarise(run: ForwardRun, bundle: InputBundle) -> dict[str, Any]:
         "torque_limit_assumed": assumed,
     }
     return {
+        "method": "feedback_tracked_dynamics",
         "reached_impact": reached,
         "completed_steps": len(run.torque),
         "expected_steps": run.expected,
         "failure": run.failure,
         "joint_rms_deg": rms(angles - wanted),
         "joint_max_deg": float(np.abs(angles - wanted).max()),
-        "club_path_rms_m": rms(gap),
+        "club_path_rms_m": rms(gap) if sampled else None,
         "club_error_at_impact_m": float(gap[-1]) if reached else None,
         "club_speed_at_impact_m_s": speeds[0],
         "reference_speed_at_impact_m_s": speeds[1],
         "unmet_acceleration_max_rad_s2": float(run.unmet.max(initial=0.0)),
-        "root_residual_max_n_nm": np.max([s[3] for s in run.samples], axis=0).tolist(),
-        "weld_max_m_rad": np.max([s[4] for s in run.samples], axis=0).tolist(),
+        **worst,
         "measured_ground_force": "unverified",
         "trajectory_sha256": hashlib.sha256(run.q.tobytes()).hexdigest(),
         "joints": {
@@ -303,8 +298,9 @@ def main(argv: list[str] | None = None) -> int:
     change = parse_intervention(args.intervene)
     out = output_directory(args.out)
     for key in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
-        os.environ[key] = "1"  # inherited by the workers: repeatable and parallel
-    with ProcessPoolExecutor(2) as pool:
+        os.environ[key] = "1"  # read by spawned workers: repeatable
+    spawn = multiprocessing.get_context("spawn")  # a fork keeps loaded BLAS
+    with ProcessPoolExecutor(2, mp_context=spawn) as pool:
         jobs = {
             name: pool.submit(_case, args.bundle, args.impact, args.strength, scales)
             for name, scales in (("baseline", {}), ("intervention", change))

@@ -1,7 +1,10 @@
 """Actuated forward demo on synthetic motion only (#18585)."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import json
 from typing import Any
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -26,7 +29,7 @@ def test_allocation_is_least_effort_bounded_and_reports_the_shortfall():
     np.testing.assert_allclose(torque, [0.0, -3.0])
 
 
-def test_allocation_rejects_invalid_inputs():
+def test_allocation_rejects_invalid_or_unconverged_solves(monkeypatch):
     one = np.ones(2)
     for demand, lower, upper in (
         (one * np.nan, -one, one),
@@ -36,16 +39,18 @@ def test_allocation_rejects_invalid_inputs():
     ):
         with pytest.raises(ValueError, match="Allocation"):
             demo.allocate(np.eye(2), demand, lower, upper)
+    monkeypatch.setattr(demo, "MAX_ITERATIONS", 1)
+    rng = np.random.default_rng(0)
+    limit = np.ones(6)
+    with pytest.raises(FloatingPointError, match="converge"):
+        demo.allocate(rng.normal(size=(6, 6)), 50 * rng.normal(size=6), -limit, limit)
 
 
-def test_intervention_text():
+def test_intervention_text_and_outputs_stay_outside_the_repository(tmp_path):
     assert demo.parse_intervention("b,c=0.5") == {"b": 0.5, "c": 0.5}
     for text in ("", "a", "a=", "=1", "a=-1", "a=nan", "a=inf", "a,a=0.5"):
         with pytest.raises(ValueError, match="Intervention"):
             demo.parse_intervention(text)
-
-
-def test_outputs_may_not_enter_the_repository(tmp_path):
     with pytest.raises(ValueError, match="outside the repository"):
         demo.output_directory(demo.REPOSITORY / "out")
     assert demo.output_directory(tmp_path / "run").is_dir()
@@ -105,9 +110,31 @@ def test_simulate_rejects_invalid_requests(bundle):
         demo.simulate(bundle, 12, intervention={"tail": 0.5})
 
 
-def test_unconverged_allocation_is_refused(monkeypatch):
-    monkeypatch.setattr(demo, "MAX_ITERATIONS", 1)
-    rng = np.random.default_rng(0)
-    limit = np.ones(6)
-    with pytest.raises(FloatingPointError, match="converge"):
-        demo.allocate(rng.normal(size=(6, 6)), 50 * rng.normal(size=6), -limit, limit)
+def test_first_step_failure_is_reported_not_crashed(bundle, monkeypatch):
+    refuse = Mock(side_effect=FloatingPointError("no torque"))
+    monkeypatch.setattr(demo, "allocate", refuse)
+    row = demo.summarise(demo.simulate(bundle, 12), bundle)
+    assert not row["reached_impact"] and row["completed_steps"] == 0
+    assert row["failure"] == "FloatingPointError: no torque"
+    assert row["club_path_rms_m"] is None and row["weld_max_m_rad"] is None
+    json.dumps(row, allow_nan=False)
+
+
+def test_summary_is_labelled_and_workers_are_spawned(bundle, monkeypatch, tmp_path):
+    methods = []
+
+    class Inline(ThreadPoolExecutor):
+        def __init__(self, workers, mp_context):
+            methods.append(mp_context.get_start_method())
+            super().__init__(1)
+
+    monkeypatch.setattr(demo, "ProcessPoolExecutor", Inline)
+    monkeypatch.setattr(demo.InputBundle, "load", lambda _: bundle)
+    monkeypatch.setattr(demo.os, "environ", {})
+    source = EVIDENCE / "trunk_visuals/driver_v2_bundle.npz"
+    args = [str(source), "2", str(tmp_path), "--intervene", "lumbar_flexion=0.5"]
+    assert demo.main(args) == 0
+    document = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert methods == ["spawn"]
+    for name in ("baseline", "intervention"):
+        assert document[name]["method"] == "feedback_tracked_dynamics"
