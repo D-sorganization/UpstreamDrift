@@ -1,0 +1,49 @@
+# Anatomical Inertia Mapping
+
+Use `body_segment_parameters.segment_mapping.map_golfer(spec, document, variant)`
+on a fresh flexible-club spec. Match the input spec digest before parsing.
+The caller supplies de Leva Table 4 male priors (1996, p. 1228), independent
+volume records, heel-to-ankle landmarks and a measured head-axis tilt.
+Both variants are provisional. No per-person validation is implied.
+
+## Section Integration
+
+Supply `profile` with SI length, density and ordered rows of axial fraction,
+breadth and depth. Use a right-handed depth, breadth, longitudinal basis.
+For elliptic discs with full diameters d and w, dm = ρπdw dz/4.
+Linear diameter interpolation and three-point Gauss quadrature integrate
+all terms through degree four. Compute central coordinate moments from
+d²/16, w²/16 and squared distance to the mass centroid. Each diagonal
+inertia sums the other two coordinate moments. The pelvic depth ratio
+screen rejects gross wedges above twofold variation. This is a diagnostic
+guard, never a calibration. Upper arms require an interior girth station
+and distal area no larger than proximal. Retain discrepancies with priors.
+For measurement conventions and published density options see
+[Yeadon](https://github.com/chrisdembia/yeadon/tree/5d2dfa4185f7c21bfa7c8005101470731b1205fe)
+under misc/samplemeasurements and the Dempster set in yeadon/human.py.
+
+## Neutral Mapping
+
+Use SI central tensors and rigid segment-to-body transforms. Trunk origins
+divide the neutral hip-to-neck line by reference length ratios. Head runs
+from vertex to cervicale. Extended hands point from wrist toward grip.
+The closure places the trail wrist link. Retain link and clavicle solids
+and subtract their mass, first moment and translated inertia from the
+hand and thorax targets. Translate by m((c·c)Id − ccᵀ) and rotate by RIRᵀ.
+Write the residual in the original receiving solid frame.
+
+Forearm halves share the elbow origin. Feet use heel origin and vertical,
+lateral and forward axes. For diagonal foot priors stretch each coordinate
+around the centroid by the square root of the target-to-source variance
+ratio, preserving mass fractions. This shifts internal boundaries.
+Recombine in the parent frame before articulation. Reject impossible
+central moments, inconsistent partitions and mass or equipment mismatch.
+Volume mass is an independent prediction. Keep its total separate from
+the body target. Bent joints change composite inertia. Extended hands do
+not establish grip anatomy. No trajectory or loading inference follows.
+
+## Reproduction
+
+Run `python -m pytest tests/unit/body_segment_parameters/test_segment_mapping.py`.
+Synthetic tests cover gross shape failures, frames, link offsets, equipment
+and common-frame foot reconstruction. A missing landmark fails closed.
