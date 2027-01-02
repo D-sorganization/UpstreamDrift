@@ -13,7 +13,9 @@ import pytest
 
 from scripts.pre_pr_checks import (
     PRE_PR_CHECK_IDS,
+    CheckResult,
     PrePrReport,
+    check_file_size,
     check_typing,
     main,
     run_pre_pr_checks,
@@ -444,6 +446,60 @@ def test_size_budget_honours_configured_exceptions(tmp_path: Path) -> None:
     assert "file-size" in _failed(_run([unlisted], tmp_path))
 
 
+def _size_report(tmp_path: Path, **config: object) -> CheckResult:
+    """Run the size gate over one small file with a synthetic budget config."""
+    _write(
+        tmp_path / "scripts/config/file_size_budget.json",
+        json.dumps({"max_lines": 1200, **config}),
+    )
+    return check_file_size([_write(tmp_path / "good.py", _CLEAN)], tmp_path)
+
+
+def _exception(**change: str) -> dict[str, str]:
+    """A valid synthetic size exception, with ``change`` applied."""
+    entry = {"path": "old.py", "owner": "@synthetic", "reason": "Issue #1"}
+    return {**entry, "expires_on": "9999-12-31", **change}
+
+
+def test_valid_size_exceptions_up_to_the_cap_pass(tmp_path: Path) -> None:
+    """Control: owned, unexpired entries at ``max_exceptions`` are accepted."""
+    entries = [_exception(path=f"old{i}.py") for i in range(2)]
+
+    assert _size_report(tmp_path, max_exceptions=2, exceptions=entries).ok
+
+
+@pytest.mark.parametrize(
+    ("change", "diagnostic"),
+    [
+        ({"expires_on": "2000-01-01"}, "Expired exception: old.py"),
+        ({"expires_on": "not-a-date"}, "Invalid expires_on date"),
+        ({"owner": ""}, "Invalid exception entry"),
+        ({"reason": "legacy"}, "missing linked issue"),
+    ],
+)
+def test_bad_size_exception_fails(
+    tmp_path: Path, change: dict[str, str], diagnostic: str
+) -> None:
+    """Expired or malformed entries fail, as in ``check_file_size_budget.py``."""
+    result = _size_report(tmp_path, exceptions=[_exception(**change)])
+
+    assert not result.ok
+    assert diagnostic in result.message
+
+
+@pytest.mark.parametrize(("cap", "count"), [({"max_exceptions": 2}, 3), ({}, 9)])
+def test_too_many_size_exceptions_fail(
+    tmp_path: Path, cap: dict[str, int], count: int
+) -> None:
+    """The configured cap, or CI's default of 8, is enforced."""
+    entries = [_exception(path=f"old{i}.py") for i in range(count)]
+
+    result = _size_report(tmp_path, exceptions=entries, **cap)
+
+    assert not result.ok
+    assert f"Too many exceptions: {count}" in result.message
+
+
 def test_untouched_legacy_chains_are_grandfathered(tmp_path: Path) -> None:
     """Only attribute chains absent from the base revision fail."""
     legacy = _write(tmp_path / "src/legacy.py", _LEGACY_CHAIN)
@@ -568,6 +624,18 @@ sys.exit(1 if "--changed-file" in sys.argv else 0)
 """
 
 
+def _posix_separators(call: str) -> str:
+    """Normalise a recorded command line, which holds native paths."""
+    return call.replace("\\", "/")
+
+
+def test_recorded_windows_paths_are_normalised() -> None:
+    """A Windows command line still names the file it was given."""
+    call = "--changed-file C:\\synthetic\\src\\dirty.py"
+
+    assert _posix_separators(call).endswith("src/dirty.py")
+
+
 def test_discovery_calls_the_ci_code_quality_command(tmp_path: Path) -> None:
     """Committed changes use CI's event form; uncommitted files are added."""
     _write(tmp_path / "scripts/ci/run_code_quality_check.py", _STUB_RUNNER)
@@ -585,5 +653,5 @@ def test_discovery_calls_the_ci_code_quality_command(tmp_path: Path) -> None:
 
     assert main(["--root", str(tmp_path), "--no-mypy"]) == 1
     calls = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
-    assert calls[1].endswith("src/dirty.py")
+    assert _posix_separators(calls[1]).endswith("src/dirty.py")
     assert "committed.py" not in calls[1]

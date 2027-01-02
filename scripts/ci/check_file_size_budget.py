@@ -149,7 +149,26 @@ def _collect_active_exceptions(
     return active_exceptions, invalid_exceptions
 
 
+def collect_exception_violations(
+    config: dict, reference_date: date | None = None
+) -> tuple[dict[str, dict], list[str]]:
+    """Return active exceptions and every violation in the exception list.
+
+    Violations are invalid or expired entries, plus a list longer than
+    ``max_exceptions`` (default 8).
+    """
+    active, violations = _collect_active_exceptions(
+        config, reference_date=reference_date
+    )
+    count = len(config.get("exceptions", []))
+    max_exceptions = int(config.get("max_exceptions", 8))
+    if count > max_exceptions:
+        violations.append(f"Too many exceptions: {count} (max {max_exceptions})")
+    return active, violations
+
+
 def main(argv: list[str] | None = None) -> int:  # noqa: C901
+    """Check every tracked file; return 1 on any violation."""
     parser = argparse.ArgumentParser(
         description="Enforce changed-file line-count budget."
     )
@@ -180,14 +199,13 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901
     repo_root = _repo_root()
     config = _load_config(repo_root, args.config_path)
     budget = int(config.get("max_lines", 1200))
-    max_exceptions = int(config.get("max_exceptions", 8))
 
     ref_date = resolve_reference_date(
         repo_root=repo_root,
         base_ref=args.base_ref,
         as_of=args.as_of,
     )
-    active_exceptions, invalid_exceptions = _collect_active_exceptions(
+    active_exceptions, exception_violations = collect_exception_violations(
         config, reference_date=ref_date
     )
 
@@ -196,12 +214,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901
     except RuntimeError:
         python_files = _fallback_python_files(repo_root)
 
-    if len(config.get("exceptions", [])) > max_exceptions:
-        invalid_exceptions.append(
-            f"Too many exceptions: {len(config.get('exceptions', []))} (max {max_exceptions})"
-        )
-
-    violations = list(invalid_exceptions)
+    violations = list(exception_violations)
     watchlist: list[str] = []
     for file_path in python_files:
         rel = str(file_path.relative_to(repo_root)).replace("\\", "/")

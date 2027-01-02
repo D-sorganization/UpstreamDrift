@@ -332,10 +332,9 @@ def check_file_size(
         return CheckResult("file-size", False, f"cannot read {config_path}: {exc}")
     budget = max_lines or int(config.get("max_lines", 1200))
     reference = size_budget.resolve_reference_date(repo_root=root, base_ref=BASE_REF)
-    exempt, _invalid = size_budget._collect_active_exceptions(
+    exempt, problems = size_budget.collect_exception_violations(
         config, reference_date=reference
     )
-    problems: list[str] = []
     for path in files:
         label = _display(path, root)
         if label.startswith("tests/") or label in exempt:
