@@ -1957,7 +1957,16 @@ jobs:
         # This lane builds no Rust wheel; a stale one would still fail.
         run: python scripts/ci/verify_installation.py --allow-missing-kernel
       - name: Validate upstream_physics revision and crate version (#18564)
-        run: python scripts/ci/check_physics_revision.py
+        # Compared with the base commit, so a change cannot rewrite its own
+        # ledger to reuse a wheel version. Runs without a base (schedule,
+        # manual dispatch) compare with main.
+        env:
+          BASE_SHA: >-
+            ${{ github.event.pull_request.base.sha ||
+            github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "${BASE_SHA:-main}"
+          python scripts/ci/check_physics_revision.py --base-ref FETCH_HEAD
       - name: Validate committed evidence invariants (#14935)
         run: python scripts/ci/validate_committed_evidence.py
       - name: Run smoke and contract tests
