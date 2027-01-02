@@ -42,9 +42,10 @@ Patch lanes must run the one-command repository check before opening a PR
 python -m scripts.pre_pr_checks
 ```
 
-With no arguments it checks the Python files changed against `origin/main`
-(plus the working tree). Explicit files are also accepted, as are
-`--max-lines N` (default 1500) and `--no-mypy` (annotation check only):
+With no arguments it checks the files changed or deleted since the merge base
+with `origin/main` (plus untracked files). Explicit files are also accepted, as
+are `--max-lines N` (default: `scripts/config/file_size_budget.json`, as in CI)
+and `--no-mypy` (annotation check only; without it, a missing mypy fails):
 
 ```powershell
 python -m scripts.pre_pr_checks path/to/file.py --no-mypy
@@ -52,8 +53,10 @@ python -m scripts.pre_pr_checks path/to/file.py --no-mypy
 
 It runs the docstring, typing (annotations + mypy), divergence-record
 (shared-tree inventory), file-size and attribute-chain (Law of Demeter)
-checks, prints one PASS/FAIL line per check, and exits 1 when any check
-fails. Tests: `tests/scripts/test_pre_pr_checks.py`.
+checks and prints one PASS/FAIL line per check. Docstring, annotation and
+attribute-chain findings already present at the merge base are not reported.
+It exits 1 when a check fails, and 2 for a bad path or when git cannot determine
+the change set (for example, `origin/main` is missing). Tests: `tests/scripts/test_pre_pr_checks.py`.
 
 ## Root-level Entry Points
 

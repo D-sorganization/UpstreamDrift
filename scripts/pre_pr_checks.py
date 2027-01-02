@@ -3,11 +3,13 @@
 Runs over explicit files or files changed vs ``origin/main``: ``docstrings``
 (module/class/function), ``typing`` (annotations + mypy via
 ``scripts/ci/run_mypy.py``; ``--no-mypy`` skips the subprocess),
-``divergence-record`` (changed ``src/shared/python`` files vs the committed
-``docs/shared_tools/divergence_inventory.v2.jsonl``), ``file-size`` (line
-budget, default 1500) and ``attribute-chain`` (Law of Demeter depth > 2,
-``scripts/ci/check_lod.py`` rules). Exit 0 = pass, 1 = a check failed,
-2 = invalid invocation. Issue 18429.
+``divergence-record`` (changed or deleted ``src/shared/python`` files vs the
+committed inventory plus its fragments), ``file-size`` (the CI budget in
+``scripts/config/file_size_budget.json``) and ``attribute-chain`` (Law of
+Demeter depth > 2, ``scripts/ci/check_lod.py`` rules). Docstring, annotation
+and attribute-chain findings already present at the merge base with
+``origin/main`` are not reported. Exit 0 = pass, 1 = a check failed,
+2 = invalid invocation or unknown change scope. Issue 18429.
 
 Usage: ``python -m scripts.pre_pr_checks [files...] [--max-lines N] [--no-mypy]``
 """
@@ -17,12 +19,16 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib.util
+import json
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
+
+from scripts.ci import check_file_size_budget as size_budget
 
 PRE_PR_CHECK_IDS: tuple[str, ...] = (
     "docstrings",
@@ -31,7 +37,7 @@ PRE_PR_CHECK_IDS: tuple[str, ...] = (
     "file-size",
     "attribute-chain",
 )
-DEFAULT_MAX_LINES = 1500
+BASE_REF = "origin/main"
 SHARED_PYTHON_ROOT = Path("src/shared/python")
 DEFAULT_DIVERGENCE_RECORD = Path("docs/shared_tools/divergence_inventory.v2.jsonl")
 TypingRunner = Callable[[list[str], Path], tuple[bool, str]]
@@ -92,12 +98,21 @@ def _display(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
+def _parse_source(source: str, name: str) -> ast.Module | None:
+    """Parse ``source`` or return None when it is syntactically invalid."""
+    try:
+        return ast.parse(source, filename=name)
+    except (SyntaxError, ValueError):
+        return None
+
+
 def _parse(path: Path) -> ast.Module | None:
     """Parse ``path`` or return None when unreadable or syntactically invalid."""
     try:
-        return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    except (OSError, UnicodeDecodeError, SyntaxError):
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
         return None
+    return _parse_source(source, str(path))
 
 
 def _is_dunder(name: str) -> bool:
@@ -105,39 +120,117 @@ def _is_dunder(name: str) -> bool:
     return name.startswith("__") and name.endswith("__") and len(name) > 4
 
 
-def check_docstrings(files: Sequence[Path], root: Path) -> CheckResult:
-    """Fail when a file lacks a module, class or function docstring."""
-    problems: list[str] = []
-    for path in files:
-        tree = _parse(path)
-        if tree is None:
-            continue
-        label = _display(path, root)
-        if ast.get_docstring(tree) is None:
-            problems.append(f"{label}: missing module docstring")
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-                and not _is_dunder(node.name)
-                and ast.get_docstring(node) is None
-            ):
-                kind = "class" if isinstance(node, ast.ClassDef) else "function"
-                problems.append(
-                    f"{label}:{node.lineno}: missing {kind} docstring for {node.name!r}"
-                )
-    return _result(
-        "docstrings", problems, f"docstrings present in {len(files)} file(s)", files
-    )
+def _git(root: Path, *args: str) -> str:
+    """Return git stdout; raise ``ValueError`` when git cannot answer."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"git {args[0]} could not run: {exc}") from exc
+    if proc.returncode != 0:
+        raise ValueError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+    return proc.stdout
 
 
-def _annotation_problems(path: Path, tree: ast.Module, root: Path) -> list[str]:
-    """Collect missing parameter/return annotations in one parsed file."""
-    problems: list[str] = []
+def _merge_base(root: Path) -> str:
+    """Return the merge base of ``origin/main`` and ``HEAD``."""
+    return _git(root, "merge-base", BASE_REF, "HEAD").strip()
+
+
+@dataclass(frozen=True)
+class _Base:
+    """Read access to the merge-base revision; empty when it is unavailable."""
+
+    root: Path
+    commit: str | None
+    renames: dict[str, str]
+
+    @classmethod
+    def load(cls, root: Path) -> _Base:
+        """Resolve the merge base; without one every finding counts as new."""
+        try:
+            commit = _merge_base(root)
+            fields = _git(
+                root,
+                "diff",
+                "-M",
+                "--relative",
+                "--name-status",
+                "--diff-filter=R",
+                "-z",
+                commit,
+            ).split("\0")
+        except ValueError:
+            return cls(root, None, {})
+        return cls(root, commit, dict(zip(fields[2::3], fields[1::3], strict=False)))
+
+    def source(self, path: Path) -> str | None:
+        """Return the base content of ``path`` or None when it did not exist."""
+        if self.commit is None:
+            return None
+        name = _display(path, self.root)
+        name = self.renames.get(name, name)
+        try:
+            return _git(self.root, "show", f"{self.commit}:./{name}")
+        except ValueError:
+            return None
+
+
+Finding = tuple[int, str]
+Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+Finder = Callable[[ast.Module], Iterator[Finding]]
+
+
+def _new_findings(path: Path, root: Path, base: _Base, finder: Finder) -> list[str]:
+    """Report findings in ``path`` that exceed those at the base revision."""
     label = _display(path, root)
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or _is_dunder(
-            node.name
-        ):
+    tree = _parse(path)
+    if tree is None:
+        return [f"{label}: cannot be read or parsed"]
+    old_source = base.source(path)
+    old_tree = None if old_source is None else _parse_source(old_source, label)
+    allowed = Counter(m for _, m in finder(old_tree)) if old_tree else Counter()
+    problems: list[str] = []
+    for line, message in sorted(finder(tree)):
+        if allowed[message] > 0:
+            allowed[message] -= 1
+            continue
+        problems.append(f"{label}:{line}: {message}")
+    return problems
+
+
+def _definitions(node: ast.AST, prefix: str = "") -> Iterator[tuple[str, Definition]]:
+    """Yield ``(qualified name, node)`` for every class and function."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            name = f"{prefix}{child.name}"
+            yield name, child
+            yield from _definitions(child, f"{name}.")
+        else:
+            yield from _definitions(child, prefix)
+
+
+def _docstring_findings(tree: ast.Module) -> Iterator[Finding]:
+    """Yield missing module, class and function docstrings."""
+    if ast.get_docstring(tree) is None:
+        yield 1, "missing module docstring"
+    for name, node in _definitions(tree):
+        if not _is_dunder(node.name) and ast.get_docstring(node) is None:
+            kind = "class" if isinstance(node, ast.ClassDef) else "function"
+            yield node.lineno, f"missing {kind} docstring for {name!r}"
+
+
+def _annotation_findings(tree: ast.Module) -> Iterator[Finding]:
+    """Yield missing parameter and return annotations."""
+    for name, node in _definitions(tree):
+        if isinstance(node, ast.ClassDef) or _is_dunder(node.name):
             continue
         args = node.args
         params = [
@@ -146,20 +239,30 @@ def _annotation_problems(path: Path, tree: ast.Module, root: Path) -> list[str]:
             if p.arg not in {"self", "cls"}
         ]
         params += [p for p in (args.vararg, args.kwarg) if p is not None]
-        problems += [
-            f"{label}:{node.lineno}: parameter {p.arg!r} of {node.name!r} is not annotated"
-            for p in params
-            if p.annotation is None
-        ]
+        for param in params:
+            if param.annotation is None:
+                yield (
+                    node.lineno,
+                    f"parameter {param.arg!r} of {name!r} is not annotated",
+                )
         if node.returns is None:
-            problems.append(
-                f"{label}:{node.lineno}: return of {node.name!r} is not annotated"
-            )
-    return problems
+            yield node.lineno, f"return of {name!r} is not annotated"
+
+
+def check_docstrings(files: Sequence[Path], root: Path, base: _Base) -> CheckResult:
+    """Fail when a change adds a missing module, class or function docstring."""
+    problems = [
+        message
+        for path in files
+        for message in _new_findings(path, root, base, _docstring_findings)
+    ]
+    return _result(
+        "docstrings", problems, f"docstrings present in {len(files)} file(s)", files
+    )
 
 
 def _default_typing_runner(files: list[str], root: Path) -> tuple[bool, str]:
-    """Run mypy over ``files`` via the repository wrapper; skip when absent."""
+    """Run mypy over ``files`` via the repository wrapper; fail when absent."""
     if not files:
         return True, "mypy: no Python files"
     wrapper = root / "scripts" / "ci" / "run_mypy.py"
@@ -183,19 +286,22 @@ def _default_typing_runner(files: list[str], root: Path) -> tuple[bool, str]:
         return False, f"mypy could not run: {exc}"
     combined = "\n".join(p for p in (proc.stdout, proc.stderr) if p and p.strip())
     if proc.returncode != 0 and "No module named mypy" in combined:
-        return True, "mypy not installed; annotation check only"
+        return False, "mypy is not installed; install it or pass --no-mypy"
     return proc.returncode == 0, combined.strip() or f"mypy exited {proc.returncode}"
 
 
 def check_typing(
-    files: Sequence[Path], root: Path, runner: TypingRunner | None = None
+    files: Sequence[Path],
+    root: Path,
+    base: _Base,
+    runner: TypingRunner | None = None,
 ) -> CheckResult:
-    """Fail on missing annotations or a failing typing runner."""
-    problems: list[str] = []
-    for path in files:
-        tree = _parse(path)
-        if tree is not None:
-            problems += _annotation_problems(path, tree, root)
+    """Fail on newly missing annotations or a failing typing runner."""
+    problems = [
+        message
+        for path in files
+        for message in _new_findings(path, root, base, _annotation_findings)
+    ]
     rel_files = [_display(p, root) for p in files]
     runner_ok, runner_message = (runner or _default_typing_runner)(rel_files, root)
     if not runner_ok:
@@ -206,21 +312,33 @@ def check_typing(
 
 
 def check_file_size(
-    files: Sequence[Path], root: Path, max_lines: int = DEFAULT_MAX_LINES
+    files: Sequence[Path], root: Path, max_lines: int | None = None
 ) -> CheckResult:
-    """Fail when a file exceeds the line budget."""
-    _require(max_lines > 0, "max_lines must be positive")
+    """Apply the CI file-size budget (``check_file_size_budget.py``) to ``files``."""
+    _require(max_lines is None or max_lines > 0, "max_lines must be positive")
+    config_path = _find_script(root, str(size_budget.DEFAULT_CONFIG_PATH))
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return CheckResult("file-size", False, f"cannot read {config_path}: {exc}")
+    budget = max_lines or int(config.get("max_lines", 1200))
+    reference = size_budget.resolve_reference_date(repo_root=root, base_ref=BASE_REF)
+    exempt, _invalid = size_budget._collect_active_exceptions(
+        config, reference_date=reference
+    )
     problems: list[str] = []
     for path in files:
-        try:
-            count = sum(1 for _ in path.open(encoding="utf-8", errors="ignore"))
-        except OSError:
+        label = _display(path, root)
+        if label.startswith("tests/") or label in exempt:
             continue
-        if count > max_lines:
-            problems.append(
-                f"{_display(path, root)}: {count} lines exceeds budget {max_lines}"
-            )
-    return _result("file-size", problems, f"all files within {max_lines} lines", files)
+        try:
+            count = size_budget._line_count(path)
+        except (OSError, UnicodeDecodeError) as exc:
+            problems.append(f"{label}: cannot count lines: {exc}")
+            continue
+        if count > budget:
+            problems.append(f"{label}: {count} lines exceeds budget {budget}")
+    return _result("file-size", problems, f"all files within {budget} lines", files)
 
 
 def _find_script(root: Path, relative: str) -> Path:
@@ -242,23 +360,32 @@ def _load_module(name: str, path: Path) -> ModuleType:
     return module
 
 
-def check_attribute_chain(files: Sequence[Path], root: Path) -> CheckResult:
-    """Fail on Law-of-Demeter attribute chains deeper than 2 (check_lod rules)."""
+def check_attribute_chain(
+    files: Sequence[Path], root: Path, base: _Base
+) -> CheckResult:
+    """Fail on new attribute chains deeper than 2 (check_lod rules)."""
     lod_path = _find_script(root, "scripts/ci/check_lod.py")
     if not lod_path.is_file():
         return CheckResult(
             "attribute-chain", False, f"missing LOD checker at {lod_path}"
         )
     lod = _load_module("_pre_pr_check_lod", lod_path)
+
+    def chains(tree: ast.Module) -> Iterator[Finding]:
+        """Yield deep chains using the CI checker's visitor."""
+        lod._annotate_parents(tree)
+        visitor = lod.LODVisitor()
+        visitor.visit(tree)
+        for line, chain in visitor.violations:
+            yield line, f"attribute chain >2 deep: {chain}"
+
     problems = [
-        f"{_display(p, root)}:{line}: attribute chain >2 deep: {chain}"
-        for p in files
-        for line, chain in lod.check_file(p)
-    ]  # type: ignore[attr-defined]
+        message for path in files for message in _new_findings(path, root, base, chains)
+    ]
     return _result(
         "attribute-chain",
         problems,
-        f"no deep attribute chains in {len(files)} file(s)",
+        f"no new deep attribute chains in {len(files)} file(s)",
         files,
     )
 
@@ -266,7 +393,7 @@ def check_attribute_chain(files: Sequence[Path], root: Path) -> CheckResult:
 def check_divergence_record(
     files: Sequence[Path], root: Path, record_path: Path | None = None
 ) -> CheckResult:
-    """Fail when a changed shared file disagrees with the divergence record."""
+    """Fail when a changed or deleted shared file disagrees with the record."""
     shared_root = (root / SHARED_PYTHON_ROOT).resolve()
     changed = {}
     for path in files:
@@ -290,7 +417,9 @@ def check_divergence_record(
         )
     mod = _load_module("_pre_pr_divergence_inventory", script)
     try:
-        _header, committed_records = mod.load_committed(record)  # type: ignore[attr-defined]
+        _header, committed_records = mod.load_merged(
+            record, record.parent / mod.DEFAULT_FRAGMENTS_DIR.name
+        )
         current = mod.build_inventory(root, with_authorship=False)  # type: ignore[attr-defined]
     except Exception as exc:  # noqa: BLE001 - tool failure is a check failure
         return CheckResult(
@@ -301,6 +430,8 @@ def check_divergence_record(
     problems: list[str] = []
     for rel_path in sorted(changed):
         expected, actual = committed.get(rel_path), current_by_path.get(rel_path)
+        if expected is None and actual is None:
+            continue
         if expected is None:
             problems.append(f"{rel_path}: no entry in divergence record {record}")
         elif actual is None:
@@ -319,61 +450,64 @@ def check_divergence_record(
     )
 
 
+def _select(
+    files: Sequence[Path], root: Path, base: _Base
+) -> tuple[list[Path], list[Path]]:
+    """Split inputs into existing Python files and every changed or deleted path."""
+    present: list[Path] = []
+    changed: list[Path] = []
+    for item in files:
+        path = (item if item.is_absolute() else root / item).resolve()
+        if path.is_file():
+            if path.suffix == ".py":
+                present.append(path)
+        else:
+            _require(
+                not path.exists() and base.source(path) is not None,
+                f"not a file, and not a deletion since {BASE_REF}: {item}",
+            )
+        changed.append(path)
+    return present, changed
+
+
 def run_pre_pr_checks(
     files: Sequence[Path],
     root: Path | None = None,
     *,
-    max_lines: int = DEFAULT_MAX_LINES,
+    max_lines: int | None = None,
     typing_runner: TypingRunner | None = None,
     divergence_record: Path | None = None,
 ) -> PrePrReport:
     """Run every pre-PR check over ``files`` and aggregate the results."""
-    base = (root or Path.cwd()).resolve()
-    _require(base.is_dir(), f"root does not exist or is not a directory: {base}")
-    _require(max_lines > 0, "max_lines must be positive")
-    resolved = [
-        p.resolve()
-        for f in files
-        if (p := f if f.is_absolute() else base / f).is_file() and p.suffix == ".py"
-    ]
-    # SyntaxError in any file must not hide other checks; _parse returns None there.
+    top = (root or Path.cwd()).resolve()
+    _require(top.is_dir(), f"root does not exist or is not a directory: {top}")
+    _require(max_lines is None or max_lines > 0, "max_lines must be positive")
+    base = _Base.load(top)
+    present, changed = _select(files, top, base)
     results = (
-        check_docstrings(resolved, base),
-        check_typing(resolved, base, runner=typing_runner),
-        check_divergence_record(resolved, base, record_path=divergence_record),
-        check_file_size(resolved, base, max_lines=max_lines),
-        check_attribute_chain(resolved, base),
+        check_docstrings(present, top, base),
+        check_typing(present, top, base, runner=typing_runner),
+        check_divergence_record(changed, top, record_path=divergence_record),
+        check_file_size(present, top, max_lines=max_lines),
+        check_attribute_chain(present, top, base),
     )
-    return PrePrReport(
-        results=results, files=tuple(_display(p, base) for p in resolved)
-    )
+    return PrePrReport(results=results, files=tuple(_display(p, top) for p in present))
 
 
 def _git_changed_files(root: Path) -> list[Path]:
-    """Return Python files changed vs ``origin/main``, working tree and untracked."""
+    """Return paths changed or deleted since the merge base, plus untracked ones.
+
+    Raises ``ValueError`` when git cannot determine the change set.
+    """
+    commit = _merge_base(root)
     names: set[str] = set()
     for args in (
-        ["diff", "--name-only", "origin/main...HEAD"],
-        ["diff", "--name-only", "HEAD"],
-        ["ls-files", "--others", "--exclude-standard"],
+        ("diff", "--name-only", "--no-renames", "--relative", "-z", commit),
+        ("ls-files", "--others", "--exclude-standard", "-z"),
     ):
-        try:
-            proc = subprocess.run(
-                ["git", "-C", str(root), *args],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-                timeout=120,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if proc.returncode == 0:
-            names.update(
-                line.strip() for line in proc.stdout.splitlines() if line.strip()
-            )
-    return [root / n for n in sorted(names) if n.endswith(".py")]
+        names.update(name for name in _git(root, *args).split("\0") if name)
+    # Directories here are submodule gitlinks, not source files.
+    return [root / name for name in sorted(names) if not (root / name).is_dir()]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -394,8 +528,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--max-lines",
         type=int,
-        default=DEFAULT_MAX_LINES,
-        help=f"Per-file line budget (default: {DEFAULT_MAX_LINES}).",
+        default=None,
+        help="Override the line budget from file_size_budget.json.",
     )
     parser.add_argument(
         "--no-mypy",
@@ -410,7 +544,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()
-    if not root.is_dir() or args.max_lines <= 0:
+    if not root.is_dir() or (args.max_lines is not None and args.max_lines <= 0):
         parser.error("--root must be an existing directory and --max-lines positive")
     runner: TypingRunner | None = None
     if args.no_mypy:
