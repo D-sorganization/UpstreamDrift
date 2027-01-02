@@ -35,9 +35,8 @@ def _difference(trace: Mapping[str, Any], wire: Mapping[str, Any]) -> Difference
     cue = "within uncertainty" if score <= 1.0 else ("lower", "higher")[peak > 0]
     unit, event = trace["normalised_unit"], int(round(wire["phase"][sample]))
     flags = bool(trace["determinable"]), bool(trace["estimated"])
-    return Difference(
-        name, quantity, axis, score, peak, unit, wire["events"][event], cue, *flags
-    )
+    event_name = wire["events"][event]
+    return Difference(name, quantity, axis, score, peak, unit, event_name, cue, *flags)
 
 
 def rank(wire: Mapping[str, Any]) -> list[Difference]:

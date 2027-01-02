@@ -42,6 +42,8 @@ def _is_height(value: object) -> bool:
 
 @dataclass(frozen=True)
 class Inputs:
+    """Two local dynamics archives and the golfers' heights in metres."""
+
     subject: Path
     reference: Path
     subject_height_m: float
@@ -60,6 +62,7 @@ class Inputs:
 
 
 def available(module: str) -> bool:
+    """Whether ``module`` and its parent packages are installed."""
     try:
         return importlib.util.find_spec(module) is not None
     except ModuleNotFoundError:
@@ -122,15 +125,13 @@ def build(
         raise ValueError(f"unknown clip(s): {unknown}")
     dynamics, *renders = steps = _steps(inputs, out, clips)
     dynamics += [f"--limit={limit}" for limit in limits]
-    missing = sorted({step[0] for step in steps if not available(step[0])})
-    if missing:
+    if missing := sorted({step[0] for step in steps if not available(step[0])}):
         raise RuntimeError(f"step modules not installed: {', '.join(missing)}")
     out.mkdir(parents=True, exist_ok=True)
     runner(dynamics)
     wire = json.loads((out / "comparison.json").read_text(encoding="utf-8"))
     for role in ("subject", "reference"):
-        payload = out / f"{role}_payload.json"
-        payload.write_text(json.dumps(wire[role]), encoding="utf-8")
+        (out / f"{role}_payload.json").write_text(json.dumps(wire[role]), "utf-8")
     for step in renders:
         logger.info("running %s", step[0])
         runner(step)
