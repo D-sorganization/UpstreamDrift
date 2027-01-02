@@ -44,6 +44,7 @@ CI fails when this index is stale.
 - [Flexible-Shaft Step Convergence](shared-infrastructure/flexible-shaft-step-convergence.md)
 - [Flight and Rollout Unit Gate](shared-infrastructure/flight-and-rollout-unit-gate.md)
 - [Force and Torque Overlay Pipeline](shared-infrastructure/force-and-torque-overlay-pipeline.md)
+- [Forward Swing Demo](shared-infrastructure/forward-swing-demo.md)
 - [Forward Torque QP](shared-infrastructure/forward-torque-qp.md)
 - [Golf View Presets and Bundle Overlay Provider](shared-infrastructure/golf-view-presets-and-bundle-overlay-provider.md)
 - [GRF Plausibility Gate](shared-infrastructure/grf-plausibility-gate.md)
