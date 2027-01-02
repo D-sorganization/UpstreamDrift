@@ -829,7 +829,12 @@ $('addGhost').onclick = () => $('ghostFile').click();
 $('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
 $('clearGhost').onclick = () => { $('layout').value='solo'; removeGhost(); updatePins(); fitStage(); resize(); };
 $('reference17937').onclick = () => openGhost(new File([syntheticReferenceRW3()], 'synthetic-reference.rw3'));
-$('split').onchange = () => { $('layout').value=$('split').checked?'split':'overlay'; fitStage(); resize(); show(swing.frame); };
+$('split').onchange = () => {
+  $('layout').value=$('split').checked?'split':'overlay';
+  deferRender = true;
+  try { fitStage(); resize(); } finally { deferRender = false; }
+  show(swing.frame);
+};
 $('deltaOn').onchange = updateDeltas;
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
@@ -1080,7 +1085,7 @@ $('reportExport').onclick = () => {
   const original = swing.frame, pinIndexes = [0, 3, 5, 6];
   const snapshots = swing.pins ? pinIndexes.map((pin, i) => {
     const frame = swing.pins.frames[pin], label = `${REPORT_SNAPSHOT_EVENTS[i]}${guideMark(pin)}`;
-    show(frame); render();
+    show(frame);
     return { label, frame, imageDataUrl: snapshotCanvas(frameCaption(frame, label), 640).toDataURL('image/png') };
   }) : [];
   const metricFrame = swing.pins ? swing.pins.frames[6] : original;

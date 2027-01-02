@@ -101,6 +101,7 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
     }
     return {fit,world:gripRig.evaluate(fit.pose,settings)};
   }
+  let drawn=null;
   return {object,figure,
     faceAt(i,settings=gripSettings){
       if(!basis||!hasClub||!Number.isInteger(i))return null;
@@ -120,9 +121,16 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
         material.depthWrite=splitOn();
       }
       const settings=reference||!hasClub?nativeGrip:gripSettings;
-      const {fit,world}=solve(tracks[0].targets,i,settings);
-      draw.forEach(fn=>fn(world,fit.club,layered?$('isolate').value:'both',settings));
-      return 'Inferred 55-DOF Pose · '+fit.label;
+      const part=layered?$('isolate').value:'both';
+      const targets=tracks[0].targets;
+      if(drawn&&drawn.index===i&&drawn.part===part&&drawn.settings===settings&&drawn.targets===targets){
+        return drawn.status;
+      }
+      const {fit,world}=solve(targets,i,settings);
+      draw.forEach(fn=>fn(world,fit.club,part,settings));
+      const status='Inferred 55-DOF Pose · '+fit.label;
+      drawn={index:i,part,settings,targets,status};
+      return status;
     },
     layers(distal){layered=Boolean(distal);},
     tint(enabled){paint(enabled?'sides':null);},
