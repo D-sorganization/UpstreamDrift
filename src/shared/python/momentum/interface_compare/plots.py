@@ -92,10 +92,9 @@ def wrench_figure(wire: Mapping[str, Any], load: Wrench) -> Image.Image:
         _style(normal, events, f"{label} ({load.normalised_unit})")
         _style(difference, events, f"{label}: Subject Minus Reference")
     axes[0][0].legend(labelcolor=FOREGROUND, frameon=False, fontsize=10)
-    label = "Estimated" if load.estimated else "Determined"
     figure.suptitle(
         f"Net {load.quantity.title()}, Lower Body Acting on Upper Body "
-        f"({label}; Course Frame)",
+        f"({load.label}; Course Frame)",
         color=FOREGROUND,
         fontsize=18,
     )
@@ -128,7 +127,7 @@ def side_panel(
         _style(
             axis,
             list(wire["events"]),
-            f"Net {load.quantity.title()} ({load.normalised_unit})",
+            f"Net {load.quantity.title()} ({load.normalised_unit})\n{load.label}",
         )
         axis.tick_params(axis="x", labelrotation=35)
     axes[0].legend(labelcolor=FOREGROUND, frameon=False, fontsize=10)

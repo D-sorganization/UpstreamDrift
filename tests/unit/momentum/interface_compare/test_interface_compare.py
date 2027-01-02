@@ -40,6 +40,7 @@ def _wire_sample():
         "limits": ["Synthetic data"],
         "upper_lower_interface": "thoracic",
         "subject": {"frames": [{"interfaces": {}}, {"interfaces": {"thoracic": load}}]},
+        "reference": {"frames": [{"interfaces": {"thoracic": dict(load)}}]},
         "traces": traces,
     }
 
@@ -90,6 +91,40 @@ def test_load_status_labels(wire):
     assert s.load_status({"interfaces": {"thoracic": load}}, "thoracic") == "Determined"
     load["determinable"] = False
     assert "Combined" in s.load_status({"interfaces": {"thoracic": load}}, "thoracic")
+
+
+@pytest.mark.parametrize("side", ["subject", "reference"])
+def test_not_determinable_frame_status_labels_the_load(side):
+    payload = _wire_sample()
+    assert s.extract(payload)["force"].label == "Estimated"
+    payload[side]["frames"][-1]["interfaces"]["thoracic"]["determinable"] = False
+    load = s.extract(payload)["force"]
+    assert load.label == "Estimated; Combined Only, Split Not Determinable"
+    assert np.isfinite(load.subject[:, 1:]).all()
+
+
+def test_absent_load_or_trace_flag_does_not_mark_split_not_determinable():
+    payload = _wire_sample()
+    for trace in payload["traces"]:
+        trace["determinable"] = False
+        trace["estimated"] = False
+    assert s.extract(payload)["moment"].label == "Determined"
+
+
+@pytest.mark.parametrize("drawing", ["wrench_figure", "side_panel"])
+def test_plots_show_a_not_determinable_split(drawing):
+    plots = pytest.importorskip("src.shared.python.momentum.interface_compare.plots")
+
+    def render(determinable):
+        payload = _wire_sample()
+        frame = payload["subject"]["frames"][-1]
+        frame["interfaces"]["thoracic"]["determinable"] = determinable
+        loads = s.extract(payload)
+        if drawing == "side_panel":
+            return plots.side_panel(payload, loads, 5)
+        return plots.wrench_figure(payload, loads["force"])
+
+    assert render(True).tobytes() != render(False).tobytes()
 
 
 def test_shared_reference_is_the_maximum_of_both_swings(wire):

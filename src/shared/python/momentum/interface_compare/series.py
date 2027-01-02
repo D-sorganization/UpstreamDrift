@@ -15,6 +15,7 @@ AXES = ("x", "y", "z", "magnitude")
 
 QUANTITIES = ("force", "moment")
 NOT_DETERMINABLE = "Not Determinable"
+SPLIT_NOT_DETERMINABLE = "Combined Only, Split Not Determinable"
 _FIELDS = (  # noqa: SIM905 - compact field list
     "subject reference subject_normalised reference_normalised "
     "difference_normalised uncertainty_normalised"
@@ -35,6 +36,28 @@ class Wrench:
     difference_normalised: NDArray[np.float64]
     uncertainty_normalised: NDArray[np.float64]
     estimated: bool
+    determinable: bool
+
+    @property
+    def label(self) -> str:
+        """How well this load is known, for plot titles."""
+        if self.determinable:
+            return "Estimated" if self.estimated else "Determined"
+        prefix = "Estimated; " if self.estimated else ""
+        return prefix + SPLIT_NOT_DETERMINABLE
+
+
+def _split_determinable(wire: Mapping[str, Any], interface: str) -> bool:
+    """False when either swing reports a present load that cannot be split.
+
+    A frame without the load is a plot gap and does not count here.
+    """
+    return all(
+        frame["interfaces"][interface]["determinable"]
+        for side in ("subject", "reference")
+        for frame in wire[side]["frames"]
+        if interface in frame["interfaces"]
+    )
 
 
 def extract(wire: Mapping[str, Any]) -> dict[str, Wrench]:
@@ -45,6 +68,7 @@ def extract(wire: Mapping[str, Any]) -> dict[str, Wrench]:
     """
     name = wire["upper_lower_interface"]
     traces = {t["key"]: t for t in wire["traces"]}
+    determinable = _split_determinable(wire, name)
     result = {}
     for quantity in QUANTITIES:
         keys = [f"{name}.{quantity}.{axis}" for axis in AXES]
@@ -60,6 +84,7 @@ def extract(wire: Mapping[str, Any]) -> dict[str, Wrench]:
             rows[0]["unit"],
             rows[0]["normalised_unit"],
             estimated=any(row["estimated"] for row in rows),
+            determinable=determinable,
             **arrays,
         )
     return result
@@ -71,7 +96,7 @@ def load_status(frame: Mapping[str, Any], interface: str) -> str:
     if load is None:
         return NOT_DETERMINABLE
     if not load["determinable"]:
-        return "Combined Only, Split Not Determinable"
+        return SPLIT_NOT_DETERMINABLE
     return "Estimated" if load["estimated"] else "Determined"
 
 
