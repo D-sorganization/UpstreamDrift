@@ -193,6 +193,49 @@ def test_no_extra_depends_on_an_unpublished_package() -> None:
     assert "pytest" in _expand_extra(optional_deps, "all")
 
 
+REMOVED_EXTRA_RES = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"\b(?:rust|mocap-io|mocap-preproc)`?\s+extra\b",
+        r"(?:upstream-drift|\.)\[[^\]\n]*\b(?:rust|mocap-io|mocap-preproc)\b[^\]\n]*\]",
+        r"\binstall\s+(?:[\w-]+\s+or\s+)?upstream-mocap-(?:io|preproc)\b",
+        r"\bor\s+upstream-mocap-(?:io|preproc)\)",
+    )
+)
+# Dated records keep the names that were true when they were written.
+HISTORICAL_DOC_DIRS = (
+    "docs/archive/",
+    "docs/audits/",
+    "docs/spec/",
+    "docs/development/technical-scientific-audit/",
+)
+
+
+def _current_text_files() -> list[Path]:
+    """Return the user-facing docs and source files that must stay current."""
+    files = [REPO_ROOT / "README.md", REPO_ROOT / "CONTRIBUTING.md"]
+    for pattern in ("docs/**/*.md", "deploy/**/*.md", "src/**/*.py", "tests/**/*.py"):
+        files.extend(REPO_ROOT.glob(pattern))
+    skipped = (*HISTORICAL_DOC_DIRS, Path(__file__).relative_to(REPO_ROOT).as_posix())
+    return [
+        path
+        for path in files
+        if not path.relative_to(REPO_ROOT).as_posix().startswith(skipped)
+    ]
+
+
+def test_no_current_text_points_to_a_removed_extra() -> None:
+    """Docs and messages must not send users to a removed extra (#18563)."""
+    offenders = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}: {match.group(0)!r}"
+        for path in _current_text_files()
+        for text in [path.read_text(encoding="utf-8", errors="replace")]
+        for pattern in REMOVED_EXTRA_RES
+        for match in pattern.finditer(text)
+    ]
+    assert not offenders, f"Stale references to removed extras: {offenders}"
+
+
 def test_deploy_directory_is_populated() -> None:
     deploy_dir = REPO_ROOT / "deploy"
     readme_path = deploy_dir / "README.md"
