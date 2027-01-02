@@ -49,16 +49,18 @@ def torus_glyph(
     determinable: bool = True,
     teeth: int = 0,
     theme: str = "default",
+    min_radius: float = 0.0,
 ) -> list[Mesh]:
     """Ring, direction arrows and axis arrow for one group's angular momentum.
 
     ``angular`` is the payload's ``Angular``; zero momentum draws nothing.
+    A non-zero ring is never drawn smaller than ``min_radius`` metres.
     """
     magnitude = float(np.linalg.norm(angular.vector))
     if magnitude <= 0:
         return []
     axis = unit(angular.axis)
-    radius = style.ring_radius(magnitude, h_ref)
+    radius = max(min_radius, style.ring_radius(magnitude, h_ref))
     thick = style.tube_radius(radius)
     fraction = magnitude / h_ref
     faded = fraction < style.FADE_FRACTION or angular.axis_held
@@ -105,11 +107,14 @@ def stack_glyphs(
     spacing: float = 0.34,
     phase: float = 0.0,
     theme: str = "default",
+    min_radius: float = 0.0,
+    whole_h_ref: float | None = None,
 ) -> list[Mesh]:
     """Rings in body order from ``base`` upward, topped by the whole-body ring.
 
     Each ring tilts to its own momentum axis. A group with no momentum keeps its
     level empty. The top ring is the vector sum, so ring sizes do not add up.
+    ``whole_h_ref`` gives that ring its own scale (default ``h_ref``).
     """
     if kind not in ("tornado", "gears"):
         raise ValueError("kind must be 'tornado' or 'gears'")
@@ -129,13 +134,14 @@ def stack_glyphs(
     for centre, (name, group) in zip(centres, levels, strict=True):
         parts += torus_glyph(
             group.angular[mode],
-            h_ref,
+            whole_h_ref if name == "whole" and whole_h_ref else h_ref,
             centre,
             name,
             phase,
             estimated=group.estimated,
             teeth=16 if kind == "gears" else 0,
             theme=theme,
+            min_radius=min_radius,
         )
     return parts
 

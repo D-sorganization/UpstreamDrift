@@ -17,8 +17,11 @@ GROUP_COLORS: dict[str, RGB] = {
     "torso": _hex("DDA0DD"),
     "arms": _hex("E66100"),
     "club": _hex("F0C419"),
+    # Two-way splits stay far from the gaining/losing green and red.
     "below": _hex("0072B2"),
-    "above": _hex("E66100"),
+    "above": _hex("E69F00"),
+    "lower": _hex("0072B2"),
+    "upper": _hex("E69F00"),
     "whole": _hex("9AA0A6"),
 }
 # Owner-sketch colours. Gain/loss is then read from arrow sweep only.
@@ -28,7 +31,7 @@ SKETCH_COLORS: dict[str, RGB] = GROUP_COLORS | {
     "torso": _hex("D7302A"),
 }
 CUSTOM_COLORS: tuple[RGB, ...] = tuple(
-    _hex(code) for code in ("009E73", "56B4E9", "CC79A7", "8C6D31")
+    _hex(code) for code in ("4B4ACF", "56B4E9", "CC79A7", "8C6D31")
 )
 THEMES = {"default": GROUP_COLORS, "sketch": SKETCH_COLORS}
 TREND_COLORS: dict[int, RGB] = {
@@ -43,6 +46,7 @@ FORCE_COLOR: RGB = _hex("F8FAFC")
 MOMENT_COLOR: RGB = _hex("22D3EE")
 MAX_RADIUS_M = 0.50
 FADE_FRACTION = 0.03
+MIN_VISIBLE_RADIUS_M = 0.12
 MODE_TITLES = {
     "group_com": "Spin of each body part",
     "system_com": "Share of whole-body spin",

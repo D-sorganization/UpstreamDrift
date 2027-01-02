@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import imageio.v2 as imageio
@@ -58,11 +59,12 @@ def clip(
     """Write an MP4 of ``view`` sampled evenly across the swing (30 fps)."""
     if view not in VIEWS:
         raise ValueError(f"unknown view: {view!r}")
+    steady = replace(context, event_framing=False)  # no zoom jumps mid-clip
     rows = np.linspace(0, len(context.pose.time_s) - 1, frames).round().astype(int)
     with imageio.get_writer(path, fps=30, quality=8, macro_block_size=8) as writer:
         for row in rows:
             writer.append_data(  # type: ignore[attr-defined]
-                np.asarray(VIEWS[view](context, int(row)))
+                np.asarray(VIEWS[view](steady, int(row)))
             )
     return path
 

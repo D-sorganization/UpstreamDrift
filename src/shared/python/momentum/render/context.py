@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -16,8 +16,9 @@ from ..overlays import (
     WheelPose,
     shoulder_series,
 )
+from .layout import MAIN_WIDTH, VIEW_SIZE
 from .pose import PoseTrack, group_of
-from .stage import Camera, Limb, Point
+from .stage import Camera, Limb, Point, fit_camera
 
 _RADII = {"legs": 0.055, "hips": 0.085, "torso": 0.08, "arms": 0.04, "club": 0.012}
 # joint -> (segment suffix, which end); prefixes are l_ / r_
@@ -34,11 +35,28 @@ _LOWER = ("legs", "hips")
 STEER_LIMIT_TILT_DEG = 150.0
 
 
-def _defined_steer(poses: Sequence[WheelPose]) -> NDArray[np.float64]:
-    """Steer angle, ``nan`` where the axis has swung too far for a stable twist."""
-    return np.array(
-        [p.steer_deg if p.tilt_deg < STEER_LIMIT_TILT_DEG else np.nan for p in poses]
-    )
+def defined_steer(
+    steer_deg: NDArray[np.float64], tilt_deg: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Continuous steer angle, ``nan`` where the twist is undefined.
+
+    The twist is unstable once the axis has swung past the tilt limit. Each
+    defined run is unwrapped and placed on the turn nearest the previous run,
+    so the trace never jumps by a multiple of 360 degrees.
+    """
+    steer = np.asarray(steer_deg, dtype=float)
+    result = np.full(steer.shape, np.nan)
+    rows = np.flatnonzero(np.asarray(tilt_deg) < STEER_LIMIT_TILT_DEG)
+    if not rows.size:
+        return result
+    previous = None
+    for run in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1):
+        values = np.unwrap(steer[run], period=360.0)
+        if previous is not None:
+            values -= 360.0 * np.round((values[0] - previous) / 360.0)
+        result[run] = values
+        previous = values[-1]
+    return result
 
 
 def _point(value: NDArray[np.float64]) -> Point:
@@ -52,8 +70,18 @@ def hex_colour(group: str) -> str:
     return "#" + "".join(f"{round(255 * c):02x}" for c in rgb)
 
 
-def _camera(pose: PoseTrack, joints: Mapping[str, NDArray[np.float64]]) -> Camera:
-    """Frame the golfer face-on from the address posture (no hand framing)."""
+def _framing_points(pose: PoseTrack) -> NDArray[np.float64]:
+    """Body over the whole swing, plus the club at address and the named events."""
+    rows = sorted({0, *pose.events.values()})
+    points = [
+        track[rows] if group_of(name) == "club" else track
+        for name, track in pose.segments.items()
+    ]
+    return np.concatenate([p.reshape(-1, 3) for p in points])
+
+
+def _direction(joints: Mapping[str, NDArray[np.float64]]) -> Point:
+    """Look at the golfer face-on from the address posture (no hand framing)."""
     hips = (joints["left_hips"][0] + joints["right_hips"][0]) / 2
     hands = (joints["left_wrists"][0] + joints["right_wrists"][0]) / 2
     ahead = (hands - hips) * (1.0, 1.0, 0.0)
@@ -61,9 +89,7 @@ def _camera(pose: PoseTrack, joints: Mapping[str, NDArray[np.float64]]) -> Camer
     ahead = ahead / norm if norm > 1e-6 else np.array([1.0, 0.0, 0.0])
     side = np.cross((0.0, 0.0, 1.0), ahead)
     direction = ahead - 0.35 * side + np.array([0.0, 0.0, 0.32])
-    focus = (float(hips[0]), float(hips[1]), 0.95)
-    x, y, z = (float(v) for v in direction)
-    return Camera(focus, (x, y, z))
+    return _point(direction)
 
 
 @dataclass(frozen=True)
@@ -80,6 +106,8 @@ class Context:
     steer_deg: NDArray[np.float64]
     axis_tilt_deg: NDArray[np.float64]
     camera: Camera
+    framing: NDArray[np.float64]  # points every golfer view must contain
+    event_framing: bool = True  # stills frame their own pose; clips must not
 
     @classmethod
     def build(cls, pose: PoseTrack, payload: MomentumVisuals | None = None) -> Context:
@@ -112,6 +140,8 @@ class Context:
             shaft_axis=tip - grip,
         )
         poses = [wheel.pose(m, r) for m, r in zip(mid, rotations, strict=True)]
+        framing = _framing_points(pose)
+        tilt = np.array([p.tilt_deg for p in poses])
         return cls(
             pose,
             momentum,
@@ -120,10 +150,52 @@ class Context:
             shoulders.tilt_deg,
             rotations,
             wheel,
-            _defined_steer(poses),
-            np.array([p.tilt_deg for p in poses]),
-            _camera(pose, joints),
+            defined_steer(np.array([p.steer_deg for p in poses]), tilt),
+            tilt,
+            fit_camera(framing, _direction(joints), (MAIN_WIDTH, VIEW_SIZE[1])),
+            framing,
         )
+
+    def camera_for(
+        self,
+        row: int,
+        size: tuple[int, int] = (MAIN_WIDTH, VIEW_SIZE[1]),
+        drawn: NDArray[np.float64] | None = None,
+    ) -> Camera:
+        """Camera for ``row``: fitted to the pose at a named event, else fixed.
+
+        At an event ``drawn`` (rings, arrows) is kept inside the frame too.
+        """
+        points = self.framing
+        if self.event_framing and row in self.pose.events.values():
+            ends = [track[row] for track in self.pose.segments.values()]
+            if drawn is not None and len(drawn):
+                ends.append(drawn)
+            points = np.concatenate(ends)
+        camera = fit_camera(points, self.camera.direction, size, fill=0.72)
+        # Nudge the golfer up, clear of the notes along the bottom edge.
+        x, y, z = camera.focus
+        return replace(camera, focus=(x, y, z - 0.03 * camera.half_height_m))
+
+    def ring_ref(self, mode: str) -> float:
+        """|H| drawn at the full ring radius: the largest group value of the swing.
+
+        One value per preset (payload) and reference mode.
+        """
+        largest = max(
+            float(np.linalg.norm(group.angular[mode].vector))
+            for frame in self.payload.frames
+            for group in frame.groups.values()
+        )
+        return largest or 1.0
+
+    def load_row(self, row: int) -> int:
+        """``row`` if it has loads, else the last (failing that, first) that does."""
+        trusted = [i for i, f in enumerate(self.payload.frames) if f.interfaces]
+        earlier = [i for i in trusted if i <= row]
+        if earlier:
+            return earlier[-1]
+        return trusted[0] if trusted else row
 
     @property
     def groups(self) -> tuple[str, ...]:

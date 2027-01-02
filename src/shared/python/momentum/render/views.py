@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import replace
 
 import numpy as np
 import pyvista as pv
@@ -20,13 +19,30 @@ from ..overlays import (
     shoulder_board,
 )
 from .context import STEER_LIMIT_TILT_DEG, Context, hex_colour
-from .layout import MAIN_WIDTH, VIEW_SIZE, PanelText, compose_view
-from .plots import Series, line_panel
-from .stage import Mesh, Stage, render_stage
+from .layout import (
+    BACKGROUND,
+    MAIN_WIDTH,
+    SIDE_WIDTH,
+    VIEW_SIZE,
+    PanelText,
+    compose_view,
+)
+from .plots import PANEL_HEIGHT, Series, line_panel
+from .stage import (
+    Mesh,
+    Stage,
+    fit_camera,
+    render_dimmed,
+    render_stage,
+    stage_points,
+)
 
 Builder = Callable[[Context, int], Image.Image]
 _HIGHLIGHT = "#ffd166"
 _TREND_NOTE = "Arrows: green gaining, white steady, red losing"
+_LOAD_KEY = "White: force, cyan: moment (proximal on distal); hatched: combined"
+# The ring stack fills the side panel below the legend.
+_STACK_HEIGHT = 870
 
 
 def _tube(points: NDArray[np.float64], radius: float, closed: bool = False) -> object:
@@ -71,6 +87,7 @@ def _frame(
     *,
     values: dict[str, str] | None = None,
     notes: Sequence[str] = (),
+    row: int = 0,
 ) -> Image.Image:
     legend = tuple(
         (f"{name.title()}  {(values or {}).get(name, '')}".strip(), hex_colour(name))
@@ -78,7 +95,8 @@ def _frame(
     )
     text = PanelText(title, mode, legend, _notes(context, notes))
     if isinstance(main, Stage):
-        main = render_stage(main, camera=context.camera)
+        camera = context.camera_for(row, drawn=stage_points(main))
+        main = render_stage(main, camera=camera)
     return compose_view(main, side, text)
 
 
@@ -109,7 +127,11 @@ def _wrist_panel(context: Context, row: int) -> Image.Image:
 
 
 def _group_panel(
-    context: Context, row: int, label: str, value: Callable[[Group], float]
+    context: Context,
+    row: int,
+    label: str,
+    value: Callable[[Group], float],
+    height: int = PANEL_HEIGHT,
 ) -> Image.Image:
     traces = {
         name: np.array([value(f.groups[name]) for f in context.payload.frames])
@@ -120,6 +142,7 @@ def _group_panel(
         context.pose.time_s,
         [Series(label, traces, colours)],
         cursor_s=_cursor(context, row),
+        height=height,
     )
 
 
@@ -127,9 +150,15 @@ def _size(vector: Sequence[float]) -> float:
     return float(np.linalg.norm(vector))
 
 
-def _h_panel(context: Context, row: int, mode: str) -> Image.Image:
+def _h_panel(
+    context: Context, row: int, mode: str, height: int = PANEL_HEIGHT
+) -> Image.Image:
     return _group_panel(
-        context, row, "|H| (N·m·s)", lambda g: _size(g.angular[mode].vector)
+        context,
+        row,
+        "|H| (N·m·s)",
+        lambda g: _size(g.angular[mode].vector),
+        height,
     )
 
 
@@ -139,15 +168,17 @@ def _phase(context: Context, row: int) -> float:
 
 def _tori(context: Context, row: int, mode: str) -> list[Mesh]:
     frame = context.payload.frames[row]
+    scale = context.ring_ref(mode)
     items: list[Glyph] = []
     for name, group in frame.groups.items():
         items += glyphs.torus_glyph(
             group.angular[mode],
-            context.payload.h_ref[mode],
+            scale,
             group.com,
             name,
             _phase(context, row),
             estimated=group.estimated,
+            min_radius=style.MIN_VISIBLE_RADIUS_M,
         )
     return _meshes(items)
 
@@ -158,8 +189,10 @@ def _live(context: Context, row: int, mode: str) -> dict[str, str]:
 
 
 def _ring_note(context: Context, mode: str) -> str:
-    h_ref = context.payload.h_ref[mode]
-    return f"Ring radius 0.125 / 0.25 / 0.50 m = 25 / 50 / 100 % of {h_ref:.1f} N·m·s"
+    return (
+        f"Ring scale: 0.50 m radius = {context.ring_ref(mode):.1f} N·m·s "
+        f"(minimum drawn {style.MIN_VISIBLE_RADIUS_M:.2f} m)"
+    )
 
 
 def _torus(context: Context, row: int) -> Image.Image:
@@ -173,46 +206,69 @@ def _torus(context: Context, row: int) -> Image.Image:
         style.MODE_TITLES[mode],
         values=_live(context, row, mode),
         notes=(_ring_note(context, mode), _TREND_NOTE),
+        row=row,
     )
+
+
+def _whole_ref(context: Context, mode: str) -> float:
+    """Scale of the combined ring, so that it too is at most 0.5 m in radius."""
+    whole = max(_size(f.whole.angular[mode].vector) for f in context.payload.frames)
+    return max(whole, context.ring_ref(mode))
+
+
+def _stack_image(context: Context, row: int, kind: str, mode: str) -> Image.Image:
+    """The tornado or gear stack on its own stage, framed for the whole swing."""
+    frame = context.payload.frames[row]
+    scale = context.ring_ref(mode)
+    spacing = min(0.8, 2.5 / len(frame.groups))
+    size = (SIDE_WIDTH, _STACK_HEIGHT)
+    whole = _whole_ref(context, mode)
+    # Arrows orbit outside a ring of at most 0.5 m radius, hence the margin.
+    widest = 1.3 * style.MAX_RADIUS_M
+    top = spacing * len(frame.groups)
+    right = np.cross((0.0, 0.0, 1.0), context.camera.direction)
+    right /= np.linalg.norm(right)
+    corners = [
+        side * widest * right + (0.0, 0.0, height)
+        for side in (-1.0, 1.0)
+        for height in (-widest, top + widest)
+    ]
+    items = glyphs.stack_glyphs(
+        frame,
+        scale,
+        (0.0, 0.0, 0.0),
+        kind=kind,
+        mode=mode,
+        order=context.groups,
+        spacing=spacing,
+        phase=_phase(context, row),
+        min_radius=style.MIN_VISIBLE_RADIUS_M,
+        whole_h_ref=whole,
+    )
+    camera = fit_camera(corners, context.camera.direction, size, fill=0.97)
+    stage = Stage(meshes=tuple(_meshes(items)), floor=False)
+    return render_stage(stage, camera=camera, size=size)
 
 
 def _stack(kind: str, title: str) -> Builder:
     def build(context: Context, row: int) -> Image.Image:
         mode = "system_com"
-        frame = context.payload.frames[row]
-        camera = context.camera
-        right = np.cross((0.0, 0.0, 1.0), camera.direction)
-        right /= np.linalg.norm(right)
-        base = np.array([camera.focus[0], camera.focus[1], 0.25]) + 1.45 * right
-        spacing = min(0.7, 2.2 / len(frame.groups))
-        wide = replace(
-            camera,
-            focus=tuple(np.array([*camera.focus[:2], 1.35]) + 0.72 * right),
-            half_height_m=1.75,
-        )
-        items = glyphs.stack_glyphs(
-            frame,
-            context.payload.h_ref[mode],
-            base,
-            kind=kind,
-            mode=mode,
-            order=context.groups,
-            spacing=spacing,
-            phase=_phase(context, row),
-        )
-        for level, (name, group) in enumerate(frame.groups.items()):
-            top = base + (0.0, 0.0, spacing * level)
-            items.append(glyphs.connector(group.com, top, name))
-        meshes = _meshes(items) + _tori(context, row, mode)
-        stage = Stage(context.limbs(row, opacity=0.4), tuple(meshes))
+        side = _stack_image(context, row, kind, mode)
+        stage = Stage(context.limbs(row, opacity=0.4), tuple(_tori(context, row, mode)))
         return _frame(
             context,
-            render_stage(stage, camera=wide),
-            _h_panel(context, row, mode),
+            stage,
+            side,
             title,
             style.MODE_TITLES[mode],
             values=_live(context, row, mode),
-            notes=(f"Grey top ring: {style.WHOLE_CAPTION}", _TREND_NOTE),
+            notes=(
+                f"Grey top ring ({style.WHOLE_CAPTION}): "
+                f"0.50 m = {_whole_ref(context, mode):.1f} N·m·s",
+                _ring_note(context, mode),
+                _TREND_NOTE,
+            ),
+            row=row,
         )
 
     return build
@@ -239,9 +295,15 @@ def _load_stage(context: Context, row: int) -> Stage:
 
 
 def _load_note(context: Context, row: int) -> str:
-    if not context.payload.frames[row].interfaces:
-        return "No loads available at this instant"
-    return "White: force, cyan: moment (proximal on distal); hatched: combined"
+    """State where the drawn loads come from when ``row`` has none of its own."""
+    source = context.load_row(row)
+    if not context.payload.frames[source].interfaces:
+        return "No loads available in this swing"
+    if source == row:
+        return "Loads at this instant"
+    gap = _cursor(context, context.pose.events["impact"]) - _cursor(context, source)
+    side = "before" if gap >= 0 else "after"
+    return f"Shown at last trusted frame, {abs(gap):.3f} s {side} impact"
 
 
 def _linear(context: Context, row: int) -> Image.Image:
@@ -252,34 +314,39 @@ def _linear(context: Context, row: int) -> Image.Image:
         "Linear Momentum",
         "Arrow from each group's centre of mass",
         notes=("Head shade: gaining green, losing red",),
+        row=row,
     )
 
 
 def _force_torque(context: Context, row: int) -> Image.Image:
+    shown = context.load_row(row)
     return _frame(
         context,
-        _load_stage(context, row),
-        _h_panel(context, row, "system_com"),
+        _load_stage(context, shown),
+        _h_panel(context, shown, "system_com"),
         "Force and Torque Between Segments",
         "Net load, proximal on distal",
-        notes=(_load_note(context, row),),
+        notes=(_load_note(context, row), _LOAD_KEY),
+        row=row,
     )
 
 
 def _side_by_side(context: Context, row: int) -> Image.Image:
-    half = MAIN_WIDTH // 2
+    shown = context.load_row(row)
+    half = (MAIN_WIDTH // 2, VIEW_SIZE[1])
+    stages = (_linear_stage(context, shown), _load_stage(context, shown))
+    camera = context.camera_for(row, half, drawn=stage_points(*stages))
     main = Image.new("RGB", (MAIN_WIDTH, VIEW_SIZE[1]))
-    stages = (_linear_stage(context, row), _load_stage(context, row))
     for column, stage in enumerate(stages):
-        image = render_stage(stage, camera=context.camera, size=(half, VIEW_SIZE[1]))
-        main.paste(image, (column * half, 0))
+        image = render_stage(stage, camera=camera, size=half)
+        main.paste(image, (column * half[0], 0))
     return _frame(
         context,
         main,
-        _h_panel(context, row, "system_com"),
+        _h_panel(context, shown, "system_com"),
         "Momentum and Loads Side by Side",
         "Left: linear momentum. Right: force and torque",
-        notes=(_load_note(context, row),),
+        notes=(_load_note(context, row), _LOAD_KEY),
     )
 
 
@@ -308,6 +375,7 @@ def _surfboard(context: Context, row: int) -> Image.Image:
         _shoulder_panel(context, row),
         "Surfing the Shoulders",
         "Shoulder plane and left-right connectors",
+        row=row,
     )
 
 
@@ -349,13 +417,15 @@ def _wrist_wheel(context: Context, row: int) -> Image.Image:
         "Wrist Steering Wheel",
         "Fixed to the wrists at address",
         notes=notes,
+        row=row,
     )
 
 
 def _visibility_view(visibility: SegmentVisibility, title: str, mode: str) -> Builder:
     def build(context: Context, row: int) -> Image.Image:
         stage = Stage(context.limbs(row, visibility))
-        return _frame(context, stage, _shoulder_panel(context, row), title, mode)
+        main = render_dimmed(stage, camera=context.camera_for(row))
+        return _frame(context, main, _shoulder_panel(context, row), title, mode)
 
     return build
 
@@ -363,7 +433,8 @@ def _visibility_view(visibility: SegmentVisibility, title: str, mode: str) -> Bu
 def _plot_view(panel: Builder, title: str) -> Builder:
     def build(context: Context, row: int) -> Image.Image:
         stage = Stage(context.limbs(row))
-        return _frame(context, stage, panel(context, row), title, "Time series")
+        side = panel(context, row)
+        return _frame(context, stage, side, title, "Time series", row=row)
 
     return build
 

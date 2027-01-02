@@ -57,6 +57,7 @@ class Stage:
 
     limbs: tuple[Limb, ...] = ()
     meshes: tuple[Mesh, ...] = ()
+    floor: bool = True
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,18 @@ class Camera:
     focus: Point = (0.0, 0.0, 0.95)
     direction: Point = (1.0, -0.35, 0.18)
     half_height_m: float = 1.35
+
+
+def stage_points(*stages: Stage) -> Any:
+    """Points (N, 3) bounding every visible limb and mesh of ``stages``."""
+    clouds = []
+    for stage in stages:
+        for limb in stage.limbs:
+            if limb.opacity > 0.0:
+                ends = np.array([limb.start, limb.end])
+                clouds += [ends - limb.radius_m, ends + limb.radius_m]
+        clouds += [np.asarray(mesh.data.points) for mesh in stage.meshes]
+    return np.concatenate(clouds) if clouds else np.empty((0, 3))
 
 
 def _capsule(limb: Limb) -> list[Any]:
@@ -99,7 +112,8 @@ def render_stage(
         plotter.set_background(BACKGROUND)  # type: ignore[arg-type]
         centre = (view.focus[0], view.focus[1], 0.0)
         floor = pv.Disc(center=centre, inner=0.0, outer=1.6, r_res=1, c_res=96)
-        plotter.add_mesh(floor, color=_FLOOR)
+        if stage.floor:
+            plotter.add_mesh(floor, color=_FLOOR)
         for limb in stage.limbs:
             if limb.opacity == 0.0:
                 continue
@@ -130,3 +144,54 @@ def render_stage(
         return Image.fromarray(pixels)
     finally:
         plotter.close()
+
+
+def render_dimmed(
+    stage: Stage,
+    camera: Camera | None = None,
+    size: tuple[int, int] = (MAIN_WIDTH, VIEW_SIZE[1]),
+) -> Image.Image:
+    """Render with dimmed limbs at exactly their opacity.
+
+    A translucent capsule stacks several surfaces and looks nearly solid, so the
+    image is blended instead: one pass without the dimmed limbs, one with them
+    solid. All dimmed limbs must share one opacity.
+    """
+    levels = {limb.opacity for limb in stage.limbs if 0.0 < limb.opacity < 1.0}
+    if not levels:
+        return render_stage(stage, camera=camera, size=size)
+    if len(levels) > 1:
+        raise ValueError(f"dimmed limbs must share one opacity, got {levels}")
+    shown = [limb for limb in stage.limbs if limb.opacity > 0.0]
+    solid = replace(stage, limbs=tuple(limb.with_opacity(1.0) for limb in shown))
+    kept = replace(stage, limbs=tuple(x for x in shown if x.opacity == 1.0))
+    return Image.blend(
+        render_stage(kept, camera=camera, size=size),
+        render_stage(solid, camera=camera, size=size),
+        levels.pop(),
+    )
+
+
+def fit_camera(
+    points: Any, direction: Point, size: tuple[int, int], *, fill: float = 0.8
+) -> Camera:
+    """Frame ``points`` (N, 3) in a ``size`` view, filling ``fill`` of its height.
+
+    The width may fill up to 0.9, leaving the top and bottom clear for labels.
+    """
+    cloud = np.asarray(points, dtype=float)
+    if cloud.ndim != 2 or cloud.shape[1] != 3 or not np.isfinite(cloud).all():
+        raise ValueError("points must be a finite (N, 3) array")
+    if not 0.0 < fill <= 1.0:
+        raise ValueError("fill must be in (0, 1]")
+    back = np.asarray(direction, dtype=float)
+    back = back / np.linalg.norm(back)
+    right = np.cross((0.0, 0.0, 1.0), back)
+    right /= np.linalg.norm(right)
+    basis = np.stack([right, np.cross(back, right), back])
+    local = cloud @ basis.T
+    low, high = local.min(axis=0), local.max(axis=0)
+    width, height = high[:2] - low[:2]
+    half = max(height / (2 * fill), width / (2 * 0.9) * size[1] / size[0])
+    x, y, z = (float(v) for v in (low + high) / 2 @ basis)
+    return Camera((x, y, z), direction, float(half) or 1.0)
