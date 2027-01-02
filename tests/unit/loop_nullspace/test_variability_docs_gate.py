@@ -18,6 +18,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[3]
 GATE = ROOT / "docs/research/loop_nullspace/publication_gate.md"
+REGISTRY = ROOT / "src/config/loop_nullspace_registry.json"
 DV = ROOT / "docs/development/planning/DV-12554.md"
 CATALOG = ROOT / "docs/development/planning/catalog.json"
 HELP = ROOT / "docs/help/loop_nullspace_variability.md"
@@ -25,6 +26,22 @@ PLOTS_HELP = ROOT / "docs/help/grip_wrench_plots.md"
 QMD = ROOT / "manuals/upstreamdrift/chapters/65-loop-null-space.qmd"
 
 SECTION = "## Variability Sensitivity Claims"
+BLOCKERS_SECTION = "## Open Blockers"
+# NSX children closed on main; the gate must not present them as open blockers.
+RESOLVED_CHILDREN = (
+    "NSX-04",
+    "NSX-11",
+    "NSX-30",
+    "NSX-31",
+    "NSX-41",
+    "NSX-42",
+    "NSX-43",
+    "NSX-52",
+    "NSX-55",
+    "NSX-61",
+    "NSX-62",
+    "NSX-99",
+)
 REQUIRED_CLAIMS = {
     "VAR-01": "absolute face-angle dispersion",
     "VAR-02": "variance budget",
@@ -54,16 +71,143 @@ EXPERIMENT_FIELDS = (
 ALLOWED_STATUS = {"BLOCKED", "DEFERRED"}
 
 
+def _gate_text() -> str:
+    return GATE.read_text(encoding="utf-8")
+
+
+def _section(name: str) -> str:
+    text = _gate_text()
+    assert name in text, f"missing section {name!r}"
+    return text.split(name, 1)[1].split("\n## ", 1)[0]
+
+
+def _registry() -> dict:
+    return json.loads(REGISTRY.read_text(encoding="utf-8"))
+
+
+def _items(value: object) -> list[dict]:
+    if isinstance(value, dict):
+        return list(value.values())
+    assert isinstance(value, list), type(value)
+    return value
+
+
 def _rows() -> dict[str, list[str]]:
-    text = GATE.read_text(encoding="utf-8")
-    assert SECTION in text, f"missing section {SECTION!r}"
-    body = text.split(SECTION, 1)[1].split("\n## ", 1)[0]
+    body = _section(SECTION)
     rows: dict[str, list[str]] = {}
     for line in body.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if line.startswith("|") and re.fullmatch(r"VAR-\d\d", cells[0]):
             rows[cells[0]] = cells
     return rows
+
+
+def _assert_anchored(flat: str, quoted: str) -> None:
+    """Assert ``quoted`` appears without extending a longer number at either end."""
+    pattern = rf"(?<!\d){re.escape(quoted)}(?!\d)"
+    assert re.search(pattern, flat), f"expected anchored {quoted!r}"
+
+
+def _assert_count(flat: str, count: int, suffix: str) -> None:
+    """Assert ``count`` preceded the suffix as a whole number, not a suffix."""
+    _assert_anchored(flat, f"{count} {suffix}")
+
+
+@pytest.mark.parametrize(
+    ("flat", "count", "suffix"),
+    [
+        ("194 entries", 94, "entries"),
+        ("160 `VERIFIED`", 60, "`VERIFIED`"),
+        ("124 registry citations", 24, "registry citations"),
+        ("113 `NOT_APPLICABLE`", 13, "`NOT_APPLICABLE`"),
+        ("34 `UNVERIFIED`", 4, "`UNVERIFIED`"),
+    ],
+)
+def test_count_pin_rejects_prefixed_numbers(flat: str, count: int, suffix: str) -> None:
+    """A correct count embedded in a larger wrong number must not pass."""
+    with pytest.raises(AssertionError):
+        _assert_count(flat, count, suffix)
+
+
+def test_design_manual_governance_status_matches_live_inventory() -> None:
+    """The governance section quotes the current gate output, not a stale one."""
+    registry = json.loads(
+        (ROOT / "manuals/upstreamdrift/calculation-registry.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    qmd_count = len(list((ROOT / "manuals/upstreamdrift").rglob("*.qmd")))
+    flat = " ".join(_gate_text().split())
+    expected = (
+        f"{qmd_count} QMD sources, {len(registry['calculations'])} "
+        f"registered calculations, release={registry['release_status']}."
+    )
+    _assert_anchored(flat, expected)
+    assert "states that release is blocked" not in flat
+
+
+@pytest.mark.parametrize("prefix", ["1", "99"])
+def test_governance_pin_rejects_prefixed_qmd_count(
+    prefix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A forged gate quoting a longer QMD count must not pass."""
+    forged, hits = re.subn(
+        r"(\d+)(\s+QMD\s+sources)", rf"{prefix}\g<1>\2", _gate_text()
+    )
+    assert hits
+    monkeypatch.setitem(globals(), "_gate_text", lambda: forged)
+    with pytest.raises(AssertionError):
+        test_design_manual_governance_status_matches_live_inventory()
+
+
+def test_gate_capacity_counts_match_the_registry() -> None:
+    """The gate's torque-capacity status mirrors the live registry inventory."""
+    registry = _registry()
+    entries = _items(registry["torque_capacity"])
+    verified = [e for e in entries if e["verification_status"] == "VERIFIED"]
+    unverified = [e for e in entries if e["verification_status"] == "UNVERIFIED"]
+    assert len(verified) + len(unverified) == len(entries)
+    text = _gate_text()
+    flat = " ".join(text.split())
+    assert "`torque_capacity` is empty" not in text
+    _assert_count(flat, len(entries), "entries")
+    _assert_count(flat, len(verified), "`VERIFIED`")
+    _assert_count(flat, len(unverified), "`UNVERIFIED`")
+    for preset in _items(registry["presets"]):
+        assert "H-TORQUE-CAPACITY" in preset["hypotheses"], preset["id"]
+        assert f"`{preset['id']}`" in text, preset["id"]
+
+
+def test_gate_citation_and_hypothesis_counts_match_the_registry() -> None:
+    """Citations and hypothesis statuses quoted by the gate match the registry."""
+    registry = _registry()
+    citations = _items(registry["citations"])
+    hypotheses = _items(registry["hypotheses"])
+    assert all(c["verification_status"] == "VERIFIED" for c in citations)
+    not_applicable = [
+        h for h in hypotheses if h["verification_status"] == "NOT_APPLICABLE"
+    ]
+    verified = [h for h in hypotheses if h["verification_status"] == "VERIFIED"]
+    assert len(not_applicable) + len(verified) == len(hypotheses)
+    text = _gate_text()
+    flat = " ".join(text.split())
+    assert "six seed hypotheses" not in text
+    _assert_count(flat, len(citations), "registry citations")
+    _assert_count(flat, len(hypotheses), "hypotheses")
+    _assert_count(flat, len(not_applicable), "`NOT_APPLICABLE`")
+    _assert_count(flat, len(verified), "`VERIFIED`")
+    for h in verified:
+        assert h["source"].get("citation_id"), h["id"]
+        assert h["id"] in text, h["id"]
+
+
+def test_open_blockers_table_lists_no_closed_child() -> None:
+    """Resolved NSX children are not presented as open blockers."""
+    blockers = _section(BLOCKERS_SECTION)
+    for key in RESOLVED_CHILDREN:
+        assert not re.search(rf"\b{key}\b", blockers), f"{key} is closed"
+    for needle in ("#12724", "#12726", "DV-12554"):
+        assert needle in blockers, needle
 
 
 def test_every_variability_claim_type_has_a_row() -> None:

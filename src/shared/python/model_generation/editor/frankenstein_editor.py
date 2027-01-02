@@ -125,6 +125,31 @@ class FrankensteinEditor(ClipboardMixin, ModificationMixin):
         logger.info(f"Loaded model '{model_id}' with {len(model.links)} links")
         return model
 
+    def load_model_string(
+        self,
+        model_id: str,
+        xml_string: str,
+        read_only: bool = False,
+    ) -> ParsedModel:
+        """Load a URDF model from document content.
+
+        Args:
+            model_id: Identifier for this model in the editor
+            xml_string: URDF XML content
+            read_only: If True, model cannot be modified
+
+        Returns:
+            The loaded ParsedModel
+        """
+        if model_id is None:
+            raise ValueError("model_id must be provided")
+        model = self._parser.parse_string(xml_string, read_only=read_only)
+        self._save_state()
+        self._models[model_id] = model
+
+        logger.info(f"Loaded model '{model_id}' with {len(model.links)} links")
+        return model
+
     def create_model(
         self,
         model_id: str,
