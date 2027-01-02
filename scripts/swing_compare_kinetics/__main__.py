@@ -8,7 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .data import Swing, align, sample
+from src.shared.python.swing_comparison.kinetics_pair import Swing, align, sample
+
 from .packages import KINDS, PACKAGES
 from .render import render_package
 

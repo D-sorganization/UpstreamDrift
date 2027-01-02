@@ -9,20 +9,20 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .data import Swing
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
+from src.shared.python.swing_comparison.kinetics_pair import Swing
 
 Series = Callable[[Swing], np.ndarray]
-G = 9.80665
 LOWER_PARTS = ("pelvis", "lumbar", "thigh", "shank", "talus", "heel", "toes")
 # kind -> (unit, body-size divisor, normalised unit)
 KINDS: dict[str, tuple[str, Callable[[Swing], float], str]] = {
-    "force": ("N", lambda s: s.mass * G, "BW"),
-    "moment": ("N·m", lambda s: s.mass * G * s.height, "BW·height"),
+    "force": ("N", lambda s: s.mass * GRAVITY_M_S2, "BW"),
+    "moment": ("N·m", lambda s: s.mass * GRAVITY_M_S2 * s.height, "BW·height"),
     "momentum": ("kg·m²/s", lambda s: s.mass * s.height**2, "1/s"),
     "impulse": ("N·s", lambda s: s.mass, "N·s/kg"),
     "angimpulse": ("N·m·s", lambda s: s.mass * s.height**2, "1/s"),
-    "energy": ("J", lambda s: s.mass * G * s.height, "J/(m·g·height)"),
-    "power": ("W", lambda s: s.mass * G, "W/N"),
+    "energy": ("J", lambda s: s.mass * GRAVITY_M_S2 * s.height, "J/(m·g·height)"),
+    "power": ("W", lambda s: s.mass * GRAVITY_M_S2, "W/N"),
     "length": ("m", lambda s: s.height, "height"),
     "speed": ("m/s", lambda s: s.height, "height/s"),
     "angle": ("deg", lambda s: 1.0, "deg"),
@@ -38,6 +38,7 @@ class Channel:
     values: Series
 
     def normalised(self, swing: Swing) -> np.ndarray:
+        """Channel values divided by the swing's body-size scale."""
         return np.asarray(self.values(swing) / KINDS[self.kind][1](swing))
 
 

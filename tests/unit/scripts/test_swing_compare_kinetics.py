@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 from scripts.swing_compare_kinetics import __main__ as cli
-from scripts.swing_compare_kinetics.data import REQUIRED, Swing, align
 from scripts.swing_compare_kinetics.packages import PACKAGES, upper_lower_momentum
+from src.shared.python.swing_comparison.kinetics_pair import REQUIRED, Swing, align
 
 pytestmark = pytest.mark.unit
 BODIES = ["pelvis", "lumbar_trunk", "thorax", "l_upper_arm", "l_thigh", "hands_grip"]

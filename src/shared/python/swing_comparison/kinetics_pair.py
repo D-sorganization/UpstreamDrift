@@ -33,6 +33,7 @@ class Swing:
 
     @property
     def mass(self) -> float:
+        """Golfer mass in kilograms."""
         return float(self.data["total_mass"])
 
     def over_limit(self, limit_n: float = 50.0) -> np.ndarray:

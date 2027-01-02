@@ -10,7 +10,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 
-from .data import Swing, sample
+from src.shared.python.swing_comparison.kinetics_pair import Swing, sample
+
 from .packages import KINDS, Package
 
 COLOURS = ("#e4572e", "#1770aa")
