@@ -1,0 +1,52 @@
+"""Fail-closed production admission for cross-engine fit submissions (#18554).
+
+Production callers admit a candidate engine fit through
+:func:`admit_engine_fit_submission`, which runs the lineage-bound parity
+gate in ``lineage_parity_admission_gate`` and raises
+``LineageAdmissionContractError`` unless the sealed receipt is admitted.
+"""
+
+from __future__ import annotations
+
+from src.shared.python.motion_matching.lineage_parity_admission_gate import (
+    AdmissionPolicyV1,
+    BoundedTorqueSummaryV1,
+    EngineFitSubmissionV1,
+    LineageAdmissionContractError,
+    LineageParityAdmissionReceiptV1,
+    evaluate_lineage_parity_admission,
+    verify_admission_receipt_sha256,
+)
+
+__all__ = ["admit_engine_fit_submission"]
+
+
+def admit_engine_fit_submission(
+    reference: EngineFitSubmissionV1,
+    candidate: EngineFitSubmissionV1,
+    torque_summary: BoundedTorqueSummaryV1,
+    expected_chain_tip_sha256: str,
+    expected_chain_index: int,
+    policy: AdmissionPolicyV1 | None = None,
+    quat_wxyz_slices: tuple[tuple[int, int], ...] = (),
+) -> LineageParityAdmissionReceiptV1:
+    """Run the parity gate and fail closed unless it admits the candidate.
+
+    Raises ``LineageAdmissionContractError`` carrying the gate's reason
+    codes when the receipt is not admitted or its seal does not verify.
+    """
+    receipt = evaluate_lineage_parity_admission(
+        reference,
+        candidate,
+        torque_summary,
+        expected_chain_tip_sha256,
+        expected_chain_index,
+        policy,
+        quat_wxyz_slices,
+    )
+    if not receipt.admitted or not verify_admission_receipt_sha256(receipt):
+        raise LineageAdmissionContractError(
+            "lineage parity admission rejected: " + ",".join(receipt.reason_codes),
+            receipt.reason_codes,
+        )
+    return receipt
