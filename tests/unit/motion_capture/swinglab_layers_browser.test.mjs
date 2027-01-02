@@ -305,7 +305,7 @@ test('local library compares uploads, reports failures and falls back offline', 
   assert.ok(await page.isChecked('#split'));
   await page.selectOption('#primarySwing','0');
   assert.equal(await page.inputValue('#referenceSwing'),'1');
-  assert.ok(await page.locator('#referenceSwing option[value="0"]').isDisabled());
+  assert.ok(await page.locator('#referenceSwing option[value="0"]').evaluate(o=>o.disabled));
   slots=[];
   await page.reload();
   await page.locator('#primarySwing').waitFor();
