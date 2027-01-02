@@ -69,3 +69,41 @@ The comparison golfer retains its native grip. Saved offsets contain no
 capture data. These controls change the visualization only. Recorded metrics
 remain unchanged. Visual review, physical calibration and finger contact
 remain unqualified.
+
+## Capture Fit and Signed Roll
+
+The integrated viewer adapts #18552. Divide reference hip–knee–ankle
+length by observed length and take the median across legs and samples.
+Scale about the ankle midpoint at 85 mm height in the stance frame.
+Invert that transform for display. Match available surface centroids to
+the same subset of body-local offsets, prefer paired styloids and calibrate
+an unnamed head sensor from the first shoulder midpoint and neck offset.
+On cold starts split shoulder yaw between pelvis and thorax, with thoracic
+seed capped at ±0.85 rad. A forward-facing seed can misplace both shoulders.
+
+Align the wrist bases to the cuffs before applying grip offsets. Penalize
+each wrist displacement from zero by its radians times the seed wrist-to-grip
+distance. Raise weld translation and rotation weights from 8 and 0.35 to
+40 and 4 for two final iterations. Above 2 mm separation allow six further
+iterations and four weld-only steps. Report unresolved gaps. Following
+#18551, native coordinates never serve as anatomical angle readouts.
+Coupled range, paired observations and wrist anatomy remain unverified.
+
+For ordered face points A, B, C use the unit cross product of B−A and C−A.
+Choose its sign once toward display +X at the first usable sample, assuming
+an address start. Keep that winding through the swing. A late start or
+reversed digitization can invalidate the assumption. For shaft direction u,
+normalize each projection v−u(u·v) of the model and target normals.
+Weight their vector difference by 0.45 m. This isolates axial error from
+loft. Unsigned cross products admitted reversed faces. Without a plane,
+roll is inferred. Address adjustment imposes no impact constraint.
+
+Target RMS pools squared 3D distances over available targets in model metres.
+Retarget wrist-to-tip direction to reference driver reach, preserving azimuth
+at the ground limit. Original landmark RMS compares unshifted model sites
+to the initial landmark set in capture metres, including the original tip.
+Both are computed and displayed in mm. The two scores are not interchangeable.
+A direct tip fit can reduce tip error at the expense of elbow alignment.
+Run the grip tests above and `node --test tests/unit/motion_capture/swinglab_fit.test.mjs`.
+Check stance round-trip, signed half-turn, weld separation and the original
+landmark score. Inspect random seeks and sequential fits separately.

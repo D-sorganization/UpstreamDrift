@@ -9,6 +9,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+from scipy.spatial.transform import Rotation
+
 from src.engines.physics_engines.mujoco.python.full_body_model import (
     NativeMujocoFullBodyModel,
 )
@@ -18,7 +21,28 @@ from src.shared.python.model_appearance.golfer_model_versions import (
 from src.shared.python.motion_matching.execution.golfer_reference_specs import (
     reference_spec,
 )
+from src.shared.python.motion_matching.execution.skinned_hand_wrists import (
+    align_wrist_zero_to_forearm_cuffs,
+)
 from src.shared.python.motion_matching.full_body_spec import canonical_sha256
+
+
+def _cuff_turns(spec: dict[str, Any]) -> dict[str, list[float]]:
+    """Post-joint rotations into the original skin and shaft attachment frames."""
+    aligned = align_wrist_zero_to_forearm_cuffs(spec)
+    turns = {}
+    for old, new in zip(spec["joints"], aligned["joints"], strict=True):
+        axes = old.get("primitives", [])
+        if not axes or axes[0]["coordinate"] not in {"LWInputX", "RWInputX"}:
+            continue
+        name = axes[0]["coordinate"]
+        before = np.asarray(old["child_to_follower"])[:3, :3]
+        after = np.asarray(new["child_to_follower"])[:3, :3]
+        q = Rotation.from_matrix(after.T @ before).as_quat()
+        turns[name] = np.roll(q, 1).tolist()
+    if set(turns) != {"LWInputX", "RWInputX"}:
+        raise ValueError("Expected two driver wrists")
+    return turns
 
 
 def _placement(node: Any) -> dict[str, list[float]]:
@@ -75,6 +99,13 @@ def export_tree(spec: dict[str, Any]) -> bytes:
         "bodies": bodies,
         "frames": frames,
     }
+    if "lumbar_flexion" in units:
+        doc["cuffTurns"] = _cuff_turns(spec)
+        doc["fitMarkers"] = {
+            name: marker
+            for name, marker in spec["marker_attachments"].items()
+            if marker["body"] in frames and marker["offset_m"] is not None
+        }
     return json.dumps(
         doc, sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode()

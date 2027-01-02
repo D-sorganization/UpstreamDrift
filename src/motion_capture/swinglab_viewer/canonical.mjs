@@ -5,13 +5,68 @@ function fitTracks(parsed){
   const names=new Set(frames.flatMap(Object.keys));
   return Array.from(names,key=>{
     const valid=Uint8Array.from(frames,f=>Number(Boolean(f[key])));
-    return {item:key,frames:frames.length,valid,
+    return {item:key,attachments:frames.map(f=>f.surfaceMarkers[key]),frames:frames.length,valid,
       status:valid.map(ok=>ok?FRAME_STATUS.TRACKED:FRAME_STATUS.DROPOUT),
       positions:Float32Array.from(frames.flatMap(f=>f[key]||[0,0,0]))};
   });
 }
 function fitTargets(points,i){
-  return Object.fromEntries(points.filter(t=>isPlaced(t,i)).map(t=>[t.item,trackPoint(t,i)]));
+  const placed=points.filter(t=>isPlaced(t,i));
+  const frame=Object.fromEntries(placed.map(t=>[t.item,trackPoint(t,i)]));
+  const surfaceMarkers=Object.fromEntries(placed.map(t=>[t.item,t.attachments?.[i]]));
+  return Object.defineProperty(frame,'surfaceMarkers',{value:surfaceMarkers});
+}
+
+// Fan the shared cut edges to each shoulder's moving centroid. Independent
+// buffers keep cap normals out of the original skin and the full-body draw.
+function shoulderCaps(arms,bodyFaces,side,mesh,figure){
+  const edges=new Map(),key=(a,b)=>Math.min(a,b)*side.length+Math.max(a,b);
+  function visit(indices,fn){
+    for(let i=0;i<indices.length;i+=3)
+      for(let j=0;j<3;j++)fn(indices[i+j],indices[i+(j+1)%3]);
+  }
+  if(!arms.length||!bodyFaces.length)return ()=>{};
+  visit(bodyFaces,(a,b)=>edges.set(key(a,b),true));
+  const rims=[[],[]];
+  visit(arms,(a,b)=>{
+    if(edges.has(key(a,b)))rims[(side[a]||side[b])>0?1:0].push([a,b]);
+  });
+  const pieces=rims.filter(r=>r.length).map(rim=>{
+    const adjacent=new Map();
+    for(const edge of rim)for(const id of edge){
+      if(!adjacent.has(id))adjacent.set(id,[]);
+      adjacent.get(id).push(edge[0]===id?edge[1]:edge[0]);
+    }
+    const g=new THREE.BufferGeometry();
+    const points=new THREE.Float32BufferAttribute(new Float32Array(9*rim.length),3);
+    g.setAttribute('position',points);
+    const cap=new THREE.Mesh(g,new THREE.MeshPhongMaterial({color:mesh.material.color.clone(),side:THREE.DoubleSide}));
+    cap.frustumCulled=false;
+    figure.add(cap);
+    return (part,pos)=>{
+      cap.visible=part!=='both';
+      if(!cap.visible)return;
+      const center=new V(),v=new V();
+      // Round the zig-zag seam only after skinning the isolated layer.
+      for(let pass=0;pass<3;pass++){
+        const smooth=[];
+        for(const [i,neighbors] of adjacent){
+          const p=new V().fromBufferAttribute(pos,i).multiplyScalar(neighbors.length);
+          for(const j of neighbors)p.add(v.fromBufferAttribute(pos,j));
+          smooth.push([i,p.divideScalar(2*neighbors.length)]);
+        }
+        for(const [i,p] of smooth)pos.setXYZ(i,p.x,p.y,p.z);
+      }
+      for(const [a,b] of rim)center.add(v.fromBufferAttribute(pos,a)).add(v.fromBufferAttribute(pos,b));
+      center.divideScalar(2*rim.length);
+      rim.forEach(([a,b],i)=>{
+        points.copyAt(3*i,pos,b);points.copyAt(3*i+1,pos,a);
+        points.setXYZ(3*i+2,center.x,center.y,center.z);
+      });
+      points.needsUpdate=true;g.computeVertexNormals();
+    };
+  });
+  return (part,pos)=>pieces.forEach(update=>update(part,pos));
 }
 
 function createStudio(THREE,tracks,bounds,floor,reference=false){
@@ -20,11 +75,8 @@ function createStudio(THREE,tracks,bounds,floor,reference=false){
   object.add(figure);
   const source=tracks[0].targets;
   let basis;
-  for(let i=0;i<tracks[0].frames;i++){
-    const f=fitTargets(source,i);
-    if(!f.talus_l||!f.talus_r||!f.Hip)continue;
-    try {basis=normalizer([f]);break;} catch { /* Try the next stance. */ }
-  }
+  try {basis=normalizer(Array.from({length:tracks[0].frames},(_,i)=>fitTargets(source,i)));}
+  catch { /* Markers only without a usable stance. */ }
   if(basis)figure.applyMatrix4(basis.toDisplay);
   const hasClub=source.some(t=>['Clubhead','Grip'].includes(t.item));
   const cache=new Map();
@@ -50,6 +102,7 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
   const accessory=/_shaft|_grip|_10_head|_hand|_cuff/.test(name);
   const arms=[],bodyFaces=[];
   for(const face of faces)(accessory||face.filter(i=>side[i]).length>=2?arms:bodyFaces).push(...face);
+  const caps=shoulderCaps(arms,bodyFaces,side,mesh,figure);
   g.setIndex([...bodyFaces,...arms]);
   const original=mesh.material.color.clone();
   const colors=new THREE.Float32BufferAttribute(new Float32Array(verts.length*3),3);
@@ -80,7 +133,7 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
         pos.array[3*id]+=v.x;pos.array[3*id+1]+=v.y;pos.array[3*id+2]+=v.z;
       });
     }
-    pos.needsUpdate=true;g.computeVertexNormals();
+    caps(part,pos);pos.needsUpdate=true;g.computeVertexNormals();
   };
 });
   const paint=mode=>painters.forEach(fn=>fn(mode));
@@ -91,7 +144,7 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
   function solve(points,i,settings){
     if(cachedSettings!==settings){cache.clear();cachedSettings=settings;}
     const frame=fitTargets(points,i);
-    const key=points===source?i:JSON.stringify(frame);
+    const key=points===source?i:JSON.stringify([frame,frame.surfaceMarkers]);
     let fit=cache.get(key);
     if(!fit){
       const prior=typeof key==='number'&&cache.get(i-1);
@@ -101,7 +154,9 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
     }
     return {fit,world:gripRig.evaluate(fit.pose,settings)};
   }
-  return {object,figure,
+  const home=basis && {distance:3.7/basis.normalize.scale,
+    target:new V(.2,0,.96).applyMatrix4(basis.toDisplay).toArray()};
+  return {object,figure,home,
     faceAt(i,settings=gripSettings){
       if(!basis||!hasClub||!Number.isInteger(i))return null;
       const {world}=solve(source,i,settings);
@@ -121,7 +176,10 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
       }
       const settings=reference||!hasClub?nativeGrip:gripSettings;
       const {fit,world}=solve(tracks[0].targets,i,settings);
-      draw.forEach(fn=>fn(world,fit.club,layered?$('isolate').value:'both',settings));
+      const part=layered?$('isolate').value:'both';
+      this.armBounds=part==='arms'?new THREE.Box3().setFromPoints(
+        ['LS','RS','LE','RE','LW','RW','Grip'].map(k=>vec(world.frames[k].slice(12,15)).applyMatrix4(basis.toDisplay))):null;
+      draw.forEach(fn=>fn(world,fit.club,part,settings));
       return '55 DOF · '+fit.label;
     },
     layers(distal){layered=Boolean(distal);},

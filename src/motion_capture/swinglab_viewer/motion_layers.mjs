@@ -207,7 +207,8 @@ export function recomposeLayers(source, gate, frames) {
         else bridges.push({start:i-1,end:i});
       }
     }
-    return {item:track.item, frames:n, positions, valid, status, segments, bridges, gaps:gapsOf(status),
+    const attachments=track.attachments && transforms.map(move=>track.attachments[Math.round(distal?move.d:move.p)]);
+    return {item:track.item, ...(attachments?{attachments}:{}), frames:n, positions, valid, status, segments, bridges, gaps:gapsOf(status),
       ...(track.club ? {club:track.club.map(t=>compose(t))} : {}),
       ...(track.targets ? {targets:track.targets.map(t=>compose(t,true))} : {})};
   }

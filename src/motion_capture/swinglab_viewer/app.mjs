@@ -141,8 +141,16 @@ function render() {
   });
   camera.aspect = Math.max(1, views[0].w) / Math.max(1, views[0].h); camera.updateProjectionMatrix();
   // Frame each viewport after layout changes without resetting the user's orbit or zoom.
-  const { yaw, pitch, target } = orbit;
-  const distance = orbit.distance * Math.min(1.8, Math.max(1, 1 / camera.aspect));
+  const { yaw, pitch } = orbit;
+  const arms = swing?.studio?.armBounds;
+  const target = arms ? arms.getCenter(new THREE.Vector3()) : orbit.target;
+  const widthFactor = split ? 1 : .58;
+  let distance = orbit.distance * Math.min(1.8, Math.max(1, widthFactor / camera.aspect));
+  if (arms) {
+    const size = arms.getSize(new THREE.Vector3());
+    const span = Math.max(size.z, Math.hypot(size.x,size.y)/camera.aspect, .55);
+    distance = (span + .33) * 1.65 * orbit.distance / swing.studio.home.distance;
+  }
   const flat = distance * Math.cos(pitch);
   camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
   camera.lookAt(target);
@@ -436,7 +444,7 @@ function fitStage() {
     const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : Math.max(...[...$('views').querySelectorAll('details')].map(el=>box(el).right))+8];
     inset = sides.map((px) => `${Math.ceil(px)}px`).join(' ');
   }
-  if (mixer.active && document.body.classList.contains('compact')) inset='0 0 '+Math.ceil(end)+'px';
+  if (!swing?.replay && document.body.classList.contains('compact')) inset='0 0 '+Math.ceil(end)+'px';
   $('stage').style.inset = inset;
 }
 
@@ -624,8 +632,10 @@ function resetCaptureExport() {
 /** Point the camera at a named preset. */
 function aim(name) {
   const { target, ...angles } = cameraPreset(name, swing.view);
-  Object.assign(orbit, angles);
-  orbit.target.fromArray(target); render();
+  const home = name==='Home' && swing.studio.home;
+  if (home) Object.assign(angles,{distance:home.distance,pitch:.07});
+  orbit.target.fromArray(home ? home.target : target);
+  Object.assign(orbit, angles); render();
 }
 
 const button = (label, action) => { const element = document.createElement('button'); element.textContent = label; element.onclick = action; return element; };
@@ -1094,7 +1104,7 @@ $('reportExport').onclick = () => {
 
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
-if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
+$('drawer').open = false; setCompact(true);
 let libraryUpload,libraryReference;
 const mixer = setupMixer();
 const layerControls = setupLayerControls();

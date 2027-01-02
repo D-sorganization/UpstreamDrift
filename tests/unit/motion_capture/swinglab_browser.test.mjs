@@ -46,6 +46,7 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
     const problems = [];
     page.on('pageerror', (error) => problems.push(String(error)));
     await page.goto(pathToFileURL(html).href);
+    await page.locator('#toggle').click();
     await page.locator('#metrics summary').click();
     const shots = {};
     for (const mode of ['studio-dark', 'studio-light', 'parkland']) {
@@ -187,6 +188,7 @@ test('parkland ground never hides a measured club below the lowest body sensor (
   try {
     const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
     await page.goto(pathToFileURL(html).href);
+    await page.locator('#toggle').click();
     // The demo starts with the club head below the feet; each mode has its own marker color.
     const dark = await lowestPixel(page, [0xe6, 0xee, 0xf0]);
     await page.locator('#backdrop').selectOption('parkland');
@@ -206,6 +208,7 @@ test('no floor hides an estimated club path below the lowest body sensor (#17963
     await page.goto(pathToFileURL(html).href);
     await page.locator('#file').setInputFiles({ name: 'gap.rw3', mimeType: 'text/plain', buffer: Buffer.from(lines.join('\n')) });
     await page.waitForFunction(() => document.getElementById('summary').textContent.startsWith('Local file'), null, { timeout: 2000 });
+    if (await page.locator('#toggle').textContent() === 'Controls') await page.locator('#toggle').click();
     await page.locator('#frame').evaluate((input) => { input.value = 60; input.dispatchEvent(new Event('input')); });
     // Transparent objects are painted by distance, so the floor can come first only from some directions.
     await page.getByRole('button', { name: 'DTL' }).click();
@@ -256,6 +259,7 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     page.on('console', (message) => message.type() === 'error' && problems.push(message.text()));
     page.on('request', (request) => request.url() !== pathToFileURL(html).href && problems.push(request.url()));
     await page.goto(pathToFileURL(html).href);
+    await page.locator('#toggle').click();
     const frame = page.locator('#frame'), status = page.locator('#status');
     await page.getByLabel("Tint left and right").check({ timeout: 2500 });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -392,6 +396,7 @@ test('offline comparison keeps labels readable and treats metric names as text',
   try {
     const page = await browser.newPage({ offline: true });
     await page.goto(pathToFileURL(html).href);
+    await page.locator('#toggle').click();
     assert.equal(await page.locator('#profile').count(), 1);
     const metric = '<img src=x>', curve = { count: Array(91).fill(2), mean: Array(91).fill(1), sd: Array(91).fill(2), noise: 0 };
     const profile = { trials: 2, metrics: { [metric]: curve }, hotspots: [{ metric, pin: 1, sd: 2, range: 3, cv: null }] };

@@ -24,3 +24,8 @@ test('startup waits for GPU completion and keeps the first frame available',()=>
   assert.ok(app.includes('preserveDrawingBuffer: true'));
   assert.ok(app.indexOf('gl.readPixels(')>app.indexOf('setupLibrary();'));
 });
+test('the workspace opens compact and reframes isolated arms',()=>{
+  assert.ok(read('library.mjs').includes('setCompact(true)'));
+  assert.ok(read('app.mjs').includes('studio?.armBounds'));
+  assert.ok(read('canonical.mjs').includes('shoulderCaps'));
+});

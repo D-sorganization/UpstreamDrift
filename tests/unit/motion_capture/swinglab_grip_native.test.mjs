@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
-import {createGripRig,defaultGrip,validateGrip} from '../../../src/motion_capture/swinglab_viewer/grip.mjs';
+import {createGripRig,defaultGrip,validateGrip,planeDirection} from '../../../src/motion_capture/swinglab_viewer/grip.mjs';
 const gripSource=name=>readFileSync(new URL('../../../src/motion_capture/swinglab_viewer/'+name,import.meta.url),'utf8');
 
 test('native wrists and forearms re-solve within bounds and reset deterministically',async t=>{
@@ -27,11 +27,18 @@ test('native wrists and forearms re-solve within bounds and reset deterministica
   const ctx={};
   runInNewContext(readFileSync(new URL('../../../src/apps/putting_studio/vendor/three.min.js',import.meta.url),'utf8'),ctx);
   const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
-  const model=await new AsyncFunction('assets','THREE','createGripRig','defaultGrip','validateGrip','mean',
-    gripSource('kinematics.mjs').replaceAll('export ','')+gripSource('fit.mjs')+';return {fitGripFrame,gripRig,seed,limits};'
-  )(assets,ctx.THREE,createGripRig,defaultGrip,validateGrip,(a,b)=>a.map((v,i)=>(v+b[i])/2));
+  const model=await new AsyncFunction('assets','THREE','createGripRig','defaultGrip','validateGrip','planeDirection','mean',
+    gripSource('kinematics.mjs').replaceAll('export ','')+gripSource('fit.mjs')+';return {fitGripFrame,gripRig,seed,limits,normalizer};'
+  )(assets,ctx.THREE,createGripRig,defaultGrip,validateGrip,planeDirection,(a,b)=>a.map((v,i)=>(v+b[i])/2));
   const marker={Hip:[0,0,.86],Head:[.26,0,1.5],LW:[.43,.045,.87],RW:[.46,-.04,.82],
     tibia_l:[.16,.19,.47],tibia_r:[.16,-.19,.47],talus_l:[.07,.24,.09],talus_r:[.07,-.24,.09],Clubhead:[1.12,0,.06]};
+  const stance={...marker,cornerA:[0,0,0],cornerB:[0,0,1],cornerC:[0,1,0]};
+  const {normalize,toDisplay}=model.normalizer([stance]);
+  assert.equal(normalize.sign,-1);
+  assert.ok(new ctx.THREE.Vector3(...normalize(marker.LW)).applyMatrix4(toDisplay)
+    .distanceTo(new ctx.THREE.Vector3(...marker.LW))<1e-9);
+  const aligned=model.fitGripFrame(stance,normalize,model.seed,24,true,defaultGrip());
+  assert.ok(aligned.gapM<.002);
   const copy=JSON.stringify(marker), neutral=model.fitGripFrame(marker,p=>p,model.seed,40,true,defaultGrip());
   const settings={...defaultGrip(),lead:15,trail:-15,club:20};
   const changed=model.fitGripFrame(marker,p=>p,model.seed,40,true,settings);

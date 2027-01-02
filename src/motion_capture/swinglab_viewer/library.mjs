@@ -65,7 +65,7 @@ function setupLibrary() {
     load(item.parsed,item.label);
     main.value = String(index);
     swing.pins = item.pins;
-    setCompact(innerWidth<=720); mixer.enter(); compare(); refreshGrip(); aim($('mixCamera').value);
+    setCompact(true); mixer.enter(); compare(); refreshGrip(); aim($('mixCamera').value);
   }
 
   main.onchange = ()=>select(Number(main.value));
@@ -110,7 +110,7 @@ function setupLibrary() {
   };
   $('mix').onclick = ()=>{
     if(mixer.active)return mixer.leave();
-    setCompact(innerWidth<=720);
+    setCompact(true);
     const index = include(swing.parsed);
     entries[index].pins = swing.pins;
     main.value = String(index);
