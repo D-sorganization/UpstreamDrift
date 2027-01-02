@@ -25,10 +25,13 @@ from abc import ABC, abstractmethod  # noqa: E402
 from dataclasses import dataclass, field  # noqa: E402
 from enum import Enum  # noqa: E402
 from pathlib import Path  # noqa: E402
-from typing import Any  # noqa: E402
+from typing import Any, cast  # noqa: E402
 
 from src.shared.python.humanoid_character_builder.core.body_parameters import (
     BodyParameters,  # noqa: E402
+)
+from src.shared.python.humanoid_character_builder.generators._primitive_generator import (
+    PrimitiveMeshGenerator as _PrimitiveMeshGenerator,  # noqa: E402
 )
 
 logger = logging.getLogger(__name__)
@@ -189,8 +192,11 @@ class PrimitiveMeshGenerator(MeshGeneratorInterface):
         model_folder = self._find_model_path()
         if not model_folder:
             logger.warning("SMPL-X model not found, falling back to primitives")
-            primitive_gen = PrimitiveMeshGenerator()
-            return primitive_gen.generate(params, output_dir, **kwargs)
+            primitive_gen = _PrimitiveMeshGenerator()
+            return cast(
+                GeneratedMeshResult,
+                primitive_gen.generate(params, output_dir, **kwargs),
+            )
 
         try:
             # Determine gender
@@ -236,8 +242,11 @@ class PrimitiveMeshGenerator(MeshGeneratorInterface):
         except (ValueError, ZeroDivisionError, OverflowError, TypeError) as e:
             logger.error(f"SMPL-X generation failed: {e}")
             # Fallback to primitive generator
-            primitive_gen = PrimitiveMeshGenerator()
-            return primitive_gen.generate(params, output_dir, **kwargs)
+            primitive_gen = _PrimitiveMeshGenerator()
+            return cast(
+                GeneratedMeshResult,
+                primitive_gen.generate(params, output_dir, **kwargs),
+            )
 
     def _find_model_path(self) -> Path | None:
         """Find SMPL-X model files."""
@@ -305,13 +314,13 @@ class PrimitiveMeshGenerator(MeshGeneratorInterface):
         0: "pelvis",
         1: "left_thigh",
         2: "right_thigh",
-        3: "torso",
+        3: "lumbar",
         4: "left_shin",
         5: "right_shin",
-        6: "torso",
+        6: "thorax",
         7: "left_foot",
         8: "right_foot",
-        9: "torso",
+        9: "thorax",
         10: "left_foot",
         11: "right_foot",
         12: "neck",
@@ -455,7 +464,8 @@ class PrimitiveMeshGenerator(MeshGeneratorInterface):
             "left_thigh": (0.25, 0.47),
             "right_thigh": (0.25, 0.47),
             "pelvis": (0.47, 0.55),
-            "torso": (0.55, 0.80),
+            "lumbar": (0.55, 0.66),
+            "thorax": (0.66, 0.80),
             "neck": (0.80, 0.85),
             "head": (0.85, 1.0),
             "left_upper_arm": (0.70, 0.80),
