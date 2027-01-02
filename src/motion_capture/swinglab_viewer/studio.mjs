@@ -125,6 +125,15 @@ export function createStudio(THREE, tracks, bounds, floor) {
       fill.intensity = lighting.hemisphereIntensity;
       ground.visible = !fairway.visible;
     },
+    layers(distal) {
+      for (const mesh of object.children) {
+        if (!mesh.isMesh || mesh === ground || mesh.name === 'Head') continue;
+        const item = mesh.name.split('-').at(-1);
+        const color = distal ? (distal.has(item) ? 0xffb358 : 0x53dac8) : (item === 'UprBody' ? TORSO : BODY);
+        mesh.material.color.setHex(color);
+        mesh.material.emissive.setHex(distal ? color : 0).multiplyScalar(0.13);
+      }
+    },
     tint(enabled) {
       for (const { limb, joint, side } of sides) {
         const color = enabled ? SIDE[side] : BODY;

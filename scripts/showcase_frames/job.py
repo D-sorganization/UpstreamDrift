@@ -133,7 +133,10 @@ def render(
     """
     if missing := job.missing_inputs():
         raise FileNotFoundError(f"missing: {', '.join(str(p) for p in missing)}")
+    from scripts.showcase_frames.quality import admit_timeline
+
     frames = job.expected_frames()
+    admit_timeline(job.work, job.key)
     prepared = _prepare(job)
     env = {**os.environ, "SHOWCASE_WORK": str(prepared.work.resolve())}
     code = run(prepared.command(), env=env, check=False).returncode

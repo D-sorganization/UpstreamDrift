@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from src.tools.native_viewer_export.render_provenance import BuildRecorder, ModelBuild
 from src.shared.python.force_overlay.renderers.meshcat_glyphs import (
     MeshcatGlyphRenderer,
     MeshcatPythonSink,
@@ -62,7 +63,7 @@ def _primitive(coal: Any, item: VisualItem) -> Any:
     return coal.Box(*item.size)
 
 
-class PinocchioMeshcatBackend:
+class PinocchioMeshcatBackend(BuildRecorder):
     """Pinocchio ``MeshcatVisualizer`` captured with headless Chromium."""
 
     engine = "pinocchio"
@@ -77,6 +78,7 @@ class PinocchioMeshcatBackend:
         self._appearance = scene_appearance(self._plain, settings.appearance)
 
     def unavailable_reason(self) -> str | None:
+        """Why this backend cannot run here, or ``None`` when it can."""
         for module in ("pinocchio", "meshcat", "coal"):
             if find_spec(module) is None:
                 return f"{module} is not installed"
@@ -94,6 +96,14 @@ class PinocchioMeshcatBackend:
 
         spec = json.loads(swing.bundle.spec_bytes)
         adapter = FullBodyPinocchioModel(spec)
+        self.record(
+            ModelBuild(
+                self.engine,
+                pin.__version__,
+                swing.bundle.spec_sha256,
+                {"builder": "FullBodyPinocchioModel", "plain": self._plain},
+            )
+        )
         geometry = pin.GeometryModel()
         self._mesh_dir = tempfile.TemporaryDirectory(prefix="ud_visuals_")
         scene = build_scene_visuals(spec, Path(self._mesh_dir.name), self._appearance)
@@ -134,6 +144,7 @@ class PinocchioMeshcatBackend:
         indices: Sequence[int],
         overlay: OverlayFeed | None,
     ) -> Iterator[dict[str, Image8]]:
+        """Yield one image per view for each requested swing sample index."""
         self._apply_settings(settings)
         adapter, viz, _, scene = self._build(swing)
         names = swing.bundle.coordinate_order

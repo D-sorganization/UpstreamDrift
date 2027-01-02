@@ -112,5 +112,47 @@ and lead shoulder Y rotation t rad for four samples 0.125 s apart. The grip
 is open. Shoulder, wrist and clubhead RMS distances to the plane are 58.44,
 58.44 and 0 mm respectively. The test checks the projected acceleration of
 −2 m/s² and a separate rotating hub. This supplies no evidence of accuracy
-on a golfer, speed, tracking or forward replay. Matched dynamics and
-benchmark comparisons remain separate work packages.
+on a golfer, speed, tracking or forward replay. The matched two-link
+algebra check below is a separate slice; the reduction-error report and
+benchmark comparisons also remain separate work packages.
+
+## Matched Two-Link Fixture
+
+**Inertia unqualified.** WP3a of #18196 adds `matched.py` beside the
+reduction. `MatchedModel(parameters)` compiles a MuJoCo chain with the same
+links as `DoublePendulumDynamics`: world x right, y up, +Z hinges and
+projected gravity along −y. Two slides and a rotation carry the prescribed
+hub. The shoulder and wrist are relative hinges with viscous damping, and
+both link centres of mass lie on local −y. Only the central Z inertia
+enters planar motion. The hub carrier's unit mass and inertia affect the
+reaction rows alone.
+
+At each evaluation the complete position and velocity are set, and
+acceleration (p″x, p″y, β″, 0, 0) is supplied to MuJoCo inverse dynamics.
+Its last two hinge efforts `b` include every hub, gravity, velocity and
+damping load. The free 2 × 2 block solves `Mqq q″ = τ − b` from MuJoCo's
+dense inertia, with the engine's 1e-12 singularity threshold. Nothing is
+integrated or tracked through a penalty servo. MuJoCo is an optional extra,
+imported only when the fixture is built.
+
+`test_m1_matched.py` compares the [equations above](#equations-and-integration)
+with this fixture for the default parameters and for a WP2 export of the
+synthetic driver bundle. Four states and four hub conditions (stationary,
+uniform translation, rotation without translational acceleration, combined)
+give 32 comparisons, and the four reduced hub samples add four more, all at
+torques (5.3, −1.2) N m. For each joint require
+|Δa| ≤ 10⁻¹⁰ rad/s² + 10⁻⁸ |a MuJoCo|. With MuJoCo 3.3.4 the largest
+absolute difference over the 36 comparisons was 2.49 × 10⁻¹⁴ rad/s².
+Changing the upper-arm mass by 1 kg or flipping the sign of the hub
+translational acceleration moved the two models apart by 0.86 and
+9.37 rad/s² respectively on the combined sample, so the check is not
+vacuous. Contract tests reject non-planar states, non-finite torques and
+invalid parameters. The module is skipped when MuJoCo is absent.
+
+This checks algebra only. It does not validate the reduced model against a
+golfer and makes no speed claim. The reduction-error report (WP3b) and the
+benchmark (WP4) remain separate slices.
+
+```sh
+python3 -m pytest tests/engines/pendulum_models/python/double_pendulum_model/test_m1_matched.py
+```

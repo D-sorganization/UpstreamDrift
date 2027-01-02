@@ -38,6 +38,7 @@ logger = logging.getLogger("allocate_swing_torques")
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the argument parser for the torque allocator CLI."""
     parser = argparse.ArgumentParser(
         description="Allocate dynamic actuator torques and contact forces across physics engines."
     )
@@ -88,7 +89,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def load_candidate_npz(path: Path) -> dict[str, np.ndarray]:
+    """Load a candidate archive without ever unpickling its contents.
+
+    Every member is materialised with ``allow_pickle=False``; an archive
+    holding a Python object array is refused with a clear ``ValueError``
+    instead of executing arbitrary code on load (#14756).
+    """
+    try:
+        with np.load(path, allow_pickle=False) as data:
+            return {key: np.asarray(data[key]) for key in data.files}
+    except ValueError as exc:
+        raise ValueError(
+            f"Refusing candidate archive {path}: it cannot be read with "
+            "allow_pickle=False (object arrays would execute arbitrary "
+            f"code on load): {exc}"
+        ) from exc
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run the torque allocator CLI and return its exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -98,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     logger.info("Loading candidate trajectory from %s...", candidate_path)
-    data = np.load(candidate_path, allow_pickle=True)
+    data = load_candidate_npz(candidate_path)
     time_s = np.asarray(data["time_s"], dtype=np.float64)
     q = np.asarray(data["q"], dtype=np.float64)
     v = np.asarray(data["v"], dtype=np.float64)

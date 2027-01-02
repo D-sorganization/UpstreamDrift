@@ -49,13 +49,22 @@ def _resolve_neural_proposal(
         _prepare,
     )
     from src.shared.python.motion_matching.proposal_initializer import (
-        StubProposalInitializer,
+        ProposalUnavailableError,
         validate_proposal,
     )
     from src.tools.motion_matching.neural_cli import NeuralRunRejectedError
 
-    initializer = proposal_initializer or StubProposalInitializer()
-    prop_delta, source_id, prop_sha = initializer.propose(package)
+    try:
+        prop_delta, source_id, prop_sha = proposal_initializer.propose(package)
+    except ProposalUnavailableError as exc:
+        if not allow_fallback:
+            raise NeuralRunRejectedError(f"rejected neural proposal: {exc}") from exc
+        return None, {
+            "source": exc.source_id,
+            "sha256": exc.sha256,
+            "accepted": False,
+            "fallback_reason": str(exc),
+        }
     problem = _prepare(package, settings)
     is_valid, reason = validate_proposal(prop_delta, problem.delta_shape)
     if is_valid:
@@ -92,22 +101,30 @@ def run_trajectory_optimiser(
     'mjx-knots' exports the run's MJX package (the run's receipt.json must
     already be written), optimises the knot corrections, writes
     mjx_optimised_reference.npz and mjx_optimisation_receipt.json, and
-    returns a summary dict. In 'preview' neural mode, starts from an
-    injected proposal or falls back to classical start (unless fallback disabled).
+    returns a summary dict. In 'preview' neural mode, starts from the named
+    proposal source (``proposal_initializer``); preview without one is refused.
+    A source that declines (for example the OOD guard) falls back to the
+    classical start unless fallback is disabled.
 
+    Raises NeuralRunRejectedError when preview mode has no proposal source.
     Raises DependencyUnavailableError if jax or mujoco.mjx is not installed.
     """
     backend = validate_trajectory_optimiser(name)
     if backend == "none":
         return None
+    if neural_mode == "preview" and proposal_initializer is None:
+        from src.tools.motion_matching.neural_cli import NeuralRunRejectedError
+
+        raise NeuralRunRejectedError(
+            "preview mode requires a named proposal source: pass "
+            "--neural-checkpoint or an injected proposal initializer"
+        )
     for module in ("jax", "mujoco.mjx"):
         try:
             importlib.import_module(module)
         except ImportError as err:
             raise DependencyUnavailableError(
-                f"trajectory optimiser 'mjx-knots' needs {module}, which is not "
-                f"importable ({err}); install the mjx extra or pass "
-                "'--trajectory-optimiser none'."
+                f"trajectory optimiser 'mjx-knots' needs {module}, which is not importable ({err}); install the mjx extra or pass '--trajectory-optimiser none'."
             ) from err
 
     from src.engines.physics_engines.mujoco.python.motion_matching.mjx_knot_optimiser import (

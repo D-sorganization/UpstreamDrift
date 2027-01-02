@@ -8,6 +8,7 @@ publishes it and headless Chromium captures each requested view.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
+from importlib.metadata import version
 from importlib.util import find_spec
 import json
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from src.tools.native_viewer_export.render_provenance import BuildRecorder, ModelBuild
 from src.engines.physics_engines.drake.python.src.drake_meshed_golfer import (
     register_scene_visuals,
 )
@@ -54,7 +56,7 @@ from src.tools.native_viewer_export.core import (
 )
 
 
-class DrakeMeshcatBackend:
+class DrakeMeshcatBackend(BuildRecorder):
     """Drake's MeshCat viewer, captured with headless Chromium."""
 
     engine = "drake"
@@ -69,6 +71,7 @@ class DrakeMeshcatBackend:
         self._appearance = scene_appearance(self._plain, settings.appearance)
 
     def unavailable_reason(self) -> str | None:
+        """Why this backend cannot run here, or ``None`` when it can."""
         if find_spec("pydrake") is None:
             return "pydrake is not installed"
         return playwright_unavailable_reason()
@@ -118,6 +121,18 @@ class DrakeMeshcatBackend:
             np.array(scene.floor_rgba),
         )
         plant.Finalize()
+        self.record(
+            ModelBuild(
+                self.engine,
+                version("drake"),
+                swing.bundle.spec_sha256,
+                {
+                    "builder": "export_full_body_urdf",
+                    "time_step_s": 0.0,
+                    "plain": self._plain,
+                },
+            )
+        )
         meshcat = Meshcat()
         MeshcatVisualizer.AddToBuilder(
             builder,
@@ -153,6 +168,7 @@ class DrakeMeshcatBackend:
         indices: Sequence[int],
         overlay: OverlayFeed | None,
     ) -> Iterator[dict[str, Image8]]:
+        """Yield one image per view for each requested swing sample index."""
         from src.engines.physics_engines.drake.python.src.drake_meshcat_sink import (
             DrakeMeshcatSink,
         )

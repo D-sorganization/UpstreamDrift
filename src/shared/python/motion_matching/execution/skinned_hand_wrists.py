@@ -314,3 +314,49 @@ def apply_skinned_hand_wrists(document: Mapping[str, Any]) -> dict[str, Any]:
         + f"; skinned hand wrist joints revision {version} (#15253)"
     )
     return out
+
+
+def refit_cuff_trajectory(
+    document: Mapping[str, Any], coordinates: Array
+) -> tuple[dict[str, Any], Array]:
+    """Zero both wrists on hand anatomy and re-solve them in spec order.
+
+    Pass the original scalar position trajectory (radians, metres). Returns
+    the revised document and positions together. Rebuild the model and
+    regenerate derivatives and dynamics before any physical use. The zero is
+    :func:`hand_anatomy_zero.zero_wrists_on_hand_anatomy`, read from the
+    drawn hands, with no measured landmark or finger-contact guarantee. No
+    range limit is applied. Inputs are not mutated; singular poses raise
+    ``ValueError``.
+    """
+    # Imported here: hand_anatomy_zero imports from this module.
+    from src.shared.python.motion_matching.execution import hand_anatomy_zero
+
+    from src.shared.python.motion_matching.grip_fit import refit_wrist_zero
+
+    names = list(document["coordinate_order"])
+    q = np.asarray(coordinates)
+    if (
+        q.ndim != 2
+        or not len(q)
+        or q.shape[1] != len(names)
+        or len(set(names)) != len(names)
+        or q.dtype.kind not in "iuf"
+        or not np.isfinite(q).all()
+    ):
+        raise ValueError("expected finite frames in unique spec coordinate order")
+    fit = q.astype(float, copy=True)
+    aligned = hand_anatomy_zero.zero_wrists_on_hand_anatomy(document)
+    old, new = _wrist_joints(document), _wrist_joints(aligned)
+    hand = subject_handedness(document)
+    for role, side in (("lead", lead_side(hand)), ("trail", trail_side(hand))):
+        columns = [
+            names.index(side + suffix) for suffix in ("FInput", "WInputX", "WInputY")
+        ]
+        fit[:, columns] = refit_wrist_zero(
+            fit[:, columns],
+            _matrix(old[role]["parent_to_base"])[:3, :3],
+            _matrix(old[role]["child_to_follower"])[:3, :3],
+            _matrix(new[role]["child_to_follower"])[:3, :3],
+        )
+    return aligned, fit

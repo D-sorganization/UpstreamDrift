@@ -38,6 +38,7 @@ from src.shared.python.motion_matching.impact_force import (
     step_through_impact,
 )
 from src.shared.python.motion_matching.polynomial_torque import (
+    POLY_DEGREE,
     evaluate_polynomial_torque,
 )
 from src.shared.python.motion_matching.tour_capture_contract import TourCapture
@@ -253,6 +254,37 @@ def evaluate_polynomial_torques(
         else:
             torques[name] = float(raw_torques[i])
     return torques
+
+
+def fit_polynomial_torque_coefficients(
+    grid: Array,
+    torques: Array,
+    degree: int = POLY_DEGREE,
+) -> Array:
+    """Fit torque rows onto the polynomial basis at ``grid`` points (#18051).
+
+    Preconditions: ``grid`` is a finite 1-D array, ``torques`` is a finite
+    2-D array with one row per grid point, and at least ``degree + 1``
+    samples are supplied. Returns coefficients with shape
+    ``(n_torque_rows, degree + 1)``, lowest-power-first, matching
+    :func:`evaluate_polynomial_torque` when ``degree == POLY_DEGREE``.
+    """
+    grid_arr = np.asarray(grid, dtype=np.float64)
+    torques_arr = np.asarray(torques, dtype=np.float64)
+    if grid_arr.ndim != 1 or not np.all(np.isfinite(grid_arr)):
+        raise ValueError("grid must be a finite 1-D array")
+    if torques_arr.ndim != 2 or not np.all(np.isfinite(torques_arr)):
+        raise ValueError("torques must be a finite 2-D array")
+    if torques_arr.shape[0] != grid_arr.size:
+        raise ValueError(
+            f"torques rows ({torques_arr.shape[0]}) must match grid size ({grid_arr.size})"
+        )
+    if degree < 0 or grid_arr.size < degree + 1:
+        raise ValueError(
+            f"degree {degree} needs at least {degree + 1} samples, got {grid_arr.size}"
+        )
+    fitted = np.polynomial.polynomial.polyfit(grid_arr, torques_arr, degree)
+    return np.asarray(fitted.T, dtype=np.float64)
 
 
 def _compute_frame_markers(

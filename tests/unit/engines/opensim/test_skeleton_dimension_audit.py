@@ -80,23 +80,44 @@ def test_audit_valid_golf_humanoid_scaled_model() -> None:
     )
 
 
-def test_audit_fails_closed_on_malformed_xml_and_missing_file(tmp_path: Path) -> None:
-    """Malformed anthro_driver.osim, broken XML, and missing paths fail closed."""
+def test_audit_parses_scoped_generated_model_and_fails_closed_on_bad_xml(
+    tmp_path: Path,
+) -> None:
+    """Scoped-tag anthro model audits; broken XML, DTD and missing files fail closed."""
     rb = sda.audit_osim_skeleton_dimensions(_ANTHRO)
-    assert (
-        not rb.passed
-        and rb.body_count == 0
-        and isinstance(rb.diagnostic, sda.OsimXmlDiagnostic)
-    )
-    assert (rb.diagnostic.line, rb.diagnostic.column) == (
-        1,
-        69332,
-    ) and "xml_parse_error" in rb.violations
+    assert rb.passed and rb.diagnostic is None and not rb.violations
+    assert rb.body_count == 24 and rb.muscle_count == 0
     broken = tmp_path / "broken.osim"
     broken.write_text("<OpenSimDocument>\n  <Model>\n    <BodySet\n", encoding="utf-8")
     syn = sda.audit_osim_skeleton_dimensions(broken)
-    assert not syn.passed and isinstance(syn.diagnostic, sda.OsimXmlDiagnostic)
+    assert (
+        not syn.passed
+        and isinstance(syn.diagnostic, sda.OsimXmlDiagnostic)
+        and "xml_parse_error" in syn.violations
+    )
     assert syn.diagnostic.line and syn.diagnostic.line >= 3 and syn.diagnostic.column
+    scoped_broken = tmp_path / "scoped_broken.osim"
+    scoped_broken.write_text(
+        "<OpenSimDocument><Model><HuntCrossleyForce::ContactParametersSet/></Model>",
+        encoding="utf-8",
+    )
+    sc = sda.audit_osim_skeleton_dimensions(scoped_broken)
+    assert (
+        not sc.passed
+        and isinstance(sc.diagnostic, sda.OsimXmlDiagnostic)
+        and "xml_parse_error" in sc.violations
+    )
+    dtd = tmp_path / "dtd.osim"
+    dtd.write_text(
+        '<?xml version="1.0"?><!DOCTYPE OpenSimDocument><OpenSimDocument/>',
+        encoding="utf-8",
+    )
+    bad_dtd = sda.audit_osim_skeleton_dimensions(dtd)
+    assert (
+        not bad_dtd.passed
+        and isinstance(bad_dtd.diagnostic, sda.OsimXmlDiagnostic)
+        and "xml_parse_error" in bad_dtd.violations
+    )
     assert not sda.audit_osim_skeleton_dimensions(tmp_path / "none.osim").passed
 
 

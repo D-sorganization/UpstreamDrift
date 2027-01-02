@@ -396,3 +396,229 @@ def test_only_marked_contributors_qualify_measurements() -> None:
     mixed = gp.fit_grip_posterior([replace(marked, sigma_trans_m=1.0), pseudo])
     assert mixed.channel_labels["rx"] == "measured"
     assert mixed.channel_labels["tx"] == "prior-dominated"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "true_params",
+    [
+        np.zeros(6, dtype=np.float64),
+        np.array([0.4, -0.3, 0.2, 0.01, -0.008, 0.005], dtype=np.float64),
+    ],
+)
+def test_held_out_valid_control_passes_when_truth_equals_prior_mean(
+    true_params: Array,
+) -> None:
+    """Valid control (review finding #1): truth == prior mean must usually pass."""
+    true_t = gp.transform_matrix_from_params(true_params)
+    prior = gp.GripPosteriorPrior(
+        mean_rotvec_rad=true_params[:3],
+        mean_translation_m=true_params[3:],
+    )
+    failures = 0
+    for seed in range(200):
+        rng = np.random.default_rng(seed)
+        cal = [
+            _synthetic_swing(f"c{i}", "ik_matching", true_t, rng=rng) for i in range(3)
+        ]
+        ho = [
+            _synthetic_swing(f"h{i}", "ik_matching", true_t, rng=rng) for i in range(2)
+        ]
+        posterior = gp.fit_grip_posterior(cal, prior=prior)
+        report = gp.evaluate_held_out_swings(posterior, ho)
+        assert report.rot_margin_deg > 0.0
+        assert report.trans_margin_mm > 0.0
+        if not report.all_passed:
+            failures += 1
+    assert failures == 0, f"expected 0/200 valid-control failures, got {failures}/200"
+
+
+@pytest.mark.unit
+def test_held_out_noise_margin_scales_with_observation_noise() -> None:
+    """Held-out degradation margin must scale monotonically with observation noise."""
+    rng = np.random.default_rng(18354)
+    low_noise = [
+        _synthetic_swing(
+            "low",
+            "ik_matching",
+            np.eye(4),
+            rng=rng,
+            noise_rot_rad=0.002,
+            noise_trans_m=0.001,
+        )
+    ]
+    high_noise = [
+        _synthetic_swing(
+            "high",
+            "ik_matching",
+            np.eye(4),
+            rng=rng,
+            noise_rot_rad=0.010,
+            noise_trans_m=0.005,
+        )
+    ]
+    posterior = gp.fit_grip_posterior(low_noise)
+    rep_low = gp.evaluate_held_out_swings(posterior, low_noise)
+    rep_high = gp.evaluate_held_out_swings(posterior, high_noise)
+    assert rep_high.rot_margin_deg == pytest.approx(5.0 * rep_low.rot_margin_deg)
+    assert rep_high.trans_margin_mm == pytest.approx(5.0 * rep_low.trans_margin_mm)
+
+
+@pytest.mark.unit
+def test_gross_frame_limit_is_independent_of_prior_width() -> None:
+    """Review finding #2: widening std_rotvec_rad must not hide gross frame errors."""
+    rng = np.random.default_rng(18355)
+    # 45 deg about X fails even under the default prior.
+    t_45 = gp.transform_matrix_from_params(
+        np.array([math.radians(45.0), 0.0, 0.0, 0.0, 0.0, 0.0])
+    )
+    swing_45 = _synthetic_swing("err45", "ik_matching", t_45, rng=rng)
+    post_45 = gp.fit_grip_posterior([swing_45])
+    assert not post_45.overall_passed
+    assert not post_45.address_checks[0].passed
+    assert post_45.address_checks[0].nominal_rot_limit_deg == pytest.approx(
+        gp.DEFAULT_GROSS_FRAME_ROT_LIMIT_DEG
+    )
+
+    # 162 deg about X fails even with a very wide prior (std = 1.05 rad).
+    wide_prior = gp.GripPosteriorPrior(std_rotvec_rad=np.full(3, 1.05))
+    t_162 = gp.transform_matrix_from_params(
+        np.array([math.radians(162.0), 0.0, 0.0, 0.0, 0.0, 0.0])
+    )
+    swing_162 = _synthetic_swing("err162", "ik_matching", t_162, rng=rng)
+    post_162 = gp.fit_grip_posterior([swing_162], prior=wide_prior)
+    assert not post_162.overall_passed
+    assert not post_162.address_checks[0].passed
+    assert post_162.address_checks[0].nominal_rot_limit_deg == pytest.approx(
+        gp.DEFAULT_GROSS_FRAME_ROT_LIMIT_DEG
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("injected", "expected_pass", "expected_status"),
+    [
+        (np.zeros(6), True, "reference_verified"),
+        (
+            np.array([0.0, math.radians(-25.0), 0.0, 0.0, 0.0, 0.0]),
+            False,
+            "reference_failed",
+        ),
+        (
+            np.array([math.radians(45.0), 0.0, 0.0, 0.0, 0.0, 0.0]),
+            False,
+            "reference_failed",
+        ),
+        (np.array([0.0, 0.0, 0.0, -0.007, 0.0, 0.0]), False, "reference_failed"),
+        (
+            np.array([math.radians(90.0), 0.0, 0.0, 0.0, 0.0, 0.0]),
+            False,
+            "reference_failed",
+        ),
+    ],
+)
+def test_reference_transform_rejects_sign_flip_and_frame_errors(
+    injected: Array,
+    expected_pass: bool,
+    expected_status: str,
+) -> None:
+    """Review finding #2: an independent reference rejects sign flips and frame errors."""
+    rng = np.random.default_rng(18356)
+    swing = _synthetic_swing(
+        "ref_check",
+        "ik_matching",
+        gp.transform_matrix_from_params(injected),
+        rng=rng,
+    )
+    posterior = gp.fit_grip_posterior([swing], reference_transform=np.eye(4))
+    assert posterior.overall_passed is expected_pass
+    assert posterior.verification_status == expected_status
+    assert posterior.reference_verified is expected_pass
+
+
+@pytest.mark.unit
+def test_unverified_status_without_reference_transform() -> None:
+    """Without an independent reference, the fit must report itself unverified."""
+    rng = np.random.default_rng(18357)
+    swing = _synthetic_swing("no_ref", "ik_matching", np.eye(4), rng=rng)
+    posterior = gp.fit_grip_posterior([swing])
+    assert posterior.verification_status == "unverified_no_reference"
+    assert posterior.reference_verified is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("roll_deg", [0.0, 20.0, -35.0])
+def test_shaft_twist_decomposition_matches_roll_under_pitch(roll_deg: float) -> None:
+    """Review finding #3: twist about club Y equals roll even at 90 deg pitch."""
+    rot = Rotation.from_euler("X", 90.0, degrees=True) * Rotation.from_euler(
+        "Y", roll_deg, degrees=True
+    )
+    rotvec = rot.as_rotvec()
+    twist_rad = gp.shaft_twist_angle_rad(rotvec)
+    assert math.degrees(twist_rad) == pytest.approx(roll_deg, abs=1e-10)
+
+
+@pytest.mark.unit
+def test_face_prior_constrains_shaft_twist_not_rotvec_y() -> None:
+    """Review finding #3/#4: weak face prior pulls shaft twist under 90 deg pitch."""
+    from dataclasses import replace
+
+    rng = np.random.default_rng(18358)
+    pitch_rot = Rotation.from_euler("X", 90.0, degrees=True)
+    true_rot = pitch_rot * Rotation.from_euler("Y", 20.0, degrees=True)
+    true_t = gp.transform_matrix_from_params(
+        np.concatenate([true_rot.as_rotvec(), np.zeros(3)])
+    )
+    swing = replace(
+        _synthetic_swing(
+            "pitched",
+            "ik_matching",
+            true_t,
+            rng=rng,
+            noise_rot_rad=0.0,
+            noise_trans_m=0.0,
+        ),
+        sigma_rot_rad=0.5,
+    )
+    base_prior = gp.GripPosteriorPrior(
+        mean_rotvec_rad=pitch_rot.as_rotvec(),
+        std_rotvec_rad=np.full(3, math.radians(40.0)),
+    )
+    with_face = gp.GripPosteriorPrior(
+        mean_rotvec_rad=pitch_rot.as_rotvec(),
+        std_rotvec_rad=np.full(3, math.radians(40.0)),
+        face_prior_mean_rad=0.0,
+        face_prior_std_rad=math.radians(5.0),
+    )
+    post_no_face = gp.fit_grip_posterior([swing], prior=base_prior)
+    post_face = gp.fit_grip_posterior([swing], prior=with_face)
+    twist_no_face = abs(gp.shaft_twist_angle_rad(post_no_face.params[:3]))
+    twist_face = abs(gp.shaft_twist_angle_rad(post_face.params[:3]))
+    assert twist_face < twist_no_face - math.radians(2.0)
+
+
+@pytest.mark.unit
+def test_tight_translation_prior_shrinks_noisy_fit() -> None:
+    """Review finding #4: removing the Gaussian prior term must fail this test."""
+    from dataclasses import replace
+
+    rng = np.random.default_rng(18359)
+    true_t = gp.transform_matrix_from_params(
+        np.array([0.0, 0.0, 0.0, 0.012, 0.0, 0.0], dtype=np.float64)
+    )
+    swing = replace(
+        _synthetic_swing(
+            "noisy_t",
+            "ik_matching",
+            true_t,
+            rng=rng,
+            noise_rot_rad=0.0,
+            noise_trans_m=0.0,
+        ),
+        sigma_trans_m=0.050,
+    )
+    tight_prior = gp.GripPosteriorPrior(std_translation_m=np.full(3, 0.005))
+    wide_prior = gp.GripPosteriorPrior(std_translation_m=np.full(3, 0.500))
+    post_tight = gp.fit_grip_posterior([swing], prior=tight_prior)
+    post_wide = gp.fit_grip_posterior([swing], prior=wide_prior)
+    assert abs(post_tight.params[3]) < 0.5 * abs(post_wide.params[3])
