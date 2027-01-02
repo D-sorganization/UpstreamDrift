@@ -181,6 +181,23 @@ def full_body_v1_wrist_forearm(
     )
 
 
+def require_transverse_wrists(spec: Mapping[str, Any]) -> None:
+    """Reject an axial wrist hinge before interpreting the full-body frames."""
+    from src.shared.python.motion_matching.execution.skinned_hand_wrists import (
+        _forearm_in_base,
+        _wrist_joints,
+    )
+
+    for joint in _wrist_joints(spec).values():
+        proximal = _forearm_in_base(spec, joint)
+        for primitive in joint["primitives"]:
+            axis = "xyz".index(primitive["primitive"][-1])
+            if not np.isclose(proximal[axis], 0.0, atol=1e-6):
+                raise ValueError(
+                    f"{primitive['coordinate']} contains forearm roll at neutral"
+                )
+
+
 def check_spec_family(spec: Mapping[str, Any], native: Mapping[str, Any]) -> None:
     """``ValueError`` unless ``spec`` is the rolled (``WRIST_ROLL``) family.
 
@@ -202,5 +219,6 @@ __all__ = [
     "calibrate_neutral",
     "check_spec_family",
     "full_body_v1_wrist_forearm",
+    "require_transverse_wrists",
     "side_chain",
 ]

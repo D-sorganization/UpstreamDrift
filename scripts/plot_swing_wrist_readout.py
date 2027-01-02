@@ -37,8 +37,8 @@ from src.shared.python.anatomical_angles.swing_wrist_readout import (  # noqa: E
     swing_wrist_readout,
 )
 
-_TITLE = "Swing Wrist and Forearm Read-Out (Model Joint Angles)"
-_COMPARISON_TITLE = "Multi-Player Swing Wrist Comparison"
+_TITLE = "Swing Wrist and Forearm Read-Out (Inferred)"
+_COMPARISON_TITLE = "Multi-Player Swing Wrist Comparison (Inferred)"
 _COMPARISON_COLORS: tuple[str, ...] = (
     "#0d9488",
     "#7c3aed",

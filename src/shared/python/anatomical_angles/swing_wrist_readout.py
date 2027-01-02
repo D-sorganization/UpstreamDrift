@@ -13,15 +13,14 @@ import numpy as np
 from src.shared.python.anatomical_angles.full_body_v1 import (
     calibrate_neutral,
     full_body_v1_wrist_forearm,
+    require_transverse_wrists,
     side_chain,
 )
 from src.shared.python.anatomical_angles.wrist import WristForearm, check_side
 from src.shared.python.model_appearance.skinned_body import spec_body_poses
 
 DEFAULT_LEAD_SIDE = "L"
-MODEL_JOINT_OBSERVABILITY = (
-    "model_joint_angles: derived from model joint angles, not sensor data"
-)
+MODEL_JOINT_OBSERVABILITY = "inferred: calibrated segment frames from model kinematics"
 _ANGLE_KEYS: tuple[str, str, str] = ("flexion_deg", "ulnar_deg", "pronation_deg")
 _RATE_KEYS: tuple[str, str, str] = (
     "flexion_rate_deg_s",
@@ -520,9 +519,20 @@ def convert_swing_wrist_readout(
 def _short_rotations(
     spec: Mapping[str, Any], q_arr: np.ndarray, dim: int
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    from src.shared.python.motion_matching.execution.hand_anatomy_zero import (
+        zero_wrists_on_hand_anatomy,
+    )
+    from src.shared.python.motion_matching.execution.skinned_hand_wrists import (
+        uses_skinned_hands,
+    )
+
+    # Calibrate on a straight hand. Reposing the saved samples with this
+    # reference would erase exactly the grip offset we need to report.
+    reference = zero_wrists_on_hand_anatomy(spec) if uses_skinned_hands(spec) else spec
     order = list(spec["coordinate_order"])
     neutral = {
-        k.rsplit("/", 1)[-1]: v[:dim, :dim] for k, v in spec_body_poses(spec).items()
+        k.rsplit("/", 1)[-1]: v[:dim, :dim]
+        for k, v in spec_body_poses(reference).items()
     }
     chains = (side_chain("L"), side_chain("R"))
     needed = {b for c in chains for b in (c.humerus, c.forearm_body, c.hand)}
@@ -581,6 +591,8 @@ def swing_wrist_readout(
         if not (math.isfinite(cfg.dt_s) and cfg.dt_s > cfg.min_dt_s):
             raise ValueError(f"dt_s must be finite and positive, got {cfg.dt_s!r}")
         time_s = np.arange(n_frames, dtype=float) * float(cfg.dt_s)
+
+    require_transverse_wrists(spec)
     neutral, series = _short_rotations(spec, q_arr, cfg.rot_dim)
     pelvis = neutral.get(cfg.pelvis_body)
     cal_l = calibrate_neutral("L", neutral, pelvis_rotation=pelvis)

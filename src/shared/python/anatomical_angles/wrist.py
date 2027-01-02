@@ -302,6 +302,7 @@ class LandmarkWrist:
     angles: WristAngles
     centre_error_m: float
     range_flag: bool
+    coupled_q: float | None = None
 
     @property
     def centre_flag(self) -> bool:
@@ -327,7 +328,7 @@ def landmark_wrist(
     """
     from dataclasses import replace
 
-    from .wrist_rom import hard_limits_rad, wrist_array
+    from .wrist_rom import evaluate_rom, wrist_array
 
     sign = SIDE_SIGN[check_side(side)][1]
     points = [
@@ -347,10 +348,18 @@ def landmark_wrist(
     result = wrist_angles(radius, hand, side, receipt_path=receipt_path)
     # #17982 uses radial positive. Its third column is forearm pronation,
     # which cannot be inferred from the third wrist angle.
-    values = np.array([result.flexion_rad[0], -result.ulnar_deviation_rad[0]])
-    low, high = hard_limits_rad()[:, :2]
+    flex, radial_dev = result.flexion_rad[0], -result.ulnar_deviation_rad[0]
+    # A singular frame has no defined ellipse score. Only the first two
+    # columns enter q, and we never report or test a pronation estimate.
+    q = None
+    flagged = True
+    if np.isfinite([flex, radial_dev]).all():
+        rom = evaluate_rom(np.array([[flex, radial_dev, 0.0]]))
+        q = float(rom.q[0])
+        flagged = bool(q > 1 or np.any(rom.axis_excess_deg[0, :2] > 0))
     return LandmarkWrist(
         replace(result, observability="paired_landmarks"),
         float(np.linalg.norm(pivot - centre)),
-        not bool(np.all((low <= values) & (values <= high))),
+        flagged,
+        q,
     )
