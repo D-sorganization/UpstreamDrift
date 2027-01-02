@@ -155,12 +155,12 @@ function fitFrame(frame,normalize,previous,iterations,club,faceTarget=null){
       }
     }
     if(weighted){
-      for(const k of ['LWInputX','LWInputY','RWInputX','RWInputY'])r.push(wristLever*pose[k]);
+      for(const k of ['LWInputX','LWInputY','RWInputX','RWInputY'])r.push((k.endsWith('X') ? .75 : wristLever)*pose[k]);
       if(normal){
         const n=vec(faceAxis).transformDirection(new M().fromArray(frames.Clubhead));
         const axis=vec(gripRig.shaftDirection({bodies}));
         const radial=v=>v.clone().addScaledVector(axis,-axis.dot(v)).normalize();
-        r.push(...radial(n).sub(radial(normal)).multiplyScalar(.45).toArray());
+        r.push(...radial(n).sub(radial(normal)).multiplyScalar(.85).toArray());
       }
       if(project)r.length=0;
       const [a,b]=weldSites(bodies).map(m=>m.elements);

@@ -82,19 +82,22 @@ On cold starts split shoulder yaw between pelvis and thorax, with thoracic
 seed capped at ±0.85 rad. A forward-facing seed can misplace both shoulders.
 
 Align the wrist bases to the cuffs before applying grip offsets. Penalize
-each wrist displacement from zero by its radians times the seed wrist-to-grip
+each native X displacement by 0.75 m/rad and Y by the seed wrist-to-grip
 distance. Raise weld translation and rotation weights from 8 and 0.35 to
 40 and 4 for two final iterations. Above 2 mm separation allow six further
 iterations and four weld-only steps. Report unresolved gaps. Following
 #18551, native coordinates never serve as anatomical angle readouts.
-Coupled range, paired observations and wrist anatomy remain unverified.
+The original symmetric lever overused radial deviation. The stronger X prior
+reduced coupled excursions in a six-phase seated-hand audit at the expense
+of elbow agreement. It is an engineering penalty, not a range guarantee.
+Independent paired observations and anatomical validation remain outstanding.
 
 For ordered face points A, B, C use the unit cross product of B−A and C−A.
 Choose its sign once toward display +X at the first usable sample, assuming
 an address start. Keep that winding through the swing. A late start or
 reversed digitization can invalidate the assumption. For shaft direction u,
 normalize each projection v−u(u·v) of the model and target normals.
-Weight their vector difference by 0.45 m. This isolates axial error from
+Weight their vector difference by 0.85 m. This isolates axial error from
 loft. Unsigned cross products admitted reversed faces. Without a plane,
 roll is inferred. Address adjustment imposes no impact constraint.
 
