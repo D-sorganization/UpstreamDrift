@@ -550,6 +550,7 @@ class BallFlightWindow(QMainWindow):
         )
 
     def closeEvent(self, event: Any) -> None:
+        """Release the embedded widget's resources before the window closes."""
         self._widget.cleanup()
         super().closeEvent(event)
 
@@ -567,6 +568,7 @@ class _EmbedAdapter:
         self._widget: BallFlightWidget | None = None
 
     def embed_capabilities(self) -> Any:
+        """Describe how the launcher may embed this tool."""
         from src.shared.python.launcher_embed import EmbedCapabilities
 
         return EmbedCapabilities(
