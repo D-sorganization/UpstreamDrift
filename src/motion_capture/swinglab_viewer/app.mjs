@@ -19,7 +19,7 @@ import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.
 import { createCoach } from './coach_view.mjs';
 
 import { confirmAxes, inspectCapture, rotateAxes, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
-import { playbackAdvance } from './playback.mjs';
+import { createPlaybackStep } from './playback.mjs';
 
 const $ = (id) => document.getElementById(id);
 const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints';
@@ -29,7 +29,7 @@ const orbit = { yaw: 0.5, pitch: 0.15, distance: 4, target: new THREE.Vector3() 
 const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020), WARNING = new THREE.Color(0xff5129), GHOST = new THREE.Color(0xff93ca);
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
 let ghost = null, ghostGeneration = 0;
-let swing = null, timer = 0, generation = 0;
+let swing = null, timer = 0, generation = 0, deferRender = false;
 // Export state (#17943): notes belong to the capture on screen; a take belongs to its recorder.
 const coachNotes = [];
 let videoTimer = 0, activeVideo = null;
@@ -128,6 +128,7 @@ const stageViews = () => splitViewports($('stage').clientWidth || 1, $('stage').
 
 /** One view, or Player A beside the reference, each framed on its own golfer. */
 function render() {
+  if (deferRender) return;
   const split = splitOn(), { clientWidth: w, clientHeight: h } = $('stage');
   const views = split ? stageViews() : [{ x: 0, y: 0, w, h }];
   viewNames.forEach((label, i) => {
@@ -609,23 +610,29 @@ function load(parsed, source, override, anchors = []) {
   placeFloor(tracks);
   swing.studio = createStudio(THREE, display, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
-  resize(); aim('Home');
-  scene.add(guides);
-  coach.reset(swing, floorGrid.position.z, parsed.captureId && `${parsed.captureId}:${state.up}:${state.target}`);
-  listJoints(); pickTraces(presetItems('Club+Hands', tracks));
-  applyBackdrop(backdropMode);
-  $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
-  $('frame').max = swing.last; $('error').textContent = '';
-  for (const button of $('cameras').children) button.title = swing.view.assumed ? 'Facing assumed: no shoulder sensors' : '';
-  $('summary').textContent = `${source} · ${swing.last + 1} frames · ${computeIntegrity(parsed).malformedRows} incomplete rows`;
-  eventFields.forEach((id, i) => {
-    $(id).max = swing.last;
-    if (!sameRecording) $(id).value = anchors[i] ?? '';
-  });
-  if (!sameRecording) $('axialLead').value = anchors[3] ?? '';
-  updateRotation();
-  resetCenters();
-  drawRail(); show(0);
+  deferRender = true;
+  try {
+    resize(); aim('Home');
+    scene.add(guides);
+    coach.reset(swing, floorGrid.position.z, parsed.captureId && `${parsed.captureId}:${state.up}:${state.target}`);
+    listJoints(); pickTraces(presetItems('Club+Hands', tracks));
+    applyBackdrop(backdropMode);
+    $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
+    $('frame').max = swing.last; $('error').textContent = '';
+    for (const button of $('cameras').children) button.title = swing.view.assumed ? 'Facing assumed: no shoulder sensors' : '';
+    $('summary').textContent = `${source} · ${swing.last + 1} frames · ${computeIntegrity(parsed).malformedRows} incomplete rows`;
+    eventFields.forEach((id, i) => {
+      $(id).max = swing.last;
+      if (!sameRecording) $(id).value = anchors[i] ?? '';
+    });
+    if (!sameRecording) $('axialLead').value = anchors[3] ?? '';
+    updateRotation();
+    resetCenters();
+    drawRail();
+  } finally {
+    deferRender = false;
+  }
+  show(0);
 }
 
 /** Another capture is another player: drop the notes and player details, and cancel any take. */
@@ -834,7 +841,12 @@ $('addGhost').onclick = () => $('ghostFile').click();
 $('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
 $('clearGhost').onclick = () => { $('layout').value='solo'; removeGhost(); updatePins(); fitStage(); resize(); };
 $('reference17937').onclick = () => openGhost(new File([syntheticReferenceRW3()], 'synthetic-reference.rw3'));
-$('split').onchange = () => { $('layout').value=$('split').checked?'split':'overlay'; fitStage(); resize(); show(swing.frame); };
+$('split').onchange = () => {
+  $('layout').value=$('split').checked?'split':'overlay';
+  deferRender = true;
+  try { fitStage(); resize(); } finally { deferRender = false; }
+  show(swing.frame);
+};
 $('deltaOn').onchange = updateDeltas;
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
@@ -873,14 +885,17 @@ $('gap').onclick = () => { const gap = nextGap(swing.gaps, swing.frame); if (gap
 $('joint').onchange = () => { drawRail(); show(swing.frame); };
 $('play').onclick = () => {
   if (timer) return stop();
-  let previous = performance.now(), cursor = swing.frame === swing.last ? 0 : swing.frame;
+  const step = createPlaybackStep({
+    startTime: performance.now(),
+    startFrame: swing.frame,
+    lastFrame: swing.last,
+    sampleRate: swing.playbackRate,
+    speed: Number($('rate').value),
+    onFrame: show,
+    onEnd: () => seek(swing.last),
+  });
   const tick = (now) => {
-    cursor += playbackAdvance(now - previous, swing.playbackRate, Number($('rate').value));
-    if (cursor >= swing.last) return seek(swing.last);
-    show(Math.floor(cursor));
-    // Fitting and skinning are synchronous; their work must not cause catch-up jumps.
-    previous = performance.now();
-    timer = requestAnimationFrame(tick);
+    if (step(now)) timer = requestAnimationFrame(tick);
   };
   $('play').textContent = 'Pause'; timer = requestAnimationFrame(tick);
 };
@@ -1082,7 +1097,7 @@ $('reportExport').onclick = () => {
   const original = swing.frame, pinIndexes = [0, 3, 5, 6];
   const snapshots = swing.pins ? pinIndexes.map((pin, i) => {
     const frame = swing.pins.frames[pin], label = `${REPORT_SNAPSHOT_EVENTS[i]}${guideMark(pin)}`;
-    show(frame); render();
+    show(frame);
     return { label, frame, imageDataUrl: snapshotCanvas(frameCaption(frame, label), 640).toDataURL('image/png') };
   }) : [];
   const metricFrame = swing.pins ? swing.pins.frames[6] : original;
@@ -1125,7 +1140,6 @@ setupCohort($, stop);
 setupLibrary();
 fitStage(); resize();
 requestAnimationFrame(()=>{
-  render();
   // A submitted WebGL frame can still be pending on a cold GPU or software renderer.
   const gl=renderer.getContext();
   gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));

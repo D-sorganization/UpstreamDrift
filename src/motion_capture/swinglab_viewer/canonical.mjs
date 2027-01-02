@@ -172,6 +172,7 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
     figure.add(line);
     return {line,side};
   });
+  let drawn=null;
   return {object,figure,canMixPose,
     get home(){return layered?wide:home;},
     finishCenter:basis && new V(.2,0,1.02).applyMatrix4(basis.toDisplay),
@@ -201,7 +202,16 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
         material.depthWrite=splitOn();
       }
       const settings=reference||!hasClub?nativeGrip:gripSettings;
-      const {fit,world}=solve(tracks[0].targets,clocks?.body??i,settings);
+      const part=layered?$('isolate').value:'both';
+      const targets=tracks[0].targets;
+      const bodyClock=clocks?.body??null,armsClock=clocks?.arms??null;
+      if(drawn&&drawn.index===i&&drawn.part===part&&drawn.settings===settings&&drawn.targets===targets&&
+        drawn.bodyClock===bodyClock&&drawn.armsClock===armsClock){
+        this.failedQualityCheck=drawn.failedQualityCheck;
+        this.chestYaw=drawn.chestYaw;this.armGuide=drawn.armGuide;this.armBounds=drawn.armBounds;
+        return drawn.status;
+      }
+      const {fit,world}=solve(targets,bodyClock??i,settings);
       this.failedQualityCheck=fit.failedQualityCheck;
       let rendered=world;
       if(clocks && clocks.body!==clocks.arms){
@@ -214,9 +224,8 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
       const at=k=>vec(rendered.frames[k].slice(12,15)).applyMatrix4(basis.toDisplay);
       const front=at('LS').sub(at('RS')).cross(at('Hub').sub(at('Hip')));
       this.chestYaw=Math.atan2(front.y,front.x);
-      const part=layered?$('isolate').value:'both';
       this.armGuide=!reference && !this.mixed && part==='both' && sparseRaisedWrist(
-        fitTargets(tracks[0].targets,clocks?.body??i),basis.normalize,hasClub);
+        fitTargets(targets,bodyClock??i),basis.normalize,hasClub);
       for(const {line,side} of guides){
         line.visible=this.armGuide;
         if(line.visible){
@@ -227,9 +236,13 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
       this.armBounds=part==='arms'?new THREE.Box3().setFromPoints(
         ['LS','RS','LE','RE','LW','RW','Grip'].map(at)):null;
       draw.forEach(fn=>fn(rendered,fit.club,part,settings));
-      if(this.mixed)return 'Inferred 55-DOF Pose · Fitted clocks · Recorded markers hidden'+
-        (part==='body'?' / Arms and club hidden':'');
-      return 'Inferred 55-DOF Pose · '+fit.label+(this.armGuide?' / Inferred arms (L blue, R amber)':'');
+      const status=this.mixed?'Inferred 55-DOF Pose · Fitted clocks · Recorded markers hidden'+
+          (part==='body'?' / Arms and club hidden':'')
+        :'Inferred 55-DOF Pose · '+fit.label+(this.armGuide?' / Inferred arms (L blue, R amber)':'');
+      drawn={index:i,part,settings,targets,bodyClock,armsClock,status,
+        failedQualityCheck:this.failedQualityCheck,chestYaw:this.chestYaw,
+        armGuide:this.armGuide,armBounds:this.armBounds};
+      return status;
     },
     layers(enabled){layered=Boolean(enabled);clocks=null;},
     tint(enabled){paint(enabled?'sides':null);},
