@@ -213,12 +213,12 @@
     },
     {
       "body_visual_backend": "loft",
-      "byte_size": 56753,
-      "canonical_sha256": "28d7525e8dbb3b20a05bf9d4c5b2c23aa044cdd5e8776354e5c283be26e4ef5c",
+      "byte_size": 56959,
+      "canonical_sha256": "23f2b995041eeff63841a179b3aaab34be62c53c82076decdc37e8e927ddeed4",
       "category": "reference_spec",
       "hand_visual_backend": "capsule",
       "has_skinned_wrists": false,
-      "raw_sha256": "d9f3380800c32661b6b8e705a23b3a8e4bc8e6c0acd5e4ac370a86569dcd2893",
+      "raw_sha256": "1817358a36f1e4e8a531e8dd63463bdccff7035d0e89ab39535e3e3963f011bc",
       "relative_path": "docs/development/full_body_models/full_body_spec_anthro_iron7.json"
     },
     {

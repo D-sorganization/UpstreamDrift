@@ -1,0 +1,22 @@
+{
+  "source": "Owner selection #13757, synthetic contract target only, no capture fit",
+  "alpha_deg": 15,
+  "psi_deg": 40,
+  "gamma_deg": 0,
+  "sides": {
+    "lead": {
+      "total_deg": [
+        -75.38953777384427,
+        -9.717423985903068,
+        4.580138385857464
+      ]
+    },
+    "trail": {
+      "total_deg": [
+        75.38953777384427,
+        -9.717423985903068,
+        175.41986161414255
+      ]
+    }
+  }
+}

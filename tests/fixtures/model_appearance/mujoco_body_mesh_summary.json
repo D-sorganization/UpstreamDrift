@@ -539,36 +539,36 @@
     ],
     "solid_reference:GolfSwing3D_Kinetic/Club/Clubface Vector": [
       {
-        "bbox_max": [0.134481, 0.166212, 0.127034],
-        "bbox_min": [-0.02881, -0.042881, -0.001028],
+        "bbox_max": [0.016004, 0.13852, 0.201359],
+        "bbox_min": [-0.007478, -0.048816, -0.015905],
         "label": "grip",
         "material": "mat_grip_rubber",
         "n_vertices": 50
       },
       {
-        "bbox_max": [0.552868, 0.651498, 0.435385],
-        "bbox_min": [0.445038, 0.589975, 0.35343],
+        "bbox_max": [0.076202, 0.568783, 0.756646],
+        "bbox_min": [-0.003269, 0.507658, 0.645852],
         "label": "head",
         "material": "mat_satin_steel",
         "n_vertices": 948
       },
       {
-        "bbox_max": [0.046594, 0.040024, 0.067272],
-        "bbox_min": [-0.037758, -0.057533, -0.020961],
+        "bbox_max": [0.045658, 0.031504, 0.067814],
+        "bbox_min": [-0.030749, -0.05925, -0.023507],
         "label": "lead_hand",
         "material": "mat_skin_2",
         "n_vertices": 7732
       },
       {
-        "bbox_max": [0.453971, 0.597233, 0.363166],
-        "bbox_min": [0.120618, 0.154952, 0.111888],
+        "bbox_max": [0.010407, 0.51584, 0.652718],
+        "bbox_min": [-0.001881, 0.12581, 0.190694],
         "label": "shaft",
         "material": "mat_satin_steel",
         "n_vertices": 50
       },
       {
-        "bbox_max": [0.080516, 0.089739, 0.095049],
-        "bbox_min": [-0.006538, -0.01746, -0.002953],
+        "bbox_max": [0.04219, 0.071269, 0.118113],
+        "bbox_min": [-0.036743, -0.015399, 0.012909],
         "label": "trail_hand",
         "material": "mat_skin_2",
         "n_vertices": 6098

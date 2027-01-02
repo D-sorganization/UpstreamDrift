@@ -1,0 +1,79 @@
+{
+  "source": "Synthetic 101-frame wrist sweep, FInput/WInputX/WInputY, no capture",
+  "sides": {
+    "L": {
+      "ranges_deg": [
+        [
+          -90.0,
+          90.0
+        ],
+        [
+          -40.0,
+          25.0
+        ],
+        [
+          -70.0,
+          70.0
+        ]
+      ],
+      "before": {
+        "violating_frames": 0,
+        "max_excess_deg": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "after": {
+        "violating_frames": 20,
+        "max_excess_deg": [
+          0.0,
+          5.1706,
+          9.1545
+        ]
+      },
+      "previous_grip_deg": [
+        -48.993,
+        15.681,
+        29.676
+      ]
+    },
+    "R": {
+      "ranges_deg": [
+        [
+          -90.0,
+          90.0
+        ],
+        [
+          -40.0,
+          25.0
+        ],
+        [
+          -70.0,
+          70.0
+        ]
+      ],
+      "before": {
+        "violating_frames": 0,
+        "max_excess_deg": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "after": {
+        "violating_frames": 64,
+        "max_excess_deg": [
+          0.0,
+          4.8548,
+          43.6534
+        ]
+      },
+      "previous_grip_deg": [
+        37.035,
+        49.131,
+        121.189
+      ]
+    }
+  }
+}

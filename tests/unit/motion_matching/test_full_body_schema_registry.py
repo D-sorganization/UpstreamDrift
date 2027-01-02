@@ -42,8 +42,8 @@ V1_IDENTITIES = {
         "43fa505137b9e1c8ab8f49d7b813419d42b69df82b2c45197173d69ff38f7063",
     ),
     "full_body_spec_anthro_iron7.json": (
-        "d9f3380800c32661b6b8e705a23b3a8e4bc8e6c0acd5e4ac370a86569dcd2893",
-        "28d7525e8dbb3b20a05bf9d4c5b2c23aa044cdd5e8776354e5c283be26e4ef5c",
+        "1817358a36f1e4e8a531e8dd63463bdccff7035d0e89ab39535e3e3963f011bc",
+        "23f2b995041eeff63841a179b3aaab34be62c53c82076decdc37e8e927ddeed4",
     ),
 }
 
