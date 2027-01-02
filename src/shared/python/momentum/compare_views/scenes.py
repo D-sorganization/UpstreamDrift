@@ -14,7 +14,7 @@ from ..geometry.mesh import circle, tube
 from ..overlays import SegmentVisibility, joint_connectors, shoulder_board
 from ..render.context import Context
 from ..render.stage import Camera, Mesh, Stage
-from ..render.views import _meshes, _tube
+from ..render.views import _meshes, _tube, wheel_meshes
 from .data import Pair
 
 GHOST = "#c9ced6"
@@ -136,11 +136,7 @@ def _shoulders(pair: Pair, context: Context, row: int, sample: int) -> Stage:
 def _wheel(pair: Pair, context: Context, row: int, sample: int) -> Stage:
     mid = (context.joints["left_wrists"][row] + context.joints["right_wrists"][row]) / 2
     pose = context.wheel.pose(mid, context.rotations[row])
-    meshes = [Mesh(_tube(pose.rim, 0.014, closed=True), "#e8e8e8")]
-    for number, spoke in enumerate(pose.spokes):
-        colour = "#ff4d4d" if number == 0 else "#e8e8e8"
-        meshes.append(Mesh(_tube(np.asarray(spoke), 0.008), colour))
-    return Stage(context.limbs(row), tuple(meshes))
+    return Stage(context.limbs(row), tuple(wheel_meshes(pose)))
 
 
 def _connectors(pair: Pair, context: Context, row: int, sample: int) -> Stage:

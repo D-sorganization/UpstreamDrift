@@ -19,6 +19,7 @@ from ..overlays import (
     moment_arc,
     shoulder_board,
 )
+from ..overlays.wrist_wheel import WheelPose
 from .context import STEER_LIMIT_TILT_DEG, Context, hex_colour
 from .layout import MAIN_WIDTH, VIEW_SIZE, PanelText, compose_view
 from .plots import Series, line_panel
@@ -32,6 +33,15 @@ _TREND_NOTE = "Arrows: green gaining, white steady, red losing"
 def _tube(points: NDArray[np.float64], radius: float, closed: bool = False) -> object:
     path = np.vstack([points, points[:1]]) if closed else points
     return pv.lines_from_points(path).tube(radius=radius)
+
+
+def wheel_meshes(pose: WheelPose) -> list[Mesh]:
+    """Wrist wheel rim, then its spokes with spoke 0 (top of wheel) in red."""
+    meshes = [Mesh(_tube(pose.rim, 0.014, closed=True), "#e8e8e8")]
+    for number, spoke in enumerate(pose.spokes):
+        colour = "#ff4d4d" if number == 0 else "#e8e8e8"
+        meshes.append(Mesh(_tube(np.asarray(spoke), 0.008), colour))
+    return meshes
 
 
 def _outward(
@@ -333,10 +343,7 @@ def _add_hands_moment(
 def _wrist_wheel(context: Context, row: int) -> Image.Image:
     mid = (context.joints["left_wrists"][row] + context.joints["right_wrists"][row]) / 2
     pose = context.wheel.pose(mid, context.rotations[row])
-    meshes = [Mesh(_tube(pose.rim, 0.014, closed=True), "#e8e8e8")]
-    for number, spoke in enumerate(pose.spokes):
-        colour = "#ff4d4d" if number == 0 else "#e8e8e8"
-        meshes.append(Mesh(_tube(np.asarray(spoke), 0.008), colour))
+    meshes = wheel_meshes(pose)
     notes = (
         f"Steer blank where axis tilt exceeds {STEER_LIMIT_TILT_DEG:.0f} deg",
         *_add_hands_moment(context, row, mid, meshes),
