@@ -18,12 +18,7 @@ import os
 import time
 from typing import Any
 
-from PyQt6.QtCore import (
-    QEventLoop,
-    QThreadPool,
-    QTimer,
-    Qt,
-)
+from PyQt6.QtCore import QEventLoop, QThreadPool, QTimer, Qt
 from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QApplication, QMainWindow
 
@@ -72,9 +67,7 @@ from src.launchers.launcher_sidekick_sidebar import (
     SIDEKICK_API_RESTART_DELAY_MS as SIDEKICK_API_RESTART_DELAY_MS,
     SidekickSidebarManager,
 )
-from src.launchers.sidekick_readiness import (
-    check_sidekick_api_readiness,
-)
+from src.launchers.sidekick_readiness import check_sidekick_api_readiness
 from src.launchers.sidekick_runtime import (
     SidekickRuntimeConfig,
     configure_sidekick_runtime,
@@ -94,17 +87,12 @@ from src.launchers.ui_components import (
 
 from src.shared.python.security.subprocess_utils import kill_process_tree
 from src.shared.python.theme.style_constants import Styles
-from src.shared.python.ui import (
-    apply_window_icon,
-)
+from src.shared.python.ui import apply_window_icon
 
 # Windows taskbar identity. Declaring this (before any window is shown) is what
 # makes the taskbar use the app icon instead of the generic python.exe icon —
 # the piece earlier favicon fixes missed.
-from src.launchers.app_identity import (
-    APP_USER_MODEL_ID,
-    CANONICAL_ICON_CANDIDATES,
-)
+from src.launchers.app_identity import APP_USER_MODEL_ID, CANONICAL_ICON_CANDIDATES
 
 _APP_USER_MODEL_ID = APP_USER_MODEL_ID
 
@@ -136,48 +124,59 @@ class UpstreamDriftLauncher(QMainWindow):
 
     @property
     def docker_available(self) -> bool:
+        """Whether Docker is available, per the orchestrator."""
         return self.orchestrator.docker_available
 
     @docker_available.setter
     def docker_available(self, value: bool) -> None:
+        """Set Docker availability on the orchestrator."""
         self.orchestrator.docker_available = value
 
     @property
     def registry(self) -> Any:
+        """Model registry held by the orchestrator."""
         return self.orchestrator.registry
 
     @registry.setter
     def registry(self, value: Any) -> None:
+        """Set the model registry on the orchestrator."""
         self.orchestrator.registry = value
 
     @property
     def engine_manager(self) -> Any:
+        """Engine manager held by the orchestrator."""
         return self.orchestrator.engine_manager
 
     @engine_manager.setter
     def engine_manager(self, value: Any) -> None:
+        """Set the engine manager on the orchestrator."""
         self.orchestrator.engine_manager = value
 
     @property
     def available_models(self) -> dict:
+        """Models available per the orchestrator."""
         return self.orchestrator.available_models
 
     @available_models.setter
     def available_models(self, value: dict) -> None:
+        """Set available models on the orchestrator."""
         self.orchestrator.available_models = value
 
     @property
     def special_app_lookup(self) -> dict:
+        """Special-app lookup held by the orchestrator."""
         return self.orchestrator.special_app_lookup
 
     @special_app_lookup.setter
     def special_app_lookup(self, value: dict) -> None:
+        """Set the special-app lookup on the orchestrator."""
         self.orchestrator.special_app_lookup = value
 
     def _get_model(self, model_id: str) -> Any:
         return self.orchestrator.get_model(model_id)
 
     def get_model(self, model_id: str) -> Any:
+        """Return the model for ``model_id`` via the orchestrator."""
         return self.orchestrator.get_model(model_id)
 
     def __getattr__(self, name: str) -> Any:
@@ -369,11 +368,8 @@ class UpstreamDriftLauncher(QMainWindow):
         candidates = [ASSETS_DIR / name for name in CANONICAL_ICON_CANDIDATES]
         app = QApplication.instance()
         if app is not None and app.platformName() == "offscreen":
-            # Headless/offscreen has no taskbar to style, and the
-            # application-level setWindowIcon inside apply_window_icon
-            # segfaulted reused pytest-xdist workers in CI (#18579:
-            # crash stack through window_icon.py into test_get_model).
-            # The window-level icon and AppUserModelID still apply.
+            # Offscreen has no taskbar; app-level setWindowIcon segfaulted
+            # xdist workers (#18579). Window icon/AppUserModelID still apply.
             app = None
         apply_window_icon(
             app=app,
@@ -444,11 +440,8 @@ class UpstreamDriftLauncher(QMainWindow):
         # canonical Tools packages during registry bootstrap.
         self.sidekick_sidebar_manager._install_sidekick_import_paths()
 
-        # Bootstrap embeddable tools registry (fixes #5049)
-        # This ensures EMBEDDABLE_TOOL_REGISTRY is populated before any
-        # context menus or embedded host widgets are created.
-        # When loading asynchronously, this phase is executed in the background
-        # by AsyncStartupWorker to prevent blocking the GUI thread (issue #8938).
+        # Bootstrap embeddable tools registry (#5049; async phase runs in
+        # AsyncStartupWorker when loading, #8938) before widgets are created.
         if not self.loading:
             bootstrap_embeddable_tools()
 
@@ -1192,6 +1185,7 @@ class UpstreamDriftLauncher(QMainWindow):
 
 
 def main() -> None:
+    """Entry point: delegate to the launcher main implementation."""
     from src.launchers.upstream_drift_launcher_main import main as launcher_main
 
     launcher_main()
@@ -1199,5 +1193,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-# Clarified web UI as primary entry point (Issue #6096)

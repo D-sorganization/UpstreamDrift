@@ -207,6 +207,27 @@ def test_load_window_icon_applies_app_icon_on_desktop_platforms(qapp) -> None:
     assert mock_apply.call_args.kwargs["app"] is fake_app
 
 
+def test_public_launcher_api_has_docstrings() -> None:
+    """Code-quality gate: every public launcher entry point needs a docstring.
+
+    Regression guard for the #18580 CI failure, where touching this file
+    surfaced missing-docstring findings on the orchestrator-forwarding
+    properties, ``get_model``, and ``main``.
+    """
+    for name in (
+        "docker_available",
+        "registry",
+        "engine_manager",
+        "available_models",
+        "special_app_lookup",
+    ):
+        prop = UpstreamDriftLauncher.__dict__[name]
+        assert prop.fget.__doc__, f"{name} getter missing docstring"
+        assert prop.fset.__doc__, f"{name} setter missing docstring"
+    assert UpstreamDriftLauncher.get_model.__doc__
+    assert main.__doc__
+
+
 def test_init_registry_exception(qapp) -> None:
     with (
         patch_launcher_ui(),
