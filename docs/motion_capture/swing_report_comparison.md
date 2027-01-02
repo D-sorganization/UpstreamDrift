@@ -108,10 +108,9 @@ comparison, and the wrist labels.
 
 - `report` is an embedded document of any kind above except a declaration. File names
   are refused.
-- `video` is null, or `media` (an embedded MP4 or WebM as a `data:` address) and
-  `impact_s`, the time of Impact in the video.
-- A portfolio takes at most 50 reports and 50 comparisons, and each pair once. Its
-  videos together take at most 64 MiB of base64 text, about 48 MB of video. The web
+- `video` must be null. The offline portfolio shows no video, so a supplied video
+  is refused and the error points to the single-swing report.
+- A portfolio takes at most 50 reports and 50 comparisons, and each pair once. The web
   API also limits a request to 10 MB.
 
 ### Offline Page

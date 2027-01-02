@@ -7,8 +7,9 @@ See docs/development/full_body_models/FOOT_INERTIA.md for conventions.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -165,4 +166,30 @@ def foot_inertias(spec: Mapping[str, Any], side: str) -> dict[str, RigidInertia]
         _check_part(name, part, length, limit)
         local = np.asarray(part.com_m) - offset
         result[name] = RigidInertia(part.mass_kg, tuple(local), part.inertia_com_kg_m2)
+    return result
+
+
+def with_foot_inertias(spec: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a deep copy of ``spec`` with the partitioned foot mass properties.
+
+    Opt-in; the values are an unvalidated generic estimate, not a measurement.
+    Preconditions, raising ``ValueError``: ``foot_inertias`` accepts both sides
+    and each foot solid already stores an inertia tensor. Postconditions: only
+    ``mass_kg``, ``com_m`` and ``inertia_com_kg_m2`` of the six foot solids
+    differ, as plain JSON types; the input is untouched.
+    """
+    if not isinstance(spec, Mapping):
+        raise ValueError("spec must be a Mapping")
+    result = copy.deepcopy(dict(spec))
+    try:
+        parts = {**foot_inertias(spec, "r"), **foot_inertias(spec, "l")}
+    except (KeyError, TypeError) as error:
+        raise ValueError(f"spec is missing foot data: {error}") from error
+    for name, part in parts.items():
+        solid = cast("dict[str, Any]", _solid(result, name))
+        if "inertia_com_kg_m2" not in solid:
+            raise ValueError(f"{name} solid has no inertia_com_kg_m2 to replace")
+        solid["mass_kg"] = float(part.mass_kg)
+        solid["com_m"] = np.asarray(part.com_m, dtype=float).tolist()
+        solid["inertia_com_kg_m2"] = part.inertia_com_kg_m2.tolist()
     return result

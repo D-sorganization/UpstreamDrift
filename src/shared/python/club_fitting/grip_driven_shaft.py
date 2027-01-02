@@ -25,6 +25,9 @@ import numpy as np
 from scipy.optimize import root
 from scipy.spatial.transform import Rotation
 
+from src.shared.python.club_data.assemble import assemble
+from src.shared.python.club_data.shaft_discretizer import discretize_shaft
+from src.shared.python.club_fitting.club_build import ClubBuild
 from src.shared.python.club_fitting.grip_motion import (
     ClubPoseTrack,
     FittingSettings,
@@ -55,6 +58,7 @@ _MAX_STATIC_BEND_RAD = math.pi / 2.0
 #: 5 ms (4e-4). See docs/research/grip_driven_shaft_start_state/.
 _STATIC_RATE_STEP_S = 1e-3
 _HORIZONTAL_TOL = 1e-6
+_TIME_RTOL = 1e-9  # relative float drift of the integrator time grid
 
 
 @dataclass(frozen=True)
@@ -74,7 +78,31 @@ class HeadGeometry:
         )
 
 
-def chain_model(chain: cs.ShaftChain, dt_s: float) -> Any:
+def _load_tip(doc: dict[str, Any], chain: cs.ShaftChain, build: ClubBuild) -> None:
+    """Apply the WP3 terminal load once to a fresh, synthetic clamped document."""
+    assembled = assemble(ClubBuild.model_validate(build))
+    shaft = discretize_shaft(assembled, chain.n_links)
+    if not math.isclose(shaft.length_m, chain.club.length_m, rel_tol=1e-12):
+        raise ValueError("Assembled length must match the prescribed chain")
+    head = shaft.mounted_head
+    if head is None:
+        raise ValueError("Missing terminal head mass properties")
+    terminal = next(body for body in doc["bodies"] if body["name"] == doc["tip_body"])
+    (solid,) = [s for s in terminal["solids"] if s["name"].endswith("/Clubhead")]
+    # The native emitter shifts each solid's CG inertia only once.
+    placement = np.eye(4)
+    placement[:3, 3] = doc["tip_point_m"]
+    solid.update(
+        placement=placement.tolist(),
+        mass_kg=head.mass_kg,
+        com_m=list(head.tip_to_cg_m),
+        inertia_com_kg_m2=np.asarray(head.inertia_cg_kg_m2).tolist(),
+    )
+
+
+def chain_model(
+    chain: cs.ShaftChain, dt_s: float, *, build: ClubBuild | None = None
+) -> Any:
     """Clamped chain MJCF with a free joint on the club body (RK4 option)."""
     import mujoco
 
@@ -83,6 +111,8 @@ def chain_model(chain: cs.ShaftChain, dt_s: float) -> Any:
     )
 
     doc = cs.clamped_shaft_document(chain, gravity=_GRAVITY_VECTOR_M_S2)
+    if build is not None:
+        _load_tip(doc, chain, build)
     xml = export_clamped_shaft_mjcf(doc)
     tag = f'<body name="{doc["bodies"][1]["name"]}" pos="0 0 0" quat="1 0 0 0">'
     if tag not in xml or "<option gravity" not in xml:
@@ -134,6 +164,8 @@ class ShaftRun:
     max_grip_deviation_m: float | None = None
     static_bend_residual_rad: float | None = None
     step_stability_number: float | None = None
+    tip_world_m: np.ndarray | None = None
+    mounted_build_id: str | None = None
 
     def __post_init__(self) -> None:
         residual = self.static_bend_residual_rad
@@ -163,8 +195,43 @@ class ShaftRun:
         """Largest tip deflection over the whole run."""
         return float(np.max(np.linalg.norm(self.tip_deflection_m, axis=1)))
 
+    def index_mask_until(self, t_end_s: float) -> np.ndarray:
+        """Samples up to ``t_end_s``, including one a float rounding past it.
+
+        Raises:
+            TypeError: ``t_end_s`` is not a real number.
+            ValueError: ``t_end_s`` is not finite or before the run starts.
+        """
+        if isinstance(t_end_s, bool) or not isinstance(t_end_s, numbers.Real):
+            raise TypeError("t_end_s must be a real number")
+        if not np.isfinite(t_end_s):
+            raise ValueError("t_end_s must be finite")
+        keep = self.times_s <= t_end_s + _TIME_RTOL * max(1.0, abs(t_end_s))
+        if not np.any(keep):
+            raise ValueError("t_end_s is before the run starts")
+        return keep
+
+    def local_deflection_until_m(self, t_end_s: float) -> tuple[np.ndarray, np.ndarray]:
+        """``(times_s, deflection)`` up to ``t_end_s``, rigid club frame (m).
+
+        When ``t_end_s`` falls between two records, a sample linearly
+        interpolated at ``t_end_s`` is appended; nothing is extrapolated.
+
+        Raises:
+            TypeError: ``t_end_s`` is not a real number.
+            ValueError: ``t_end_s`` is not finite or before the run starts.
+        """
+        keep = self.index_mask_until(t_end_s)
+        local = np.einsum("nji,nj->ni", self.rigid_rotation, self.tip_deflection_m)
+        times, out = self.times_s[keep], local[keep]
+        gap_s = _TIME_RTOL * max(1.0, abs(t_end_s))
+        if times.size < self.times_s.size and t_end_s - times[-1] > gap_s:
+            end = [np.interp(t_end_s, self.times_s, local[:, j]) for j in range(3)]
+            times, out = np.append(times, t_end_s), np.vstack([out, end])
+        return times, out
+
     def peak_tip_deflection_until_m(self, t_end_s: float) -> float:
-        """Peak tip deflection over ``times_s <= t_end_s``.
+        """Peak tip deflection up to and including ``t_end_s``.
 
         Use the impact time: after it the grip motion is extrapolated and no
         ball load acts on the head, so the bend there is not physical.
@@ -172,10 +239,8 @@ class ShaftRun:
         Raises:
             ValueError: ``t_end_s`` is before the first recorded time.
         """
-        keep = self.times_s <= t_end_s
-        if not np.any(keep):
-            raise ValueError("t_end_s is before the run starts")
-        return float(np.max(np.linalg.norm(self.tip_deflection_m[keep], axis=1)))
+        _, local = self.local_deflection_until_m(t_end_s)
+        return float(np.max(np.linalg.norm(local, axis=1)))
 
     def at(self, name: str, t: float) -> float:
         """Linear interpolation of the scalar series ``name`` at time ``t``."""
@@ -370,7 +435,7 @@ def _head_series(sim: _ChainSim, times, qcs, vcs, head, target) -> dict:
     y_t = np.cross(_UP, target)
     jacp, n = np.zeros((3, m.nv)), len(times)
     out: dict[str, np.ndarray] = {
-        k: np.zeros((n, 3)) for k in ("defl", "centre", "vel", "rc", "rv")
+        k: np.zeros((n, 3)) for k in ("defl", "centre", "vel", "rc", "rv", "tip")
     }
     out |= {k: np.zeros((n, 3, 3)) for k in ("R_tip", "R_rigid")}
     out |= {k: np.zeros(n) for k in ("face", "loft", "lie", "grip_dev")}
@@ -380,6 +445,7 @@ def _head_series(sim: _ChainSim, times, qcs, vcs, head, target) -> dict:
         mj.mj_kinematics(m, d)
         mj.mj_comPos(m, d)
         R, p = d.site_xmat[site].reshape(3, 3).copy(), d.site_xpos[site].copy()
+        out["tip"][i] = p
         centre = R @ off + p
         mj.mj_jac(m, d, jacp, None, centre, tip_body)
         d.qpos[7:] = 0.0  # straight chain: the rigid club in the same motion
@@ -430,6 +496,8 @@ def simulate_grip_driven_shaft(
     impact_time_s: float,
     settings: FittingSettings | None = None,
     target_direction: tuple[float, float, float] = (1.0, 0.0, 0.0),
+    *,
+    build: ClubBuild | None = None,
 ) -> ShaftRun:
     """Run ``chain`` under the grip motion of ``track`` up to just past impact.
 
@@ -467,7 +535,7 @@ def simulate_grip_driven_shaft(
         float(before[-1]),
         cfg,
     )
-    sim = _ChainSim(chain_model(chain, cfg.integration_dt_s), motion)
+    sim = _ChainSim(chain_model(chain, cfg.integration_dt_s, build=build), motion)
     t_end = impact_time_s + cfg.post_impact_s
     if t_end > motion.t_range[1]:
         raise ValueError("extend_s is too short to cover post_impact_s")
@@ -494,6 +562,8 @@ def simulate_grip_driven_shaft(
         motion.repaired_times_s,
         _impact_chain_points(sim, times, qcs, impact_time_s),
         float(np.max(o["grip_dev"])),
+        tip_world_m=o["tip"],
+        mounted_build_id=build.build_id if build is not None else None,
         static_bend_residual_rad=sim.start_bend_residual_rad,
         step_stability_number=cfg.integration_dt_s * sim.fastest_rate(t0, qcs[0]),
     )

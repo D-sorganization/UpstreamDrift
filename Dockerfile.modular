@@ -90,6 +90,7 @@ COPY schemas/ ./schemas/
 COPY launch_golf_suite.py ./launch_golf_suite.py
 COPY launch_upstream_drift.py ./launch_upstream_drift.py
 COPY src/ ./src/
+COPY scripts/showcase07.py ./scripts/
 COPY vendor/ud-tools/src/shared/ ./vendor/ud-tools/src/shared/
 COPY vendor/ud-tools/src/sidekick/ ./vendor/ud-tools/src/sidekick/
 COPY vendor/ud-tools/src/chat/ ./vendor/ud-tools/src/chat/
@@ -163,6 +164,7 @@ RUN mkdir -p /workspace && chown -R ${USER_NAME}:${USER_NAME} /workspace
 WORKDIR /workspace
 
 COPY --chown=${USER_NAME}:${USER_NAME} src/ ./src/
+COPY --chown=${USER_NAME}:${USER_NAME} scripts/showcase07.py ./scripts/
 COPY --chown=${USER_NAME}:${USER_NAME} pyproject.toml ./
 COPY --chown=${USER_NAME}:${USER_NAME} schemas/ ./schemas/
 COPY --chown=${USER_NAME}:${USER_NAME} launch_golf_suite.py ./

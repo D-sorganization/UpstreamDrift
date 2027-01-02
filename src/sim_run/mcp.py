@@ -34,6 +34,7 @@ from .agent_capability_tools import (
     agent_capability_tool_handlers,
     agent_capability_tool_specs,
 )
+from .ball_flight_tools import ball_flight_tool_handlers, ball_flight_tool_specs
 from .fleet_agent_api import CONTRACT_VERSION, client_run_record_v1
 from .models import RunRecord, RunRequest, export_schemas
 from .putting_core_tools import core_tool_handlers, core_tool_specs
@@ -227,6 +228,7 @@ class SimulationMcpServer:
             "fetch_artifact": self.tool_fetch_artifact,
             **putting_tool_handlers(self.security.check_auth),
             **core_tool_handlers(self.security.check_auth),
+            **ball_flight_tool_handlers(self.security.check_auth),
             **agent_capability_tool_handlers(self.security.check_auth, self.store),
         }
 
@@ -254,6 +256,7 @@ class SimulationMcpServer:
             ),
             *putting_tool_specs(),
             *core_tool_specs(),
+            *ball_flight_tool_specs(),
             *agent_capability_tool_specs(),
         ]
 

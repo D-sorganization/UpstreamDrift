@@ -8,6 +8,7 @@ from itertools import pairwise
 from typing import Annotated, Literal, Self
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -132,7 +133,71 @@ class GripSpec(ComponentSpec):
         return self
 
 
+AddressConvention = Literal["square_face", "soled"]
+Loft = Annotated[float, Field(gt=-90, lt=90)]
+
+
+class SleeveSetting(_Input):
+    """Index zero retains the native tilted bore, all lengths in metres."""
+
+    mode: Literal["sleeve"] = "sleeve"
+    pivot_m: Vector = (0, 0, 0)
+    rotation_axis: Vector = (math.sin(math.radians(1)), math.cos(math.radians(1)), 0)
+    positions_deg: Annotated[tuple[float, ...], Field(min_length=2)] = (0, 90, 180, 270)
+    index: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def check_positions(self) -> Self:
+        """Require a unit spindle and unique detents with zero first."""
+        if not math.isclose(math.hypot(*self.rotation_axis), 1.0):
+            raise ValueError("Sleeve rotation axis must have unit length")
+        positions = self.positions_deg
+        if positions[0] != 0 or len({a % 360 for a in positions}) != len(positions):
+            raise ValueError("Expected unique sleeve positions starting at zero")
+        if self.index >= len(positions):
+            raise ValueError("Sleeve index outside available positions")
+        return self
+
+
+class SyntheticOverride(_Input):
+    """Absolute, decoupled face values for sensitivity studies only."""
+
+    mode: Literal["synthetic_override"] = "synthetic_override"
+    loft_deg: Loft
+    face_angle_deg: Annotated[float, Field(gt=-90, lt=90)]
+
+
+Adjustment = Annotated[SleeveSetting | SyntheticOverride, Field(discriminator="mode")]
+
+
+class FaceSetup(_Input):
+    """Orthogonal to the delivery model. Legacy rows use native zero loft."""
+
+    setup_version: Literal["face-v1"] = "face-v1"
+    address_convention: AddressConvention = "square_face"
+    adjustment: Adjustment = SleeveSetting()
+    neutral_loft_deg: Loft = 0.0
+
+    @property
+    def adjustment_mode(self) -> str:
+        """How loft and face angle are set (sleeve or synthetic override)."""
+        return self.adjustment.mode
+
+    @property
+    def face_frame(self) -> np.ndarray:
+        """Native normal, heel and high directions shared by contact and display."""
+        a = self.adjustment
+        loft, yaw = (
+            (a.loft_deg, a.face_angle_deg)
+            if isinstance(a, SyntheticOverride)
+            else (self.neutral_loft_deg, 0.0)
+        )
+        return Rotation.from_euler("ZY", [yaw, -loft], degrees=True).as_matrix()
+
+
 class HeadSpec(ComponentSpec):
+    sole_z_m: float = -0.025
+    neutral_loft_deg: Loft = 0.0
     mass_kg: PositiveFloat
     cg_m: Vector
     inertia_kg_m2: tuple[Vector, Vector, Vector]
@@ -173,6 +238,8 @@ class ClubBuild(_Input):
     shaft: ShaftSpec
     grip: GripSpec
     head: HeadSpec
+    address_convention: AddressConvention = "square_face"
+    adjustment: Adjustment = SleeveSetting()
     butt_trim_m: NonNegativeFloat = 0.0
     tip_trim_m: NonNegativeFloat = 0.0
 
@@ -182,18 +249,56 @@ class ClubBuild(_Input):
         return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
 
     @property
+    def adjustment_mode(self) -> str:
+        """How loft and face angle are set (sleeve or synthetic override)."""
+        return self.adjustment.mode
+
+    @property
+    def setup_version(self) -> str:
+        """Version of the face inputs this build produces."""
+        return self.setup.setup_version
+
+    @property
     def metadata(self) -> dict[str, str]:
         """Label and delivery model of the build."""
         return {"label": self.label, "delivery_model": self.delivery_model}
 
     @property
     def hosel(self) -> HeadSpec:
-        """Hosel geometry, carried by the head spec."""
-        return self.head
+        """Rotate the bore entrance and axis together about the spindle."""
+        setting = self.adjustment
+        if not isinstance(setting, SleeveSetting) or setting.index == 0:
+            return self.head
+        axis = np.asarray(setting.rotation_axis)
+        pivot = np.asarray(setting.pivot_m)
+        angle = math.radians(setting.positions_deg[setting.index] % 360)
+        rotation = Rotation.from_rotvec(angle * axis)
+        origin = pivot + rotation.apply(np.asarray(self.head.hosel_origin_m) - pivot)
+        bore = rotation.apply(self.head.hosel_axis)
+        return HeadSpec.model_validate(
+            {
+                **self.head.model_dump(),
+                "hosel_origin_m": tuple(origin),
+                "hosel_axis": tuple(bore),
+            }
+        )
+
+    @property
+    def setup(self) -> FaceSetup:
+        """Versioned face inputs for every record produced from this build."""
+        return FaceSetup(
+            address_convention=self.address_convention,
+            adjustment=self.adjustment,
+            neutral_loft_deg=self.head.neutral_loft_deg,
+        )
 
     @model_validator(mode="after")
     def check_fit(self) -> Self:
         """Require exposed shaft between grip and hosel after cuts."""
+        if isinstance(self.adjustment, SleeveSetting) and self.adjustment.index:
+            dot = np.dot(self.adjustment.rotation_axis, self.head.hosel_axis)
+            if not 0 < dot < 1 - 1e-10:
+                raise ValueError("Expected a tilted inward sleeve bore")
         length = self.shaft.raw_length_m - self.butt_trim_m - self.tip_trim_m
         if length <= self.grip.length_m + self.head.insertion_depth_m:
             raise ValueError("Cuts must leave exposed shaft between grip and hosel")

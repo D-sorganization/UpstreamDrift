@@ -203,3 +203,119 @@ def test_bad_inputs_are_refused_fail_closed(tmp_path: Path) -> None:
     list_json.write_text(json.dumps([1, 2, 3]), encoding="utf-8")
     with pytest.raises(TypeError, match="mapping"):
         load_swing_refit_report(list_json)
+
+
+def test_report_selects_the_trail_side_and_refuses_a_conflicting_override() -> None:
+    events = _passing_events(handedness="left")
+    events["impact"]["joint_limit_margin_deg"]["LWInputY"] = 1.25
+    report = {"events": events, "handedness": "left"}
+    audit = audit_swing_refit_margins(report, _GATE)
+    assert audit.handedness == "left" and not audit.passed
+    assert audit.samples == extract_swing_margin_samples(report, _GATE)
+    with pytest.raises(ValueError, match="handedness"):
+        audit_swing_refit_margins(report, _GATE, handedness="right")
+    with pytest.raises(ValueError, match="handedness"):
+        audit_swing_refit_margins({**report, "handedness": None}, _GATE)
+
+
+def test_a_sub_degree_breach_is_not_reported_as_equality() -> None:
+    events = _passing_events()
+    events["impact"]["joint_limit_margin_deg"]["RWInputX"] = 2.99999
+    audit = audit_swing_refit_margins(events, _GATE)
+    assert not audit.passed and audit.failure_reason
+    assert "2.99999" in audit.failure_reason
+
+
+def test_overflow_in_a_report_raises_a_margin_error() -> None:
+    events = _passing_events()
+    events["impact"]["joint_limit_margin_deg"]["RWInputX"] = 10**400
+    with pytest.raises(ValueError, match="RWInputX"):
+        audit_swing_refit_margins(events, _GATE)
+
+
+@pytest.fixture
+def exporter(monkeypatch, tmp_path):
+    """Real report and image writers, synthetic refits and offscreen pixels."""
+    pytest.importorskip("mujoco")
+    pytest.importorskip("PIL")
+    import numpy as np
+    from docs.development.full_body_models.evidence.hands_on_club import (
+        render_swing_refit as script,
+    )
+    from src.engines.physics_engines.mujoco.python.skinned_arm_refit import ArmRefit
+
+    class SyntheticGolfer:
+        def __init__(self, spec):
+            pass
+
+        def draw(self, q, views):
+            return np.full((4, 4, 3), int(q[0]), dtype=np.uint8)
+
+    bundle = tmp_path / "synthetic.npz"
+    spec = {"subject": {"handedness": "left"}, "coordinate_order": ["LEInput"]}
+    qs = np.arange(4.0).reshape(-1, 1)
+    np.savez(bundle, spec=json.dumps(spec).encode(), reference_q=qs)
+    receipt = tmp_path / "events.json"
+    receipt.write_text(
+        json.dumps({"event_frames": {"impact": 2, "top": 1, "address": 0}})
+    )
+    frames = {}
+    for i, event in enumerate(_passing_events(handedness="left").values()):
+        refit = ArmRefit(qs[i], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, {"trail": 10.0})
+        frames[i] = script.SwingFrame(refit, **event)
+    monkeypatch.setattr(script, "HERE", tmp_path)
+    monkeypatch.setattr(script, "BUNDLE", bundle)
+    monkeypatch.setattr(script, "EVENT_RECEIPT", receipt)
+    monkeypatch.setattr(script, "STRIDE", 1)
+    monkeypatch.setattr(script, "skinned_golfer", lambda spec: spec)
+    monkeypatch.setattr(script, "_Golfer", SyntheticGolfer)
+    monkeypatch.setattr(script, "_solve_all", lambda *args: frames)
+    return script, frames
+
+
+@pytest.mark.parametrize("margin,passed", [(3.0, True), (2.99999, False)])
+def test_export_checks_unrounded_margins_at_every_event(exporter, margin, passed):
+    script, frames = exporter
+    frames[2].joint_limit_margin_deg["LWInputX"] = margin
+    frames[2].joint_limit_margin_deg["RWInputY"] = 0.0  # lead in a left-handed swing
+    script.main()
+    report = load_swing_refit_report(script.HERE / "swing_refit_report.json")
+    assert report["handedness"] == "left"
+    assert list(report["events"]) == list(_GATE.swing_phases)
+    assert report["events"]["impact"]["joint_limit_margin_deg"]["LWInputX"] == margin
+    audit = audit_swing_refit_margins(report, _GATE)
+    assert audit.passed is passed
+    saved = report["trail_margin_audit"]
+    assert saved == json.loads(json.dumps(dataclasses.asdict(audit)))
+    assert saved["bundle_sha256"] == script.sha256(script.BUNDLE)
+    if not passed:
+        assert "impact" in saved["failure_reason"]
+
+
+@pytest.mark.parametrize("invalid", [True, 1.5, -1, 0, 2, 4, 10**100])
+def test_bad_event_indices_do_not_generate_evidence(exporter, invalid) -> None:
+    script, _ = exporter
+    bad = {"address": 0, "top": invalid, "impact": 2}
+    script.EVENT_RECEIPT.write_text(json.dumps({"event_frames": bad}))
+    with pytest.raises(ValueError, match="frame"):
+        script.main()
+    assert not list(script.HERE.glob("swing_refit.*"))
+    assert not (script.HERE / "swing_refit_report.json").exists()
+
+
+def test_unmeasured_lead_angle_does_not_publish_nonfinite_json(exporter):
+    script, frames = exporter
+    frames[2].joint_limit_margin_deg["RWInputX"] = math.nan
+    with pytest.raises(ValueError, match="JSON|finite"):
+        script.main()
+    assert not list(script.HERE.glob("swing_refit*"))
+
+
+def test_an_explicit_finish_must_be_the_last_frame(exporter):
+    script, _ = exporter
+    receipt = json.loads(script.EVENT_RECEIPT.read_text())
+    receipt["event_frames"]["finish"] = 2
+    script.EVENT_RECEIPT.write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match="frame"):
+        script.main()
+    assert not list(script.HERE.glob("swing_refit*"))

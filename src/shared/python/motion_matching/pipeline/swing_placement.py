@@ -393,8 +393,12 @@ def replace_run_markers(
         attachments,
         ik_backend=getattr(args, "ik_backend", "lm"),
     )
+    from src.shared.python.motion_matching.pipeline.address import _refine_address
+
     offsets = {label: attachments[label] for label in calibrated.offsets}
-    address = lane.best_address(kin, calibrated.address2.q)
+    address = _refine_address(
+        lane, kin, calibrated.address2.q, attachments, report=report
+    )
     report["address_marker_rms_m"] = float(address.marker_rms_m)
     updated = replace(
         calibrated,

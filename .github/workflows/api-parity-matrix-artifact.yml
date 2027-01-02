@@ -1,5 +1,6 @@
 # api-parity-matrix-artifact.yml — publish the generated API vs PyQt6 vs web
-# parity matrix after merge. Report-only: it never gates on the count (#17267).
+# parity matrix and the four-surface capability inventory after merge.
+# Report-only: it never gates on the count (#17267) or the inventory (#18334).
 name: API Parity Matrix Artifact
 
 on:
@@ -34,13 +35,26 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v5.4.0
         with:
           python-version: "3.12"
-      # Importing src.config needs these two on top of the pinned Tools tree.
+      # Importing src.config needs numpy and pyyaml on top of the pinned Tools
+      # tree; the inventory also imports the mounted FastAPI app
+      # (src/api/server.py) and the ud-sim-mcp server, which pull the API stack
+      # pinned below. Dropping any pin turns that surface into
+      # "unverifiable-in-CI"; tests/scripts/test_capability_inventory.py fails
+      # when a distribution the probes import is no longer declared (#18332).
       - name: Install import dependencies
         run: |
           set -euo pipefail
           python3 -m venv "${RUNNER_TEMP}/api-parity-venv"
           "${RUNNER_TEMP}/api-parity-venv/bin/python" -m pip install \
-            --disable-pip-version-check "numpy==2.2.6" "pyyaml==6.0.2"
+            --disable-pip-version-check \
+            "numpy==2.2.6" "pyyaml==6.0.2" "pydantic==2.12.5" "jsonschema==4.26.0" \
+            "fastapi==0.136.3" "starlette==1.11.2" "uvicorn==0.58.0" \
+            "pydantic-settings==2.17.0" "slowapi==0.1.10" "email-validator==2.4.0" \
+            "PyJWT==2.15.1" "bcrypt==5.1.0" "python-multipart==0.0.37" \
+            "SQLAlchemy==2.1.10" "alembic==1.20.1" "structlog==26.1.0" \
+            "simpleeval==1.0.8" "defusedxml==0.7.1" "platformdirs==4.16.0" \
+            "scipy==1.15.3" "pandas==2.3.2" "h5py==3.14.0" \
+            "matplotlib==3.11.2" "opencv-python-headless==5.1.0.95"
       - name: Generate the matrix outside the worktree
         run: |
           set -euo pipefail
@@ -48,6 +62,30 @@ jobs:
           "${RUNNER_TEMP}/api-parity-venv/bin/python" \
             -m scripts.generate_api_parity_matrix --out-dir "$dest"
           cat "${dest}/api_parity_matrix.md" >> "$GITHUB_STEP_SUMMARY"
+      # Non-gating (#18334): the inventory lists every discovered surface entry
+      # and the entries the registry has not mapped. The job stays non-gating
+      # (continue-on-error) and the artifact still uploads. A surface that
+      # cannot be introspected or reports zero entries fails this step visibly
+      # (#18332) instead of hiding inside "unverifiable-in-CI": both reports
+      # are written first, the summary is still published, and the exit status
+      # is propagated with an error annotation.
+      - name: Generate the four-surface capability inventory (report-only)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/api-parity-matrix"
+          status=0
+          "${RUNNER_TEMP}/api-parity-venv/bin/python" \
+            -m scripts.capability_registry.inventory --out-dir "$dest" \
+            --commit-sha "${{ github.sha }}" --run-date "$(date -u +%F)" \
+            --fail-on-missing-surface || status=$?
+          if [ -f "${dest}/capability_inventory.md" ]; then
+            cat "${dest}/capability_inventory.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Capability inventory::A surface is missing from the inventory; see capability_inventory.md in the api-parity-matrix artifact."
+          fi
+          exit "$status"
       - name: Upload API parity matrix artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -55,5 +93,7 @@ jobs:
           path: |
             ${{ runner.temp }}/api-parity-matrix/api_parity_matrix.json
             ${{ runner.temp }}/api-parity-matrix/api_parity_matrix.md
+            ${{ runner.temp }}/api-parity-matrix/capability_inventory.json
+            ${{ runner.temp }}/api-parity-matrix/capability_inventory.md
           if-no-files-found: error
           retention-days: 14

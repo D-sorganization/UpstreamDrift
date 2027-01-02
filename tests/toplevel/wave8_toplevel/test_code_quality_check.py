@@ -102,6 +102,18 @@ class TestCheckBannedPatterns:
         issues = cqc.check_banned_patterns(["raise NotImplementedError()"], py_file)
         assert any("NotImplementedError" in m for _, m, _ in issues)
 
+    @pytest.mark.unit
+    def test_except_not_implemented_is_legitimate(self, py_file: Path) -> None:
+        # Catching the error (an engine signalling "not supported") is not
+        # a placeholder; only raising/mentioning it bare is.
+        lines = [
+            "        except NotImplementedError as exc:",
+            "        except (TypeError, NotImplementedError):",
+            "    NotImplementedError,",
+        ]
+        issues = cqc.check_banned_patterns(lines, py_file)
+        assert not any("NotImplementedError" in m for _, m, _ in issues)
+
     def test_detects_template_placeholder(self, py_file: Path) -> None:
         issues = cqc.check_banned_patterns(["# your name here"], py_file)
         assert issues

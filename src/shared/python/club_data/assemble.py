@@ -10,6 +10,8 @@ from typing import Any, NoReturn, Protocol, runtime_checkable
 
 import numpy as np
 
+from src.shared.python.club_data.address import Address, MountedHead, solve_address
+
 logger = logging.getLogger(__name__)
 
 SW_FULCRUM_M: float = 0.3556
@@ -149,13 +151,17 @@ class AssembledClub:
     swingweight_code: str
     moi_butt_kg_m2: float
     moi_head_butt_kg_m2: float
+    address: Address | None = None
+    mounted_head: MountedHead | None = None
 
     def __eq__(self, other: object) -> bool:
         """Compare scalar fields and read-only profile arrays element-wise."""
         if not isinstance(other, AssembledClub):
             return NotImplemented
         if (
-            self.build_id != other.build_id
+            self.mounted_head != other.mounted_head
+            or self.address != other.address
+            or self.build_id != other.build_id
             or self.swingweight_code != other.swingweight_code
         ):
             return False
@@ -310,15 +316,13 @@ def _format_sw(sw_points: float) -> str:
     return f"{_SW_LETTERS[idx // 10]}{idx % 10}"
 
 
-def assemble(build: ClubBuildLike) -> AssembledClub:
-    """Assemble trimmed shaft profiles, mass, balance point, swingweight, and MOI."""
-    build_id = _attr(build, "build_id", "ClubBuild")
-    if not isinstance(build_id, str) or not build_id.strip():
-        _fail("build_id must be a non-empty string", "INVALID_BUILD_STRUCTURE")
-    _validate_metadata(_attr(build, "metadata", "ClubBuild"))
-    shaft, grip = _attr(build, "shaft", "ClubBuild"), _attr(build, "grip", "ClubBuild")
-    head, hosel = _attr(build, "head", "ClubBuild"), _attr(build, "hosel", "ClubBuild")
+def _trimmed_profiles(
+    build: ClubBuildLike, shaft: object
+) -> tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Validate the raw shaft profile and cut it to the trimmed length.
 
+    Returns ``(trimmed_len, s_m, ei_nm2, gj_nm2, rho_lin_kg_m)``.
+    """
     raw_len = _finite_float(_attr(shaft, "raw_length_m", "shaft"), "raw_length_m")
     butt_trim = _finite_float(_attr(build, "butt_trim_m", "ClubBuild"), "butt_trim_m")
     tip_trim = _finite_float(_attr(build, "tip_trim_m", "ClubBuild"), "tip_trim_m")
@@ -347,6 +351,40 @@ def assemble(build: ClubBuildLike) -> AssembledClub:
     ):
         _fail("invalid shaft profile domain or positivity", "INVALID_PROFILE_VALUE")
 
+    mask, s_arr = _slice_stations(s_raw, cut_start, cut_end, raw_len, trimmed_len)
+    ei_arr = _slice_profile(s_raw, ei_raw, cut_start, cut_end, mask)
+    gj_arr = _slice_profile(s_raw, gj_raw, cut_start, cut_end, mask)
+    rho_arr = _slice_profile(s_raw, rho_raw, cut_start, cut_end, mask)
+    return trimmed_len, s_arr, ei_arr, gj_arr, rho_arr
+
+
+def assemble(build: ClubBuildLike) -> AssembledClub:
+    """Assemble trimmed shaft profiles, mass, balance point, swingweight, and MOI."""
+    build_id = _attr(build, "build_id", "ClubBuild")
+    if not isinstance(build_id, str) or not build_id.strip():
+        _fail("build_id must be a non-empty string", "INVALID_BUILD_STRUCTURE")
+    _validate_metadata(_attr(build, "metadata", "ClubBuild"))
+    shaft, grip = _attr(build, "shaft", "ClubBuild"), _attr(build, "grip", "ClubBuild")
+    head, hosel = _attr(build, "head", "ClubBuild"), _attr(build, "hosel", "ClubBuild")
+
+    # Older axial-only builds have no face or bore fixture.
+    address = None
+    mounted_head = None
+    setup = getattr(build, "setup", None)
+    if setup is not None:
+        address = solve_address(
+            convention=setup.address_convention,
+            axis=hosel.hosel_axis,
+            origin_m=hosel.hosel_origin_m,
+            depth_m=hosel.insertion_depth_m,
+            sole_z_m=head.sole_z_m,
+            face_frame=setup.face_frame,
+        )
+        mounted_head = address.mount_head(head.mass_kg, head.cg_m, head.inertia_kg_m2)
+        head = hosel
+
+    trimmed_len, s_arr, ei_arr, gj_arr, rho_arr = _trimmed_profiles(build, shaft)
+
     m_grip = _finite_float(_attr(grip, "mass_kg", "grip"), "grip.mass_kg")
     l_grip = _finite_float(_attr(grip, "length_m", "grip"), "grip.length_m")
     centroid = _finite_float(getattr(grip, "centroid_m", l_grip / 2), "grip.centroid_m")
@@ -365,11 +403,6 @@ def assemble(build: ClubBuildLike) -> AssembledClub:
     x_head = _canon(trimmed_len - d_hosel + dx_head)
     if l_grip < 0.0 or i_head_cg < 0.0 or d_hosel < 0.0 or x_head <= 0.0:
         _fail("invalid grip, head, or hosel geometry", "INVALID_PROFILE_VALUE")
-
-    mask, s_arr = _slice_stations(s_raw, cut_start, cut_end, raw_len, trimmed_len)
-    ei_arr = _slice_profile(s_raw, ei_raw, cut_start, cut_end, mask)
-    gj_arr = _slice_profile(s_raw, gj_raw, cut_start, cut_end, mask)
-    rho_arr = _slice_profile(s_raw, rho_raw, cut_start, cut_end, mask)
 
     m_shaft, m1_shaft, i_shaft = _shaft_moments(s_arr, rho_arr)
     m_total = _canon(m_grip + m_shaft + m_head)
@@ -396,6 +429,8 @@ def assemble(build: ClubBuildLike) -> AssembledClub:
     )
     return AssembledClub(
         build_id=build_id,
+        address=address,
+        mounted_head=mounted_head,
         trimmed_length_m=trimmed_len,
         s_m=s_arr,
         ei_nm2=ei_arr,
@@ -436,7 +471,9 @@ def verify_assembled_club(
         _fail("candidate must be AssembledClub", "FORGED_OR_MISMATCHED_RECORD")
     expected = assemble(build)
     if (
-        candidate.build_id != expected.build_id
+        candidate.mounted_head != expected.mounted_head
+        or candidate.address != expected.address
+        or candidate.build_id != expected.build_id
         or candidate.swingweight_code != expected.swingweight_code
     ):
         _fail("identity or swingweight mismatch", "FORGED_OR_MISMATCHED_RECORD")

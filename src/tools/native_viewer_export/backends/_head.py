@@ -64,7 +64,7 @@ def write_obj(path: Path, vertices: Any, faces: Any, *, smooth: bool = False) ->
 def head_mesh_files(
     spec: Mapping[str, Any], directory: Path, doc: AppearanceDocument | None = None
 ) -> list[HeadMeshFile]:
-    """OBJ files of the head parts in the spec head body frame (may be empty)."""
+    """Head OBJs in the spec body frame, with smooth skin and hair normals."""
     doc = doc or AppearanceDocument()
     anchor = resolve_head_anchor(spec)
     if anchor is None or not doc.head.enabled:
@@ -79,7 +79,10 @@ def head_mesh_files(
     for part in parts:
         path = directory / f"head_{part.name}.obj"
         write_obj(
-            path, part.mesh.vertices, part.mesh.faces, smooth=part.name == HAIR_PART
+            path,
+            part.mesh.vertices,
+            part.mesh.faces,
+            smooth=part.material == "skin" or part.name in (HAIR_PART, "hair"),
         )
         rgba = materials[part_material_name(part, doc)].rgba
         out.append(HeadMeshFile(part.name, anchor.body, path, rgba))

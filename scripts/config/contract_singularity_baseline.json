@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "issue": "#15794",
+  "description": "Ratchet for cross-engine contracts that must have one definer. Entries may only be removed; scripts/ci/check_contract_singularity.py fails on a new definer and on a stale entry.",
+  "scan_roots": ["src"],
+  "governed_classes": {
+    "SimulationOutput": [
+      {
+        "path": "src/shared/python/biomechanics/simulation_output.py",
+        "reason": "#15776 WP-1 canonical GRF/CoP record; the declared single source the other two should re-export."
+      },
+      {
+        "path": "src/shared/python/hand_load_nullspace/simulation_output.py",
+        "reason": "#15794 B2 single-frame record with the DynamicsQuery seam; consolidation pending."
+      },
+      {
+        "path": "src/shared/python/reporting/swing_report/simulation_output.py",
+        "reason": "#15913 SRP-0 swing-report series record; consolidation pending."
+      }
+    ],
+    "DynamicsQuery": [
+      {
+        "path": "src/shared/python/hand_load_nullspace/simulation_output.py",
+        "reason": "#15794 B2 optional live-query seam (M(q), C+g, J_midhands)."
+      }
+    ]
+  },
+  "governed_module_suffixes": {
+    "_reference_fixture.py": [
+      {
+        "path": "src/engines/physics_engines/opensim/python/motion_matching/canonical_v2_reference_fixture.py",
+        "reason": "#15934 A1 canonical-v2/capture-A fixture; duplicate of the #15842 module, consolidation pending."
+      },
+      {
+        "path": "src/motion_capture/a1_reference_fixture.py",
+        "reason": "#15842 A1 capture-A fixture; the one B3 conformance (#16215) binds to."
+      }
+    ]
+  }
+}

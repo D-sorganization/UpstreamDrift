@@ -52,7 +52,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import partial
-import hashlib
 import json
 import logging
 import os
@@ -60,6 +59,11 @@ from pathlib import Path
 import subprocess
 import sys
 from typing import Any, Final
+
+from src.tools.native_viewer_export.render_provenance import (
+    manifest_record,
+    verified_inputs,
+)
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 os.environ.setdefault("MPLBACKEND", "Agg")
@@ -346,10 +350,6 @@ def _strict_audit(
     return reason == ""
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _git_commit() -> str | None:
     try:
         out = subprocess.run(
@@ -384,6 +384,7 @@ def _clip_entry(
     files = sorted(p.relative_to(out_dir).as_posix() for p in result.paths.values())
     entry.update(
         status="rendered",
+        model_provenance=manifest_record(result),
         files=files,
         frames_by_suffix=dict(result.frames_by_suffix),
     )
@@ -459,7 +460,7 @@ def run_showcase(
         "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "capture": plan.capture,
         "swings": list(plan.swings),
-        "inputs_sha256": {n: _sha256(p) for n, p in plan.swings.items()},
+        "inputs_sha256": verified_inputs(plan.swings, entries),
         "engines": list(plan.engines),
         "encoding": {
             "width": plan.size[0],
