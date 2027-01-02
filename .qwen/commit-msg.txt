@@ -1,0 +1,17 @@
+feat(assets): sculpted folded polo collar with a rolled fold (#17985)
+
+The collar was a flat flange: a stand and a leaf joined by a two-step
+corner, with every leaf row laid hard against the shirt. Its fold is now a
+half turn of the fold's width sampled in five steps, and the leaf stands
+flare_m off the chest midway down before easing back to the clearance at
+its hem, so the points settle over the clavicle.
+
+The collar's weights were the shirt's per station, whose neck share jumps
+from one station to the next. They are now evened along the ring (as the
+belt's already were), which takes the collar's self-crossings at the top of
+the backswing from 68 to 0 and keeps it one piece when posed.
+
+The self-intersection counter moves from the hand audit into
+mesh_penetration, so the collar tests reuse it instead of duplicating it.
+
+Model: subq/subq-savant-1.4

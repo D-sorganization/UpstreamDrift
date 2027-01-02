@@ -1,0 +1,6 @@
+fix(assets): give the evened collar weights a shape-free array type
+
+`_even` returns the generic `Array`, so the reshaped ring must be declared
+as one rather than left at numpy's inferred fixed shape.
+
+Model: subq/subq-savant-1.4
