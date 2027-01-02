@@ -367,8 +367,20 @@ class UpstreamDriftLauncher(QMainWindow):
         # window's icon. The AppUserModelID is what fixes the Windows taskbar
         # icon; setting only the window icon (as before) was not enough.
         candidates = [ASSETS_DIR / name for name in CANONICAL_ICON_CANDIDATES]
+        app = QApplication.instance()
+        platform_name = getattr(app, "platformName", None)
+        if (
+            app is not None
+            and callable(platform_name)
+            and platform_name() == "offscreen"
+        ):
+            # Headless run (e.g. CI): there is no taskbar to brand, and
+            # QApplication.setWindowIcon segfaulted under the offscreen
+            # Qt platform inside apply_window_icon (#18571). Passing
+            # app=None keeps the window icon and skips the app-level call.
+            app = None
         apply_window_icon(
-            app=QApplication.instance(),
+            app=app,
             window=self,
             icon_candidates=candidates,
             app_id=_APP_USER_MODEL_ID,

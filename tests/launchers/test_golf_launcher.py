@@ -163,6 +163,27 @@ def test_window_icon_declares_app_user_model_id(qapp) -> None:
     assert mock_apply.call_args.kwargs.get("app_id") == _APP_USER_MODEL_ID
 
 
+def test_load_window_icon_skips_app_level_icon_on_offscreen_platform() -> None:
+    """Regression (#18571): on the offscreen Qt platform (headless CI),
+    ``QApplication.setWindowIcon`` segfaulted inside the vendored
+    ``apply_window_icon`` (window_icon.py:183), crashing the xdist worker
+    in ``test_get_model``. There is no taskbar to brand headlessly, so the
+    launcher must pass ``app=None`` (window icon only) on offscreen."""
+    fake_app = MagicMock()
+    fake_app.platformName.return_value = "offscreen"
+    with (
+        patch(
+            "src.launchers.upstream_drift_launcher.QApplication.instance",
+            return_value=fake_app,
+        ),
+        patch("src.launchers.upstream_drift_launcher.apply_window_icon") as mock_apply,
+    ):
+        UpstreamDriftLauncher._load_window_icon(SimpleNamespace())
+
+    mock_apply.assert_called_once()
+    assert mock_apply.call_args.kwargs.get("app") is None
+
+
 def test_init_registry_exception(qapp) -> None:
     with (
         patch_launcher_ui(),
