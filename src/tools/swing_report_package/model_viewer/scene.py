@@ -6,6 +6,7 @@ bodies per vertex. Quaternions are w, x, y, z and turn body axes into world axes
 Positions and lengths are in metres, times in seconds, masses in kilograms and
 inertia in kg m². ``load_value`` is in newtons where ``load_kind`` is ``force``
 and in newton-metres where it is ``moment``.
+``closure_deg_s`` holds the named rate-of-closure series; NaN is a gap.
 The viewer shows what the file holds; it does not fit, filter or solve anything.
 """
 
@@ -55,6 +56,10 @@ LAYERS: dict[str, dict[str, Shape]] = {
         "segment_mass_kg": ("S",),
         "segment_inertia_kg_m2": ("S", 3, 3),
     },
+    "closure": {
+        "closure_names": ("C",),
+        "closure_deg_s": ("T", "C"),
+    },
     "loads": {
         "load_names": ("V",),
         "load_kind": ("V",),
@@ -64,6 +69,7 @@ LAYERS: dict[str, dict[str, Shape]] = {
     },
 }
 _TEXT = {"body_names", "point_names", "event_names", "handedness"} | {
+    "closure_names",
     "load_names",
     "load_kind",
     "load_case",
@@ -77,7 +83,7 @@ _INDEX = {
 }
 _UNIT_TOLERANCE = 1e-3
 #: Sizes that must not be zero when their fields are given.
-_NOT_EMPTY = frozenset("BPSVNFK")
+_NOT_EMPTY = frozenset("BPSVNFKC")
 _UNIQUE = ("body_names", "point_names", "event_names")
 
 
@@ -112,6 +118,9 @@ def _typed(name: str, array: np.ndarray, sizes: Mapping[str | int, int]) -> np.n
             "load_value contains non-finite values or partial gaps",
         )
         return values
+    if name == "closure_deg_s":  # NaN is a gap
+        _require(not np.isinf(array).any(), f"{name} contains non-finite values")
+        return array.astype(np.float64)
     _require(not (~np.isfinite(array)).any(), f"{name} contains non-finite values")
     return array.astype(np.float64)
 

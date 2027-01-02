@@ -3554,6 +3554,50 @@ export interface PuttSimulationResponse {
 }
 
 /**
+ * Values at impact; null where the data cannot say.
+ */
+export interface RateOfClosureImpact {
+  handle_twist_deg_s: number | null;
+  swing_plane_deg_s: number | null;
+  closing_deg_s: number | null;
+  figure_8_closing_deg_s: number | null;
+  shaft_elevation_deg: number | null;
+  twist_to_closing_ratio: number | null;
+}
+
+/**
+ * One swing's handle orientations and clubhead path in a z-up world (#18584).
+ */
+export interface RateOfClosureRequest {
+  times_s: number[];
+  /** Handle frame local-to-world matrices (captures) */
+  club_rotations?: [[number, number, number], [number, number, number], [number, number, number]][] | null;
+  /** Club body-to-world quaternions (model output) */
+  club_quat_wxyz?: [number, number, number, number][] | null;
+  /** Unit shaft axis, local */
+  grip_to_head_local: [number, number, number];
+  clubhead_positions_m: [number, number, number][];
+  /** Downswing window for the swing plane fit */
+  plane_window_s: [number, number];
+  impact_time_s: number;
+  handedness: "right" | "left";
+}
+
+/**
+ * Rates in deg/s, positive closing the face; null marks a missing sample.
+ */
+export interface RateOfClosureResponse {
+  definitions: string;
+  handle_twist_deg_s: (number | null)[];
+  swing_plane_deg_s: (number | null)[];
+  closing_deg_s: (number | null)[];
+  figure_8_closing_deg_s: (number | null)[];
+  twist_release_time_s: number | null;
+  plane_rms_m: number;
+  at_impact: RateOfClosureImpact;
+}
+
+/**
  * Metadata about a motion capture recording.
  */
 export interface RecordingInfo {
