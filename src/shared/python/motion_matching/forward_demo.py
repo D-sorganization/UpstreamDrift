@@ -293,6 +293,8 @@ def _case(
 
 def main(argv: list[str] | None = None) -> int:
     """Run baseline and intervention; 0 when both reach impact, else 1."""
+    from src.shared.python.motion_matching.forward_demo_video import write_video
+
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("bundle", type=Path, help="same-input bundle (.npz)")
     parser.add_argument("impact", type=int, help="impact step of the bundle")
@@ -321,6 +323,10 @@ def main(argv: list[str] | None = None) -> int:
         )
     text = json.dumps(document, indent=2, allow_nan=False)
     (out / "summary.json").write_text(text, encoding="utf-8")
+    runs = {name: run for name, (run, _) in results.items()}
+    rows = {name: row for name, (_, row) in results.items()}
+    bundle = InputBundle.load(args.bundle)
+    write_video(out / "swing.gif", runs, rows, bundle, document["note"])
     return 0 if all(row["reached_impact"] for _, row in results.values()) else 1
 
 

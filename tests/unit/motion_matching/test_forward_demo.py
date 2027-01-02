@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from src.shared.python.motion_matching import forward_demo as demo
+from src.shared.python.motion_matching import forward_demo_video as video
 
 pytestmark = pytest.mark.unit
 EVIDENCE = demo.REPOSITORY / "docs/development/full_body_models/evidence"
@@ -63,7 +64,7 @@ def bundle():
     return replace(loaded, target_time_s=clock, **changes)
 
 
-def test_intervention_acts_through_integrated_bounded_torques(bundle):
+def test_intervention_acts_through_integrated_bounded_torques(bundle, tmp_path):
     base = demo.simulate(bundle, 12)
     np.testing.assert_array_equal(base.q, demo.simulate(bundle, 12).q)
     assert np.all((base.torque >= base.lower) & (base.torque <= base.upper))
@@ -77,6 +78,14 @@ def test_intervention_acts_through_integrated_bounded_torques(bundle):
     column = weak.joints.index("lumbar_flexion")
     assert np.any(base.torque[:, column]) and not np.any(weak.torque[:, column])
     assert np.any(base.q[-1] != weak.q[-1])
+    image = pytest.importorskip("PIL.Image")
+    runs = {"baseline": base, "intervention": weak}
+    rows = {"baseline": row, "intervention": demo.summarise(weak, bundle)}
+    path = video.write_video(tmp_path / "a.gif", runs, rows, bundle, "n")
+    with image.open(path) as gif:
+        assert gif.n_frames == 13
+    with pytest.raises(ValueError, match="matching"):
+        video.write_video(path, runs, {}, bundle, "n")
 
 
 def test_divergence_is_reported_and_never_scored(bundle, monkeypatch):
