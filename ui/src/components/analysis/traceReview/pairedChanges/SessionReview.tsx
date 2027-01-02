@@ -1,3 +1,4 @@
+import { EndpointTiming } from './EndpointTiming';
 import { useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
@@ -194,6 +195,15 @@ function Session({ example, events }: { example: Clip; events: Event[] }) {
                 Change is end minus start in each file. Each complete session pair counts once. The
                 single reference is separate. Changes do not grade performance.
               </p>
+              <EndpointTiming
+                example={example}
+                trials={trials}
+                channel={channel}
+                from={from}
+                to={to}
+                selected={selected}
+                onSelect={setSelected}
+              />
             </>
           )}
         </>

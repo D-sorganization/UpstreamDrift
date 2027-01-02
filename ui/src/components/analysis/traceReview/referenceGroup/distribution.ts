@@ -4,8 +4,9 @@ export type Golfer = { id: number; clips: Clip[]; bytes: number };
 
 /** Unit "1" marks a ratio, which reads as a bare number. */
 export const suffix = (unit: string) => (unit === '1' ? '' : ' ' + unit);
+export const displayValue = (value: number) => Number(value.toPrecision(5));
 export const reading = (value: number, unit: string) =>
-  String(Number(value.toPrecision(5))) + suffix(unit);
+  String(displayValue(value)) + suffix(unit);
 
 export const HALF_TURN = new Map([['deg', 180], ['degrees', 180], ['°', 180], ['rad', Math.PI], ['radians', Math.PI]]);
 
@@ -83,11 +84,11 @@ export async function importGolfer(player: Clip, previous: Golfer[], files: File
   const bytes = files.reduce((total, file) => total + file.size, 0);
   const existing = previous.flatMap((row) => row.clips);
   if (!files.length || files.length + existing.length > 60)
-    throw new RangeError('Choose one or more files, up to 60 swings total');
+    throw new RangeError('Choose one or more files, up to 60 reference swings total');
   if (files.some((file) => file.size > 16 * 1024 * 1024))
     throw new RangeError('Each file must be at most 16 MiB');
   if (previous.reduce((n, row) => n + row.bytes, bytes) > 32 * 1024 * 1024)
-    throw new RangeError('Keep the batch within 32 MiB');
+    throw new RangeError('Keep the reference group within 32 MiB');
   const clips: Clip[] = [];
   for (const file of files) {
     const clip = await open(file);

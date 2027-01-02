@@ -80,3 +80,55 @@ it('keeps the session across review layouts and drops it with the clips', async 
   await user.click(screen.getByRole('button', { name: 'Clear Clips' }));
   expect(screen.queryByRole('region', { name: 'Paired Changes' })).toBeNull();
 });
+
+it('exposes incomplete timing windows and links range controls to the swing inspector', async () => {
+  const user = userEvent.setup();
+  render(<TraceReview />);
+  await user.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', 30);
+  await user.click(await screen.findByRole('button', { name: 'Compare Paired Changes' }));
+  load('Session Swings', 11, 12, 13);
+  await user.click(await screen.findByRole('checkbox'));
+  await user.click(screen.getByRole('button', { name: 'Check Endpoint Timing' }));
+  const second = screen.getByRole('button', { name: /Swing 2.*Incomplete/ });
+  second.focus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByLabelText('Inspect Swing')).toHaveValue('1');
+  expect(second).toHaveAttribute('aria-pressed', 'true');
+  expect(second).toHaveTextContent('3/9');
+  expect(screen.getByText('Above 0 · Overlap 0 · Below 0 · Incomplete 3')).toBeVisible();
+  await user.selectOptions(screen.getByLabelText('Shift Each Event'), '2');
+  expect(second).toHaveTextContent('3/25');
+  expect(screen.getByText(/Median change \+2 deg/)).toBeVisible();
+  await user.click(screen.getByRole('checkbox'));
+  expect(screen.queryByLabelText('Shift Each Event')).toBeNull();
+});
+
+it('previews the current handout and clears a stale download on edits', async () => {
+  const user = userEvent.setup();
+  render(<TraceReview />);
+  await user.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', 30);
+  await user.click(await screen.findByRole('button', { name: 'Compare Paired Changes' }));
+  load('Session Swings', 11, 12, 13);
+  await user.click(await screen.findByRole('checkbox'));
+  await user.click(screen.getByRole('button', { name: 'Check Endpoint Timing' }));
+  await user.click(screen.getByRole('button', { name: 'Prepare Session Handout' }));
+  await user.type(screen.getByLabelText('Coach Cue'), 'Keep the tempo.');
+  const preview = screen.getByRole('button', { name: 'Preview Handout' });
+  await user.click(preview);
+  const frame = screen.getByTitle('Session Handout Preview');
+  expect(frame).toHaveAttribute('sandbox', '');
+  expect(frame.getAttribute('srcdoc')).toContain('Keep the tempo.');
+  expect(frame.getAttribute('srcdoc')).not.toMatch(/take-11|take-12|take-13|C1/);
+  expect(screen.getByRole('button', { name: 'Save Handout' })).toBeEnabled();
+  await user.selectOptions(screen.getByLabelText('Inspect Swing'), '1');
+  expect(screen.queryByTitle('Session Handout Preview')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Save Handout' })).toBeNull();
+  await user.click(preview);
+  await user.selectOptions(screen.getByLabelText('Shift Each Event'), '2');
+  expect(screen.queryByTitle('Session Handout Preview')).toBeNull();
+  await user.click(preview);
+  await user.type(screen.getByLabelText('Coach Cue'), ' Again.');
+  expect(screen.queryByRole('button', { name: 'Save Handout' })).toBeNull();
+});
