@@ -83,7 +83,10 @@ def test_address_wrist_bounds(stage: str) -> None:
 
 def test_wrist_stop_redistributes_weld_correction() -> None:
     """A saturated wrist must not discard the free arm's closure correction."""
-    from src.shared.python.motion_matching.full_body_ik import _run_lm_loop
+    from src.shared.python.motion_matching.full_body_ik import (
+        SolvePoseOptions,
+        _run_lm_loop,
+    )
 
     jac = np.array([[10.0, 10.0], [1.0, 0.0]])
     target = np.array([-1.0, -0.2])
@@ -93,8 +96,7 @@ def test_wrist_stop_redistributes_weld_correction() -> None:
         np.ones(2, dtype=bool),
         np.array([0.0, -1.0]),
         np.ones(2),
-        iterations=3,
-        redistribute_bounds=True,
+        SolvePoseOptions(iterations=3, redistribute_bounds=True),
     )
     assert q[0] == 0.0
     assert abs(q.sum() + 0.1) < 1e-5
