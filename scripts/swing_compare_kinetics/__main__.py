@@ -29,9 +29,20 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _extrema(a, b, clock) -> dict[str, object]:
+    """Peaks and largest difference, or "unavailable" when there are no samples."""
+    keys = ("swing_peak", "reference_peak", "largest_difference", "at_reference_time_s")
+    if not len(clock):
+        return dict.fromkeys(keys, "unavailable")
+    worst = int(np.argmax(np.abs(a - b)))
+    values = (a[np.argmax(np.abs(a))], b[np.argmax(np.abs(b))], (a - b)[worst], clock[worst])
+    return dict(zip(keys, map(float, values), strict=True))
+
+
 def _rows(swings, frames, clock) -> list[dict[str, object]]:
     """Peaks and largest event-aligned difference, absolute and normalised."""
     rows: list[dict[str, object]] = []
+    valid = np.logical_and(*(s.valid(f) for s, f in zip(swings, frames, strict=True)))
     for package in PACKAGES:
         for channel in package.channels:
             for kind, unit, read in (
@@ -40,6 +51,7 @@ def _rows(swings, frames, clock) -> list[dict[str, object]]:
             ):
                 a, b = (sample(read(s), f) for s, f in zip(swings, frames, strict=True))
                 worst = int(np.argmax(np.abs(a - b)))
+                trusted = _extrema(a[valid], b[valid], clock[valid])
                 rows.append({
                     "package": package.key, "channel": channel.label,
                     "kind": kind, "unit": unit,
@@ -47,6 +59,8 @@ def _rows(swings, frames, clock) -> list[dict[str, object]]:
                     "reference_peak": float(b[np.argmax(np.abs(b))]),
                     "largest_difference": float((a - b)[worst]),
                     "at_reference_time_s": float(clock[worst]),
+                    "valid_samples": int(valid.sum()),
+                    **{f"valid_{key}": value for key, value in trusted.items()},
                 })
     return rows
 

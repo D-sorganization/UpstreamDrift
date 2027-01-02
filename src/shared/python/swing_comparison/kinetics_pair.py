@@ -52,6 +52,15 @@ class Swing:
             raise ValueError(f"{self.label}: pelvis force residual must be finite (T, 3)")
         return (np.linalg.norm(residual, axis=1) > limit_n).astype(float)
 
+    def valid(self, frames: np.ndarray) -> np.ndarray:
+        """True at fractional frames that are trusted and within the residual limit.
+
+        A sample between two frames is valid only if both frames are. Raises
+        ``ValueError`` when residual evidence is missing or not finite.
+        """
+        trusted = frames <= float(self.data["last_trusted"]) + 1e-9
+        return np.asarray(trusted & (sample(self.over_limit(), frames) <= 1e-9))
+
     def event(self, name: str) -> float:
         """Fractional frame of a named swing event."""
         names = [str(item) for item in self.data["ev_names"]]

@@ -12,6 +12,7 @@ from scripts.swing_compare_kinetics.packages import (
     _integral,
     upper_lower_momentum,
 )
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.swing_comparison.kinetics_pair import (
     REQUIRED,
     Swing,
@@ -125,3 +126,48 @@ def test_cli_builds_video_and_tables(tmp_path: Path) -> None:
     assert next(out.glob("K01_*.mp4")).stat().st_size > 0
     assert "normalised" in (out / "summary.csv").read_text(encoding="utf-8")
     assert "Synthetic data" in (out / "SUMMARY.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("case", ["marked", "untrusted", "unknown", "all_invalid"])
+def test_summary_reports_maxima_over_valid_samples_only(case: str) -> None:
+    clean = synthetic() | {
+        "fit_residual_F": np.zeros((60, 3)),
+        "last_trusted": np.array(50),
+    }
+    residual = np.zeros((60, 3))
+    changes: dict[str, np.ndarray] = {"fit_residual_F": residual}
+    if case == "marked":
+        residual[30:, 0] = 99.0
+    elif case == "untrusted":
+        changes["last_trusted"] = np.array(30)
+    elif case == "unknown":
+        residual[30:, 0] = np.nan
+    else:
+        residual[:, 0] = 99.0
+    grip = np.tile([1.0, 0.0, 0.0], (60, 1))
+    grip[31:] *= 100.0
+    swings = (
+        Swing(clean | changes | {"grip_F": grip}, "A", 1.8),
+        Swing(clean | {"grip_F": np.zeros((60, 3))}, "B", 1.8),
+    )
+    frames = np.array([10.0, 20.0, 40.0])
+    if case == "unknown":  # no residual evidence: refuse rather than report
+        with pytest.raises(ValueError, match="residual"):
+            cli._rows(swings, (frames, frames), frames / 100)
+        return
+    rows = cli._rows(swings, (frames, frames), frames / 100)
+    found = {r["kind"]: r for r in rows if r["channel"] == "Net force on club"}
+    for kind, scale in (("absolute", 1.0), ("normalised", 80.0 * GRAVITY_M_S2)):
+        row = found[kind]
+        assert row["swing_peak"] == pytest.approx(100.0 / scale)
+        if case == "all_invalid":
+            assert row["valid_samples"] == 0
+            for key in ("swing_peak", "reference_peak", "largest_difference"):
+                assert row[f"valid_{key}"] == "unavailable"
+            assert row["valid_at_reference_time_s"] == "unavailable"
+        else:
+            assert row["valid_samples"] == 2
+            assert row["valid_swing_peak"] == pytest.approx(1.0 / scale)
+            assert row["valid_largest_difference"] == pytest.approx(1.0 / scale)
+            assert row["valid_reference_peak"] == 0.0
+            assert row["valid_at_reference_time_s"] == pytest.approx(0.1)
