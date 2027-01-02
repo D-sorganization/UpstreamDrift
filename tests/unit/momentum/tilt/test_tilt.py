@@ -47,11 +47,6 @@ def test_axis_tilt_rejects_bad_shape() -> None:
         tilt.axis_tilt(np.zeros((2, 2)), RIGHT)
 
 
-def test_broken_at_the_fold() -> None:
-    out = tilt.break_folds(np.array([80.0, 89.0, -89.0, -80.0]))
-    assert np.isnan(out[2]) and out[3] == -80.0
-
-
 def test_small_or_held_momentum_is_blank(context: Context) -> None:
     frames = list(context.payload.frames)
     name = context.groups[0]

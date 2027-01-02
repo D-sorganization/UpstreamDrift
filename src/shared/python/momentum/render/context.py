@@ -158,10 +158,20 @@ class Context:
             framing,
         )
 
-    def _event_fit(self, row: int, size: tuple[int, int]) -> Camera:
+    def _event_fit(self, row: int, size: tuple[int, int], fill: float = 0.72) -> Camera:
         """Camera fitted to the pose at ``row`` alone."""
         ends = [track[row] for track in self.pose.segments.values()]
-        return fit_camera(np.concatenate(ends), self.camera.direction, size, fill=0.72)
+        return fit_camera(np.concatenate(ends), self.camera.direction, size, fill=fill)
+
+    def event_half_height(
+        self, direction: Point, size: tuple[int, int], fill: float
+    ) -> float:
+        """Half height that holds every event pose seen from ``direction``."""
+        seen = replace(self, camera=replace(self.camera, direction=direction))
+        return max(
+            seen._event_fit(r, size, fill).half_height_m
+            for r in self.pose.events.values()
+        )
 
     def camera_for(
         self, row: int, size: tuple[int, int] = (MAIN_WIDTH, VIEW_SIZE[1])

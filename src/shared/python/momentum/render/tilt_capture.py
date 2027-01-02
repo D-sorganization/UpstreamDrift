@@ -36,6 +36,11 @@ def _events(context: Context) -> dict[str, float]:
     return {n: float(context.pose.time_s[context.pose.events[n]]) for n in EVENTS}
 
 
+def _window(context: Context) -> tuple[float, float]:
+    events = _events(context)
+    return events["top"], events["impact"] + tilt.FOLLOW_THROUGH_S
+
+
 def pane(context: Context, row: int, label: str) -> Image.Image:
     """The torus golfer alone, captioned, for a two-view frame."""
     stage = Stage(
@@ -45,6 +50,14 @@ def pane(context: Context, row: int, label: str) -> Image.Image:
     image = render_stage(stage, camera=camera, size=CLIP_PANE)
     draw = ImageDraw.Draw(image)
     draw.text((24, 18), label, font=_font(32), fill=FOREGROUND)
+    angles = tilt.ring_angles(context, row, "group_com")
+    for number, (name, angle) in enumerate(angles.items()):
+        draw.text(
+            (24, 70 + 34 * number),
+            f"{name.title()}: {angle}",
+            font=_font(26),
+            fill=hex_colour(name),
+        )
     return image
 
 
@@ -55,17 +68,13 @@ def two_view_frame(
     frame = Image.new("RGB", VIEW_SIZE, BACKGROUND)
     for column, view in enumerate(views.values()):
         frame.paste(pane(view, row, view.view_label), (column * CLIP_PANE[0], 0))
-    draw = ImageDraw.Draw(frame)
-    for number, name in enumerate(context.groups):
-        draw.text(
-            (24, 70 + 34 * number), name.title(), font=_font(24), fill=hex_colour(name)
-        )
     plot = tilt.tilt_plot(
         [context.pose.time_s],
         [context],
         events=_events(context),
+        window=_window(context),
         cursor=float(context.pose.time_s[row]),
-        modes=("group_com",),
+        across=True,
         size=(VIEW_SIZE[0], CLIP_PLOT_PX),
     )
     frame.paste(plot, (0, CLIP_PANE[1]))
@@ -89,10 +98,18 @@ def capture(
     if unknown := [v for v in views if v not in TILT_VIEWS]:
         raise ValueError(f"unknown view(s): {unknown}")
     out.mkdir(parents=True, exist_ok=True)
-    plot = out / f"tilt_plot{suffix}.png"
-    tilt.tilt_plot([context.pose.time_s], [context], events=_events(context)).save(plot)
-    written = [plot]
-    cameras = tilt.two_views([context], (MAIN_WIDTH, VIEW_SIZE[1]))[0]
+    written = []
+    for mode, stem in (("group_com", "tilt_plot"), ("system_com", "tilt_plot_stacks")):
+        path = out / f"{stem}{suffix}.png"
+        tilt.tilt_plot(
+            [context.pose.time_s],
+            [context],
+            events=_events(context),
+            window=_window(context),
+            mode=mode,
+        ).save(path)
+        written.append(path)
+    cameras = tilt.two_views([context], (MAIN_WIDTH, VIEW_SIZE[1]), still=True)[0]
     for name in views:
         for view, seen in cameras.items():
             for event in EVENTS:

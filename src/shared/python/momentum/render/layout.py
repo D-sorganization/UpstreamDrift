@@ -71,12 +71,21 @@ def _draw_footer(draw: ImageDraw.ImageDraw, notes: Sequence[str], height: int) -
         draw.text((24, top), line, font=font, fill=_NOTE)
 
 
+def _draw_side_notes(
+    draw: ImageDraw.ImageDraw, notes: Sequence[str], left: int, top: int
+) -> None:
+    font = _font(_FOOTER_PX)
+    for row, line in enumerate(_wrap(notes, font, VIEW_SIZE[0] - left - 16)):
+        draw.text((left, top + row * _FOOTER_LINE), line, font=font, fill=_NOTE)
+
+
 def compose_view(
     main: Image.Image,
     side: Image.Image | None,
     text: PanelText,
     *,
     footer_px: int = 0,
+    side_notes: bool = False,
 ) -> Image.Image:
     """Return the labelled 1920x1080 frame.
 
@@ -88,6 +97,7 @@ def compose_view(
         text: title, mode, legend and provenance notes.
         footer_px: height of a full-width notes band; 0 writes the notes
             over the bottom-left of ``main``.
+        side_notes: write the notes under the legend, leaving ``main`` clear.
     """
     body = VIEW_SIZE[1] - footer_px
     width = main.width if footer_px else MAIN_WIDTH
@@ -114,6 +124,9 @@ def compose_view(
         draw.text((left + 38, top), name, font=label, fill=FOREGROUND)
     if footer_px:
         _draw_footer(draw, text.notes, footer_px)
+        return canvas
+    if side_notes:
+        _draw_side_notes(draw, text.notes, left, 24 + len(text.legend) * _LINE + 8)
         return canvas
     for row, note in enumerate(reversed(text.notes)):
         top = VIEW_SIZE[1] - 44 - row * _LINE

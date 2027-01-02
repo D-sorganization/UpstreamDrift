@@ -15,6 +15,7 @@ from pathlib import Path
 
 import imageio.v2 as imageio
 import numpy as np
+from numpy.typing import NDArray
 from PIL import Image, ImageDraw
 
 from ..core.compare import compare, synthetic_pair, to_wire
@@ -23,8 +24,8 @@ from ..render import tilt
 from ..render.context import Context, hex_colour
 from ..render.layout import BACKGROUND, FOREGROUND, VIEW_SIZE, _font, contact_sheet
 from ..render.pose import EVENTS, load_pose, synthetic_pose
-from ..render.stage import Stage, render_stage
-from ..render.tilt_capture import CLIP_PANE, TILT_VIEWS
+from ..render.stage import Camera, Stage, fit_camera, render_stage, stage_points
+from ..render.tilt_capture import TILT_VIEWS
 from ..render.views import _meshes, body_rings
 from .data import Pair
 
@@ -32,9 +33,10 @@ logger = logging.getLogger(__name__)
 
 _HALF = VIEW_SIZE[0] // 2
 _STILL_PANE = (_HALF, VIEW_SIZE[1] - 80)
-# Extra room so the side stack stands clear of the golfer, and its offset.
-_ZOOM_OUT = 1.2
-_STACK_OFFSET_M = 1.3
+# Gap from the golfer's far side to the centre of the side stack.
+_STACK_GAP_M = 0.08
+_CLIP_PANE = (VIEW_SIZE[0] // 4, 640)
+_LINE_PX = 30
 
 
 def _stage(pair: Pair, context: Context, row: int, kind: str, sample: int) -> Stage:
@@ -57,7 +59,10 @@ def _stage(pair: Pair, context: Context, row: int, kind: str, sample: int) -> St
     mode = "system_com"
     x, y, _ = context.camera.focus
     right = tilt.screen_right(context.camera.direction)
-    base = np.array([x, y, 0.25]) + _STACK_OFFSET_M * right
+    limbs = context.limbs(row, opacity=0.4)
+    ends = np.array([p for limb in limbs for p in (limb.start, limb.end)])
+    reach = float(((ends - (x, y, 0.0)) @ right).max())
+    base = np.array([x, y, 0.25])
     items = glyphs.stack_glyphs(
         frame,
         pair.ring_ref(mode),
@@ -70,8 +75,64 @@ def _stage(pair: Pair, context: Context, row: int, kind: str, sample: int) -> St
         min_radius=style.MIN_VISIBLE_RADIUS_M,
         whole_h_ref=pair.whole_ref(mode),
     )
+    # Slide the stack until its nearest point just clears the golfer.
+    near = min(float(((i.vertices - base) @ right).min()) for i in items)
+    shift = (reach - near + _STACK_GAP_M) * right
+    items = [replace(i, vertices=i.vertices + shift) for i in items]
     items += body_rings(frame.groups, pair.ring_ref(mode), mode, phase)
-    return Stage(context.limbs(row, opacity=0.4), tuple(_meshes(items)))
+    return Stage(limbs, tuple(_meshes(items)))
+
+
+def _swings(
+    pair: Pair,
+    seen: Sequence[dict[str, Context]],
+    kind: str,
+    view: str,
+    sample: int,
+) -> list[tuple[str, Context, int, Stage]]:
+    """Label, view context, row and stage of the subject and the reference."""
+    result = []
+    originals = (pair.subject, pair.reference)
+    for column, (label, original) in enumerate(
+        zip(("Subject", "Reference"), originals, strict=True)
+    ):
+        context = seen[column][view]
+        # Pair.row picks the row list by identity, so use the original swing.
+        row = pair.row(original, sample)
+        result.append((label, context, row, _stage(pair, context, row, kind, sample)))
+    return result
+
+
+def _fits(
+    pair: Pair,
+    seen: Sequence[dict[str, Context]],
+    kind: str,
+    view: str,
+    size: tuple[int, int],
+) -> list[list[Camera]]:
+    """Per event and swing: a tight camera, both swings at one scale per event."""
+    cameras = [
+        [
+            fit_camera(
+                stage_points(stage),
+                context.camera.direction,
+                size,
+                fill=tilt.STILL_FILL,
+            )
+            for _, context, _, stage in _swings(
+                pair, seen, kind, view, pair.event_sample(event)
+            )
+        ]
+        for event in EVENTS
+    ]
+    return [
+        [replace(c, half_height_m=max(p.half_height_m for p in pairs)) for c in pairs]
+        for pairs in cameras
+    ]
+
+
+def _header(mode_groups: int, columns: int) -> int:
+    return 62 + _LINE_PX * -(-mode_groups // columns)
 
 
 def _both(
@@ -81,38 +142,36 @@ def _both(
     view: str,
     sample: int,
     size: tuple[int, int],
+    cameras: Sequence[Camera] | None = None,
 ) -> Image.Image:
-    """Subject left, reference right, same camera direction and scale."""
+    """Subject left, reference right, same camera direction and scale.
+
+    Each pane is headed by its ring angles. Without ``cameras`` every swing
+    keeps its fixed clip framing.
+    """
     image = Image.new("RGB", (2 * size[0], size[1]), BACKGROUND)
-    originals = (pair.subject, pair.reference)
-    for column, (label, original) in enumerate(
-        zip(("Subject", "Reference"), originals, strict=True)
-    ):
-        context = seen[column][view]
-        # Pair.row picks the row list by identity, so use the original swing.
-        row = pair.row(original, sample)
-        stage = _stage(pair, context, row, kind, sample)
-        camera = context.camera_for(row, size)
-        wider = camera.half_height_m * _ZOOM_OUT
-        camera = type(camera)(camera.focus, camera.direction, wider)
-        if kind != "torus":  # centre between the golfer and the side stack
-            x, y, z = camera.focus
-            shift = 0.5 * _STACK_OFFSET_M * tilt.screen_right(camera.direction)
-            focus = (x + float(shift[0]), y + float(shift[1]), z)
-            camera = type(camera)(focus, camera.direction, camera.half_height_m)
-        pane = render_stage(stage, camera=camera, size=size)
-        ImageDraw.Draw(pane).text(
-            (24, 18),
-            f"{label}, {context.view_label}",
-            font=_font(32),
-            fill=FOREGROUND,
-        )
+    columns = 2 if size[0] >= _HALF else 1
+    top = _header(len(pair.groups), columns)
+    body = (size[0], size[1] - top)
+    mode = "group_com" if kind == "torus" else "system_com"
+    swings = _swings(pair, seen, kind, view, sample)
+    for column, (label, context, row, stage) in enumerate(swings):
+        camera = cameras[column] if cameras else context.camera_for(row, body)
+        pane = Image.new("RGB", size, BACKGROUND)
+        pane.paste(render_stage(stage, camera=camera, size=body), (0, top))
+        draw = ImageDraw.Draw(pane)
+        title = f"{label}, {context.view_label}"
+        draw.text((24, 14), title, font=_font(32), fill=FOREGROUND)
+        angles = tilt.ring_angles(context, row, mode)
+        for number, (name, angle) in enumerate(angles.items()):
+            line, across = divmod(number, columns)
+            draw.text(
+                (24 + across * size[0] // columns, 58 + _LINE_PX * line),
+                f"{name.title()}: {angle}",
+                font=_font(24),
+                fill=hex_colour(name),
+            )
         image.paste(pane, (column * size[0], 0))
-    draw = ImageDraw.Draw(image)
-    for number, name in enumerate(pair.groups):
-        draw.text(
-            (24, 70 + 34 * number), name.title(), font=_font(24), fill=hex_colour(name)
-        )
     return image
 
 
@@ -122,15 +181,16 @@ def _still(
     kind: str,
     view: str,
     sample: int,
+    cameras: Sequence[Camera],
 ) -> Image.Image:
     frame = Image.new("RGB", VIEW_SIZE, BACKGROUND)
-    frame.paste(_both(pair, seen, kind, view, sample, _STILL_PANE), (0, 0))
+    frame.paste(_both(pair, seen, kind, view, sample, _STILL_PANE, cameras), (0, 0))
     mode = "group_com" if kind == "torus" else "system_com"
     draw = ImageDraw.Draw(frame)
     draw.text(
         (24, VIEW_SIZE[1] - 72),
-        f"Same camera and ring scale: 0.50 m = {pair.ring_ref(mode):.1f} N·m·s. "
-        "Model-derived, estimated.",
+        f"Same camera for both, ring scale: 0.50 m = {pair.ring_ref(mode):.1f} N·m·s. "
+        "Angles: ring axis from vertical. Model-derived, estimated.",
         font=_font(24),
         fill="#ffd166",
     )
@@ -146,25 +206,32 @@ def _still(
 def _plot(pair: Pair, sample: int | None, **options: object) -> Image.Image:
     contexts = (pair.subject, pair.reference)
     rows = (pair.subject_rows, pair.reference_rows)
-    # Put both swings on the shared phase axis.
-    aligned = [
-        _resampled(context, list(picked))
+    # Put both swings on the shared phase axis, every row once (no steps).
+    times = [
+        _phase_of_rows(pair.phase, picked, len(context.payload.frames))
         for context, picked in zip(contexts, rows, strict=True)
     ]
+    window = (
+        float(pair.events.index("top")),
+        pair.events.index("impact") + 0.5,
+    )
     return tilt.tilt_plot(
-        [pair.phase, pair.phase],
-        aligned,
+        times,
+        contexts,
         events={name: float(pair.events.index(name)) for name in EVENTS},
+        window=window,
         cursor=None if sample is None else float(pair.phase[sample]),
         xlabel="Swing Phase",
         **options,  # type: ignore[arg-type]
     )
 
 
-def _resampled(context: Context, rows: list[int]) -> Context:
-    """``context`` with its payload frames taken at ``rows``."""
-    frames = tuple(context.payload.frames[r] for r in rows)
-    return replace(context, payload=replace(context.payload, frames=frames))
+def _phase_of_rows(
+    phase: NDArray[np.float64], rows: Sequence[int], count: int
+) -> NDArray[np.float64]:
+    """Swing phase of each of ``count`` rows; ``nan`` outside the aligned span."""
+    used, first = np.unique(np.asarray(rows), return_index=True)
+    return np.interp(np.arange(count), used, phase[first], left=np.nan, right=np.nan)
 
 
 def capture(
@@ -179,16 +246,20 @@ def capture(
     if unknown := [v for v in views if v not in TILT_VIEWS]:
         raise ValueError(f"unknown view(s): {unknown}")
     out.mkdir(parents=True, exist_ok=True)
-    plot = out / f"tilt_plot{suffix}.png"
-    _plot(pair, None).save(plot)
-    written = [plot]
+    written = []
+    for mode, stem in (("group_com", "tilt_plot"), ("system_com", "tilt_plot_stacks")):
+        path = out / f"{stem}{suffix}.png"
+        _plot(pair, None, mode=mode).save(path)
+        written.append(path)
     seen = tilt.two_views([pair.reference, pair.subject], _STILL_PANE)[::-1]
+    body = (_STILL_PANE[0], _STILL_PANE[1] - _header(len(pair.groups), 2))
     for kind in views:
         for view in tilt.VIEW_TITLES:
-            for event in EVENTS:
+            cameras = _fits(pair, seen, kind, view, body)
+            for event, fitted in zip(EVENTS, cameras, strict=True):
                 path = out / f"{kind}{suffix}_{view}_{event}.png"
                 sample = pair.event_sample(event)
-                _still(pair, seen, kind, view, sample).save(path)
+                _still(pair, seen, kind, view, sample, fitted).save(path)
                 written.append(path)
                 logger.info("wrote %s", path.name)
         contact_sheet(written, columns=3).save(out / "contact_sheet.png")
@@ -198,23 +269,24 @@ def capture(
 
 
 def _clip(pair: Pair, path: Path, frames: int) -> None:
-    """Both swings, both views (2x2 golfers) over the torus tilt traces."""
-    size = (_HALF // 2, 360)
-    seen = tilt.two_views([pair.reference, pair.subject], size)[::-1]
+    """Both swings, both views (four golfers) over the torus tilt traces."""
+    width, height = _CLIP_PANE
+    body = (width, height - _header(len(pair.groups), 1))
+    seen = tilt.two_views([pair.reference, pair.subject], body)[::-1]
     samples = np.linspace(0, len(pair.phase) - 1, frames).round().astype(int)
     with imageio.get_writer(path, fps=30, quality=8, macro_block_size=8) as video:
         for sample in samples:
             image = Image.new("RGB", VIEW_SIZE, BACKGROUND)
             for column, view in enumerate(tilt.VIEW_TITLES):
-                pane = _both(pair, seen, "torus", view, int(sample), size)
+                pane = _both(pair, seen, "torus", view, int(sample), _CLIP_PANE)
                 image.paste(pane, (column * _HALF, 0))
             plot = _plot(
                 pair,
                 int(sample),
-                modes=("group_com",),
-                size=(VIEW_SIZE[0], CLIP_PANE[1]),
+                across=True,
+                size=(VIEW_SIZE[0], VIEW_SIZE[1] - height),
             )
-            image.paste(plot, (0, size[1]))
+            image.paste(plot, (0, height))
             video.append_data(np.asarray(image))  # type: ignore[attr-defined]
 
 

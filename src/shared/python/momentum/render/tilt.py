@@ -10,8 +10,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 import numpy as np
+from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
 from numpy.typing import NDArray
 from PIL import Image
 
@@ -26,6 +28,11 @@ MODES = {"group_com": "Torus (Own Centre)", "system_com": "Stacks (Body Centre)"
 # at the camera that its on-screen angle is unstable.
 MIN_MOMENTUM_FRACTION = 0.03
 MIN_IN_PLANE = 0.25
+# Follow-through shown after impact when the abscissa is time.
+FOLLOW_THROUGH_S = 0.25
+# Share of the frame height the golfer fills in stills and in clips.
+STILL_FILL = 0.84
+CLIP_FILL = 0.85
 _DPI = 100
 
 
@@ -72,11 +79,51 @@ def axis_tilt(
     return degrees, down
 
 
-def break_folds(degrees: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Blank the sample after a +/-90 wrap so a plot draws no false sweep."""
-    out = np.array(degrees, dtype=float)
-    out[1:][np.abs(np.diff(degrees)) > 90.0] = np.nan
-    return out
+def unwrap_tilt(degrees: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Continuous tilt: an axis line repeats every 180 degrees.
+
+    Each finite run is unwrapped and placed on the turn nearest the previous
+    run; blank samples stay blank.
+    """
+    values = np.asarray(degrees, dtype=float)
+    result = np.full(values.shape, np.nan)
+    rows = np.flatnonzero(np.isfinite(values))
+    if not rows.size:
+        return result
+    previous = 0.0
+    for run in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1):
+        turned = np.unwrap(values[run], period=180.0)
+        turned -= 180.0 * np.round((turned[0] - previous) / 180.0)
+        result[run] = turned
+        previous = turned[-1]
+    # Keep the bulk of the trace on the turn the frame readouts use.
+    return result - 180.0 * np.round(np.median(result[rows]) / 180.0)
+
+
+def tilt_phrase(degrees: float, down: bool, view: str) -> str:
+    """One ring tilt in words, as seen in ``view``."""
+    if not np.isfinite(degrees):
+        return "not stable"
+    target = LEAN[view].removeprefix("+ toward ")
+    side = "toward" if round(degrees) >= 0 else "away from"
+    note = " (points down)" if down else ""
+    return f"{abs(degrees):.0f}° {side} {target}{note}"
+
+
+def ring_angles(context: Context, row: int, mode: str) -> dict[str, str]:
+    """Tilt from vertical of each group's ring axis at ``row``, in words.
+
+    ``context`` must be one of the level views made by :func:`two_views`.
+    """
+    views = {title: view for view, title in VIEW_TITLES.items()}
+    if context.view_label not in views:
+        raise ValueError("ring angles need a face-on or down-the-line view")
+    traces = group_tilts(context, screen_right(context.camera.direction), mode)
+    view = views[context.view_label]
+    return {
+        name: tilt_phrase(float(degrees[row]), bool(down[row]), view)
+        for name, (degrees, down) in traces.items()
+    }
 
 
 def group_tilts(
@@ -95,15 +142,18 @@ def group_tilts(
 
 
 def two_views(
-    contexts: Sequence[Context], size: tuple[int, int]
+    contexts: Sequence[Context], size: tuple[int, int], *, still: bool = False
 ) -> list[dict[str, Context]]:
     """Face-on and down-the-line copies of ``contexts`` at one camera scale.
 
-    The first context sets the view directions for all of them.
+    The first context sets the view directions for all of them. Stills are
+    centred on each event pose; clips keep one frame over the whole swing.
     """
     directions = view_directions(contexts[0])
     half = max(
-        fit_camera(c.framing, d, size, fill=0.72).half_height_m
+        c.event_half_height(d, size, STILL_FILL)
+        if still
+        else fit_camera(c.framing, d, size, fill=CLIP_FILL).half_height_m
         for c in contexts
         for d in directions.values()
     )
@@ -112,7 +162,7 @@ def two_views(
             view: replace(
                 context,
                 camera=replace(context.camera, direction=direction),
-                event_framing=False,
+                event_framing=still,
                 fixed_half_height_m=half,
                 view_label=VIEW_TITLES[view],
             )
@@ -122,96 +172,114 @@ def two_views(
     ]
 
 
+def _panel(
+    axis: Axes,
+    traces: Sequence[
+        tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_]]
+    ],
+    name: str,
+    window: tuple[float, float],
+) -> None:
+    """One group in one view: the subject, then any dashed reference."""
+    margin = 0.08 * (window[1] - window[0])
+    low, high = window[0] - margin, window[1] + margin
+    axis.axvspan(*window, color="#ffffff", alpha=0.07, lw=0)
+    drawn = []
+    for number, (time, degrees, down) in enumerate(traces):
+        inside = (time >= window[0]) & (time <= window[1])
+        shown = unwrap_tilt(np.where(inside, degrees, np.nan))
+        drawn.append(shown[np.isfinite(shown)])
+        colour = FOREGROUND if number else hex_colour(name)
+        axis.plot(
+            time, shown, "--" if number else "-", color=colour, lw=2 if number else 3.5
+        )
+        if not number:  # thick faint underlay: momentum points downward
+            under = np.where(down, shown, np.nan)
+            axis.plot(time, under, color=colour, lw=11, alpha=0.3)
+    values = np.concatenate(drawn)
+    bottom, top = (values.min(), values.max()) if values.size else (0.0, 0.0)
+    pad = max(8.0, (60.0 - (top - bottom)) / 2)
+    axis.set(xlim=(low, high), ylim=(bottom - pad, top + pad))
+    axis.yaxis.set_major_locator(MaxNLocator(4, steps=[1, 1.5, 3, 4.5, 9, 10]))
+
+
 def tilt_plot(
     x: Sequence[NDArray[np.float64]],
     contexts: Sequence[Context],
     *,
     events: Mapping[str, float],
+    window: tuple[float, float],
     cursor: float | None = None,
-    modes: Sequence[str] = tuple(MODES),
+    mode: str = "group_com",
+    across: bool = False,
     size: tuple[int, int] = (1920, 1080),
     xlabel: str = "Time (s)",
 ) -> Image.Image:
-    """Tilt time series: a column per view, a row per reference mode.
+    """Tilt over the swing ``window``, one panel per group and view.
 
+    Rows are groups and columns views, or the reverse when ``across``.
     ``contexts`` is the swing, optionally followed by a dashed reference swing;
     ``x`` holds one abscissa per context.
     """
     if len(x) != len(contexts) or not contexts:
         raise ValueError("one abscissa per context is required")
+    if not window[0] < window[1]:
+        raise ValueError("window must have a positive width")
     points = MIN_LABEL_PX * 72 / _DPI
     figure = Figure(
-        figsize=(size[0] / _DPI, size[1] / _DPI), dpi=_DPI, facecolor=BACKGROUND
+        figsize=(size[0] / _DPI, size[1] / _DPI),
+        dpi=_DPI,
+        facecolor=BACKGROUND,
+        layout="constrained",
     )
     canvas = FigureCanvasAgg(figure)
-    grid = figure.subplots(len(modes), 2, sharex=True, sharey=True, squeeze=False)
     directions = view_directions(contexts[-1])
-    for row, mode in enumerate(modes):
-        for column, (view, direction) in enumerate(directions.items()):
-            axis = grid[row][column]
-            right = screen_right(direction)
-            for number, (time, context) in enumerate(zip(x, contexts, strict=True)):
-                traces = group_tilts(context, right, mode)
-                for name, (degrees, down) in traces.items():
-                    shown = break_folds(degrees)
-                    style = "--" if number else "-"
-                    colour = hex_colour(name)
-                    axis.plot(
-                        time,
-                        shown,
-                        style,
-                        color=colour,
-                        lw=1.5 if number else 3,
-                        label=None if number else name.title(),
-                    )
-                    # Thick faint underlay: momentum points downward.
-                    under = np.where(down, shown, np.nan)
-                    if not number:
-                        axis.plot(time, under, color=colour, lw=10, alpha=0.3)
+    groups = contexts[0].groups
+    shape = (len(directions), len(groups))
+    grid = figure.subplots(
+        *(shape if across else shape[::-1]), sharex=True, squeeze=False
+    )
+    for column, (view, direction) in enumerate(directions.items()):
+        right = screen_right(direction)
+        swings = [group_tilts(c, right, mode) for c in contexts]
+        for row, name in enumerate(groups):
+            axis = grid[column][row] if across else grid[row][column]
+            traces = [(t, *s[name]) for t, s in zip(x, swings, strict=True)]
+            _panel(axis, traces, name, window)
             for label, at in events.items():
-                axis.axvline(at, color="#9ca3af", ls=":", lw=1.5)
-                axis.text(
-                    at,
-                    86,
-                    label,
-                    color=FOREGROUND,
-                    fontsize=points * 0.8,
-                    rotation=90,
-                    va="top",
-                    ha="right",
-                )
+                if window[0] <= at <= window[1]:
+                    axis.axvline(at, color="#9ca3af", ls=":", lw=1.5)
+                    axis.annotate(
+                        label,
+                        (at, 1.0),
+                        xycoords=("data", "axes fraction"),
+                        xytext=(-3 if label == "delivery" else 3, -3),
+                        textcoords="offset points",
+                        ha="right" if label == "delivery" else "left",
+                        va="top",
+                        color="#9ca3af",
+                        fontsize=points * 0.7,
+                    )
             if cursor is not None:
                 axis.axvline(cursor, color=FOREGROUND, lw=2)
-            axis.set(ylim=(-90, 90), yticks=(-90, -45, 0, 45, 90))
             axis.set_title(
-                f"{VIEW_TITLES[view]}: {MODES[mode]}",
-                color=FOREGROUND,
+                f"{name.title()}, {VIEW_TITLES[view]}",
+                color=hex_colour(name),
                 fontsize=points,
+                pad=3,
             )
-            axis.set_ylabel(
-                f"Tilt (deg), {LEAN[view]}", color=FOREGROUND, fontsize=points * 0.8
-            )
-            axis.yaxis.set_tick_params(labelleft=True)
             axis.set_facecolor(BACKGROUND)
-            axis.tick_params(colors=FOREGROUND, labelsize=points * 0.8)
+            axis.tick_params(colors=FOREGROUND, labelsize=points * 0.75)
             for spine in axis.spines.values():
                 spine.set_color("#6b7280")
-    for axis in grid[-1]:
-        axis.set_xlabel(xlabel, color=FOREGROUND, fontsize=points)
-    handles, labels = grid[0][0].get_legend_handles_labels()
-    figure.legend(
-        handles,
-        labels,
-        loc="upper center",
-        ncol=len(labels),
-        fontsize=points,
-        labelcolor=FOREGROUND,
-        frameon=False,
-    )
-    note = "Wide band: momentum points down. Blank: direction not stable."
+    leans = ", ".join(f"{VIEW_TITLES[v]} {LEAN[v]}" for v in directions)
+    figure.supylabel("Tilt (deg)", color=FOREGROUND, fontsize=points)
+    title = f"{MODES[mode]}. {leans}. Shaded: top to follow-through."
+    figure.suptitle(title, color=FOREGROUND, fontsize=points)
+    note = "Wide band: points down. Blank: not stable."
     if len(contexts) > 1:
-        note = f"Solid: subject. Dashed: reference. {note}"
-    figure.text(0.5, 0.008, note, color="#ffd166", ha="center", fontsize=points)
-    figure.tight_layout(rect=(0, 0.04, 1, 0.94))
+        note = f"Solid: subject. Dashed white: reference. {note}"
+    footer = figure.supxlabel(f"{xlabel}.   {note}", fontsize=points * 0.75)
+    footer.set_color("#ffd166")
     canvas.draw()
     return Image.fromarray(np.asarray(canvas.buffer_rgba())).convert("RGB")

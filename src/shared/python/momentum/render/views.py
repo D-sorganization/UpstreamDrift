@@ -19,6 +19,7 @@ from ..overlays import (
     moment_arc,
     shoulder_board,
 )
+from . import tilt
 from .context import STEER_LIMIT_TILT_DEG, Context, hex_colour
 from .layout import (
     BACKGROUND,
@@ -104,7 +105,7 @@ def _frame(
     if isinstance(main, Stage):
         camera = context.camera_for(row)
         main = render_stage(main, camera=camera)
-    return compose_view(main, side, text)
+    return compose_view(main, side, text, side_notes=bool(context.view_label))
 
 
 def _cursor(context: Context, row: int) -> float:
@@ -222,7 +223,11 @@ def body_rings(
 
 def _live(context: Context, row: int, mode: str) -> dict[str, str]:
     groups = context.payload.frames[row].groups
-    return {n: f"{_size(g.angular[mode].vector):.1f}" for n, g in groups.items()}
+    live = {n: f"{_size(g.angular[mode].vector):.1f}" for n, g in groups.items()}
+    if context.view_label:  # level views also state each ring's tilt
+        angles = tilt.ring_angles(context, row, mode)
+        live = {n: f"{live[n]}   tilt {angles[n]}" for n in live}
+    return live
 
 
 def _ring_note(context: Context, mode: str) -> str:
@@ -258,7 +263,8 @@ def _stack_image(context: Context, row: int, kind: str, mode: str) -> Image.Imag
     frame = context.payload.frames[row]
     scale = context.ring_ref(mode)
     spacing = min(0.8, 2.5 / len(frame.groups))
-    size = (SIDE_WIDTH, _STACK_HEIGHT)
+    # Level views keep room under the legend for the notes.
+    size = (SIDE_WIDTH, _STACK_HEIGHT - (150 if context.view_label else 0))
     whole = _whole_ref(context, mode)
     # Arrows orbit outside a ring of at most 0.5 m radius, hence the margin.
     widest = 1.3 * style.MAX_RADIUS_M
