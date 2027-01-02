@@ -2,7 +2,8 @@
 
 Runs over explicit files or files changed vs ``origin/main``. Each check reuses
 the CI gate it predicts: ``docstrings`` (``scripts/ci/run_code_quality_check.py``),
-``typing`` (mypy on changed ``src/`` files; ``--no-mypy`` skips it),
+``typing`` (mypy on changed ``src/`` files, plus ``--strict`` on ``src/api``;
+``--no-mypy`` skips it),
 ``divergence-record`` (committed inventory plus fragments), ``file-size``,
 ``architecture-budget``, ``suite-markers`` and ``attribute-chain`` (``src/``
 only, ``check_lod.py`` rules; chains present at the merge base are not
@@ -263,18 +264,10 @@ def check_docstrings(
     )
 
 
-def _default_typing_runner(files: list[str], root: Path) -> tuple[bool, str]:
-    """Run mypy over ``files`` via the repository wrapper; fail when absent."""
-    if not files:
-        return True, "mypy: no Python files"
-    wrapper = root / "scripts" / "ci" / "run_mypy.py"
-    cmd = (
-        [sys.executable, str(wrapper), *files]
-        if wrapper.is_file()
-        else [sys.executable, "-m", "mypy", *files]
-    )
+def _run_mypy(cmd: list[str], root: Path) -> tuple[bool, str]:
+    """Run one mypy command and return ``(passed, output)``; fail when absent."""
     if (root / "pyproject.toml").is_file():
-        cmd += ["--config-file", "pyproject.toml"]
+        cmd = [*cmd, "--config-file", "pyproject.toml"]
     try:
         proc = subprocess.run(
             cmd,
@@ -292,6 +285,21 @@ def _default_typing_runner(files: list[str], root: Path) -> tuple[bool, str]:
     if proc.returncode != 0 and "No module named mypy" in combined:
         return False, "mypy is not installed; install it or pass --no-mypy"
     return proc.returncode == 0, combined.strip() or f"mypy exited {proc.returncode}"
+
+
+def _default_typing_runner(files: list[str], root: Path) -> tuple[bool, str]:
+    """Run CI's mypy passes over ``files``: baseline, then strict ``src/api``."""
+    if not files:
+        return True, "mypy: no Python files"
+    wrapper = root / "scripts" / "ci" / "run_mypy.py"
+    entry = [str(wrapper)] if wrapper.is_file() else ["-m", "mypy"]
+    passes = [[sys.executable, *entry, *files]]
+    if api := [name for name in files if name.startswith("src/api/")]:
+        strict = ["--strict", "--follow-imports=silent"]
+        passes.append([sys.executable, "-m", "mypy", *api, *strict])
+    outcomes = [_run_mypy(cmd, root) for cmd in passes]
+    messages = dict.fromkeys(message for _, message in outcomes)
+    return all(ok for ok, _ in outcomes), "\n".join(messages)
 
 
 def check_typing(

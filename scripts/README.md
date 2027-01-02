@@ -53,7 +53,8 @@ python -m scripts.pre_pr_checks path/to/file.py --no-mypy
 
 It runs the same rules as CI and prints one PASS/FAIL line per check:
 code quality (`run_code_quality_check.py`: public docstrings, placeholders), mypy
-on changed `src/` files, divergence records, file size, architecture budget,
+on changed `src/` files (plus CI's `--strict` pass on changed `src/api/` files),
+divergence records, file size, architecture budget,
 suite markers, and attribute chains in `src/` (chains already present at the
 merge base are not reported).
 It exits 1 when a check fails, and 2 for a bad path or when git cannot determine

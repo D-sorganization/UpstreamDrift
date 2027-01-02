@@ -14,6 +14,7 @@ import pytest
 from scripts.pre_pr_checks import (
     PRE_PR_CHECK_IDS,
     PrePrReport,
+    check_typing,
     main,
     run_pre_pr_checks,
 )
@@ -233,6 +234,7 @@ _LEGACY_CHAIN = (
 _LEGACY = (
     "def legacy(root):\n    return root.alpha.beta.gamma\n"  # four violation kinds
 )
+_UNANNOTATED = _CLEAN + '\n\ndef f(x):\n    """Identity."""\n    return x\n'
 
 
 def _git(root: Path, *args: str) -> None:
@@ -384,14 +386,37 @@ def test_missing_mypy_fails_the_real_runner(
     env_dir = tmp_path / "venv"
     venv.create(env_dir, with_pip=False)
     bindir, exe = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
-    monkeypatch.setattr(sys, "executable", str(env_dir / bindir / exe))
     bad = _write(
         tmp_path / "src/typed.py",
         _CLEAN + '\n\ndef f() -> int:\n    """Wrong type."""\n    return "x"\n',
     )
 
-    assert main([str(bad), "--root", str(tmp_path)]) == 1
+    # Only the typing check runs on the bare interpreter: the CI scripts behind
+    # the other checks need the repository's own dependencies.
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "executable", str(env_dir / bindir / exe))
+        typing = check_typing([bad], tmp_path)
+
+    assert not typing.ok
+    assert "mypy is not installed" in typing.message
     assert main([str(bad), "--root", str(tmp_path), "--no-mypy"]) == 0
+
+
+def test_api_files_get_the_ci_strict_mypy_pass(tmp_path: Path) -> None:
+    """An unannotated ``src/api`` function passes baseline mypy but not strict."""
+    probe = _write(tmp_path / "src/api/probe.py", _UNANNOTATED)
+
+    typing = check_typing([probe], tmp_path)
+
+    assert not typing.ok
+    assert "no-untyped-def" in typing.message
+
+
+def test_strict_mypy_pass_is_limited_to_src_api(tmp_path: Path) -> None:
+    """Outside ``src/api`` only the baseline mypy rules apply, as in CI."""
+    probe = _write(tmp_path / "src/other/probe.py", _UNANNOTATED)
+
+    assert check_typing([probe], tmp_path).ok
 
 
 def test_default_size_budget_is_the_ci_budget(tmp_path: Path) -> None:
