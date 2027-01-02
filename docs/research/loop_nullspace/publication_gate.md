@@ -211,7 +211,7 @@ Authority).
 
 - [ ] The governance gate passes and reports the current inventory state.
   Command: `python3 -m scripts.check_design_manual_governance`. Current
-  output: "74 QMD sources, 10 registered calculations,
+  output: "75 QMD sources, 11 registered calculations,
   release=inventory-partial." Publication itself remains blocked (see the
   next item). Config: `scripts/config/design_manual_governance.json`.
 - [ ] A passing gate is not approval. The config keeps publication at
