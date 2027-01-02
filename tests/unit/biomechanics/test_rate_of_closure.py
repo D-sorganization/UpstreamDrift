@@ -10,7 +10,10 @@ from src.shared.python.biomechanics.conventions import (
     FunctionalSwingPlane,
     SegmentRotation,
 )
-from src.shared.python.biomechanics.rate_of_closure import rate_of_closure
+from src.shared.python.biomechanics.rate_of_closure import (
+    rate_of_closure,
+    release_time,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -65,6 +68,16 @@ def test_no_release_and_undefined_ratio_stay_empty() -> None:
     result = rate_of_closure(times, club, plane, handedness="right", impact_time_s=0.0)
     assert result.twist_release_time_s is None
     assert result.at_impact.twist_to_closing_ratio is None
+
+
+def test_release_is_unknown_when_a_gap_hides_the_last_crossing() -> None:
+    times = np.arange(7.0)
+    twist = np.array([-1.0, 1.0, 1.0, -1.0, np.nan, 1.0, 1.0])
+
+    assert release_time(times, twist, 6.0) is None
+    assert release_time(times, np.nan_to_num(twist, nan=-1.0), 6.0) == pytest.approx(
+        4.5
+    )
 
 
 @pytest.mark.parametrize(

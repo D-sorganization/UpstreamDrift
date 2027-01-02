@@ -39,7 +39,12 @@ Closing is positive.
 - **θ:** the shaft elevation at each sample, not a catalogue lie angle.
 - **Swing plane:** the dissertation gives no fit. Callers pass a fitted plane,
   for example `conventions.fit_functional_swing_plane`.
-- **Release crossing:** the last one at or before impact.
+- **Release crossing:** the last one at or before impact; unknown when missing
+  samples could hide a later one.
+- **Impact Sample:** the source's check against the drop in clubhead speed is
+  not applied.
+- **Capture axes:** an RW3 capture is taken to be Z up. The file does not say
+  and the reader does not check it.
 - **Rigid club:** shaft twist is not added (p. 13).
 
 ## Not Found in the Source
@@ -58,7 +63,15 @@ study. It is not used as a constant or a check.
   sensor and its digitized shaft; `address_return_time` gives the Impact Sample.
   C3D files carry no handle orientation and are not read. The clubhead path is
   the digitized far end of the shaft.
-- **Model output:** `club_from_quaternions` takes the club body's quaternions.
-- **Report package:** `rate_of_closure_data` gives the report channels, impact
-  metrics, the release event and the model viewer's `closure` layer.
-- **API:** `POST /swing-report/rate-of-closure`.
+- **Report package and viewer (captures):**
+
+  ```bash
+  python3 -m src.tools.swing_report_package --rw3 swing.rw3 --out package \
+    --handedness right --plane-window START END --target-direction 1 0
+  ```
+
+  This writes `report_data/` (channels, impact metrics, Impact and Twist
+  Release events) and `viewer.html` (the club with the `closure` layer).
+- **API:** `POST /swing-report/rate-of-closure`. Captures send `club_rotations`;
+  model output sends `club_quat_wxyz`. The report package build reads captures
+  only.

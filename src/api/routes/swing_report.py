@@ -292,16 +292,24 @@ def read_rate_of_closure(request: RateOfClosureRequest) -> dict[str, Any]:
     try:
         from src.shared.python.biomechanics import conventions
         from src.shared.python.biomechanics.rate_of_closure import rate_of_closure
+        from src.shared.python.biomechanics.rate_of_closure_inputs import (
+            club_from_quaternions,
+        )
     except ImportError as exc:
         raise _unavailable(exc) from exc
     try:
         plane = conventions.fit_functional_swing_plane(
             request.times_s, request.clubhead_positions_m, request.plane_window_s
         )
-        club = conventions.SegmentRotation(
-            np.asarray(request.club_rotations, dtype=float),
-            np.asarray(request.grip_to_head_local, dtype=float),
-        )
+        if request.club_quat_wxyz is not None:
+            club = club_from_quaternions(
+                request.club_quat_wxyz, request.grip_to_head_local
+            )
+        else:
+            club = conventions.SegmentRotation(
+                np.asarray(request.club_rotations, dtype=float),
+                np.asarray(request.grip_to_head_local, dtype=float),
+            )
         result = rate_of_closure(
             request.times_s,
             club,

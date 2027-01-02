@@ -103,6 +103,16 @@ def test_api_returns_the_measures() -> None:
     assert page["at_impact"]["closing_deg_s"] == pytest.approx(np.degrees(10.0))
     assert len(page["handle_twist_deg_s"]) == 21
     assert page["definitions"].startswith("Cheetham (2014)")
+    rotations = np.asarray(body.pop("club_rotations"))
+    quats = Rotation.from_matrix(rotations).as_quat()[:, [3, 0, 1, 2]]
+    model = client.post(
+        "/swing-report/rate-of-closure",
+        json={**body, "club_quat_wxyz": quats.tolist()},
+    )
+    assert model.status_code == 200, model.text
+    assert model.json()["at_impact"] == pytest.approx(page["at_impact"])
+    assert client.post("/swing-report/rate-of-closure", json=body).status_code == 422
+    body["club_rotations"] = rotations.tolist()
     bad = client.post(
         "/swing-report/rate-of-closure", json={**body, "impact_time_s": 5.0}
     )

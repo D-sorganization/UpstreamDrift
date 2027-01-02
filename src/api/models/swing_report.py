@@ -261,10 +261,15 @@ class RateOfClosureRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     times_s: list[float] = Field(..., min_length=3, max_length=MAX_CURVE_FRAMES)
-    club_rotations: list[tuple[Vector3, Vector3, Vector3]] = Field(
-        ...,
+    club_rotations: list[tuple[Vector3, Vector3, Vector3]] | None = Field(
+        None,
         max_length=MAX_CURVE_FRAMES,
-        description="Handle frame local-to-world matrices",
+        description="Handle frame local-to-world matrices (captures)",
+    )
+    club_quat_wxyz: list[tuple[float, float, float, float]] | None = Field(
+        None,
+        max_length=MAX_CURVE_FRAMES,
+        description="Club body-to-world quaternions (model output)",
     )
     grip_to_head_local: Vector3 = Field(..., description="Unit shaft axis, local")
     clubhead_positions_m: list[Vector3] = Field(..., max_length=MAX_CURVE_FRAMES)
@@ -273,6 +278,12 @@ class RateOfClosureRequest(BaseModel):
     )
     impact_time_s: float
     handedness: Literal["right", "left"]
+
+    @model_validator(mode="after")
+    def _one_orientation(self) -> RateOfClosureRequest:
+        if (self.club_rotations is None) == (self.club_quat_wxyz is None):
+            raise ValueError("give exactly one of club_rotations and club_quat_wxyz")
+        return self
 
 
 class RateOfClosureImpact(BaseModel):

@@ -60,3 +60,8 @@ def test_impact_is_the_sample_before_the_return_to_address() -> None:
     assert impact == pytest.approx(1.24, abs=0.011)
     with pytest.raises(ValueError, match="address"):
         address_return_time(times, np.outer(times, [1.0, 0.0, 0.0]))
+
+
+def test_impact_search_refuses_mismatched_samples() -> None:
+    with pytest.raises(ValueError, match="head_positions_m"):
+        address_return_time([0.0, 1.0, 2.0], np.zeros((2, 3)))

@@ -11,6 +11,7 @@ Every rate is positive when it closes the face.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import numpy as np
 
@@ -19,6 +20,7 @@ from src.shared.python.biomechanics.conventions import (
     SegmentRotation,
     SequenceConvention,
     finite_scalar,
+    last_crossing,
     project_segment,
 )
 from src.shared.python.biomechanics.golf_trajectory import Array
@@ -60,15 +62,15 @@ class RateOfClosure:
     at_impact: ImpactClosure
 
 
-def _release_time(times: Array, twist: Array, impact: float) -> float | None:
-    low, high = twist[:-1], twist[1:]
-    rising = np.flatnonzero((low <= 0) & (high > 0))
-    crossings = [
-        times[i] - low[i] * (times[i + 1] - times[i]) / (high[i] - low[i])
-        for i in rising
-    ]
-    earlier = [float(time) for time in crossings if time <= impact]
-    return earlier[-1] if earlier else None
+def release_time(times_s: Array, twist: Array, impact_s: float) -> float | None:
+    """The Twist Release Point: the last rise of HTV through zero before impact.
+
+    ``None`` when there is none, or missing samples could hide a later one.
+    """
+    try:
+        return last_crossing(times_s, twist, -math.inf, impact_s)
+    except ValueError:
+        return None
 
 
 def _impact(times: Array, impact: float, rates: list[Array]) -> ImpactClosure:
@@ -124,6 +126,6 @@ def rate_of_closure(
         closing,
         elevation,
         relation,
-        twist_release_time_s=_release_time(times, twist, impact),
+        twist_release_time_s=release_time(times, twist, impact),
         at_impact=_impact(times, impact, rates),
     )

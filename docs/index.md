@@ -76,6 +76,7 @@ separated from current guidance.
 ### Draft
 
 - [`ai_implementation/`](ai_implementation/README.md) - 5 pages
+- [`biomechanics/`](biomechanics/rate_of_closure.md) - 1 page
 - [`bunkershot3d/`](bunkershot3d/README.md) - 12 pages
 - [`competitive_analysis/`](competitive_analysis/COMPETITOR_ANALYSIS.md) - 1 page
 - [`config/`](config/pydantic-settings-migration.md) - 1 page
@@ -166,6 +167,7 @@ repository, which made them effectively unreachable.
 | `assessments/`           | @quality-team         | archived  | Generated repository health assessments retained for historical comparison.                                                         |
 | `audit_reports/`         | @quality-team         | archived  | Audit outputs and review evidence from repository-wide inspections.                                                                 |
 | `audits/`                | @quality-team         | stable    | Dated audit records, including the current adversarial and hardening reviews.                                                       |
+| `biomechanics/`          | @physics-team         | draft     | Source-cited definitions of golf biomechanics measures.                                                                             |
 | `bunkershot3d/`          | @physics-team         | draft     | Granular bunker-shot backend comparison notes (Project Chrono, LIGGGHTS, MuJoCo MPM).                                               |
 | `ci/`                    | @quality-team         | stable    | CI runbooks, optional-stack notes, and workflow-adjacent operator guides for scheduled jobs.                                        |
 | `ci-failures/`           | @quality-team         | stable    | CI failure reports and evidence for tracked regressions, blockers, and qualification-gate outcomes.                                 |

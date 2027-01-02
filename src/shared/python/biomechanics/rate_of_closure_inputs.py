@@ -20,11 +20,12 @@ _CLUB = "Club"
 
 @dataclass(frozen=True)
 class ClubMotion:
-    """One swing's handle frame and clubhead end of the shaft, z-up, metres."""
+    """One swing's handle frame and both ends of the shaft, z-up, metres."""
 
     times_s: Array
     club: SegmentRotation
     head_positions_m: Array
+    butt_positions_m: Array
 
 
 def club_from_quaternions(
@@ -54,6 +55,7 @@ def read_rw3_club(path: Path) -> ClubMotion:
     """Read the Club sensor of an RW3 capture.
 
     The shaft axis runs from the first digitized point (butt) to the second.
+    The capture is taken to be Z up; the file does not say, so it is not checked.
 
     Raises:
         ValueError: If the capture has no Club sensor or digitized shaft.
@@ -71,6 +73,7 @@ def read_rw3_club(path: Path) -> ClubMotion:
         np.array([frame.timestamp for frame in stream.frames]),
         SegmentRotation(rotations, axis),
         sensor + rotations @ end,
+        sensor + rotations @ butt,
     )
 
 
@@ -80,11 +83,18 @@ def address_return_time(times_s: object, head_positions_m: object) -> float:
     It is the sample before the clubhead returns, at its fastest, to the
     horizontal position it had at the first sample (the address).
 
+    The source's check against the drop in clubhead speed is not applied.
+
     Raises:
-        ValueError: If the clubhead never returns to that position.
+        ValueError: For mismatched or non-increasing samples, or when the
+            clubhead never returns to that position.
     """
     times = np.asarray(times_s, dtype=float)
     head = np.asarray(head_positions_m, dtype=float)
+    if times.ndim != 1 or times.size < 2 or not (np.diff(times) > 0).all():
+        raise ValueError("times_s must be an increasing vector")
+    if head.shape != (times.size, 3):
+        raise ValueError("head_positions_m must have shape (N, 3), one per time")
     velocity = np.gradient(head, times, axis=0)
     speed = np.linalg.norm(velocity, axis=1)
     peak = int(np.nanargmax(speed))
