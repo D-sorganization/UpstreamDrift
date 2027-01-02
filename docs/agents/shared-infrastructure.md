@@ -162,5 +162,6 @@ CI fails when this index is stale.
 - [Vertical Force Plates](shared-infrastructure/vertical-force-plates.md)
 - [Video Timing](shared-infrastructure/video-timing.md)
 - [Viewport Rendering Parity Contracts](shared-infrastructure/viewport-rendering-parity-contracts.md)
+- [Whole-Swing Torque Optimisation](shared-infrastructure/whole-swing-torque-optimisation.md)
 - [Wrist Lag and Release](shared-infrastructure/wrist-lag-and-release.md)
 - [Zero-Feedback Shooting Audit](shared-infrastructure/zero-feedback-shooting-audit.md)
