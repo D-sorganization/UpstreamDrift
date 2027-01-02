@@ -97,6 +97,70 @@ def test_analytic_volume_and_principal_moments(segments):
                 assert a > 0 and a + b >= c
 
 
+@pytest.mark.parametrize(
+    "stature_m,body_kg", [(True, 80.0), (1.8, True), (False, 80.0)]
+)
+def test_bool_anthropometry_rejected(stature_m, body_kg):
+    with pytest.raises(TypeError, match="bool"):
+        build_segments(
+            stature_m,
+            body_kg,
+            {"l": (0.06, 0.06, 0.18), "r": (0.06, 0.06, 0.18)},
+        )
+
+
+def _parent_with_com_offset(offset):
+    from src.shared.python.model_generation.inertia.primitives import combine_inertias
+
+    parts = {
+        "a": {
+            "mass_kg": 1.0,
+            "com_m": [0.0, 0.0, 0.0],
+            "inertia_com_kg_m2": np.eye(3).tolist(),
+        },
+        "b": {
+            "mass_kg": 1.0,
+            "com_m": [0.0, 0.0, 10.0],
+            "inertia_com_kg_m2": np.eye(3).tolist(),
+        },
+    }
+    keys = ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")
+    items = [
+        (
+            dict(
+                zip(
+                    keys, np.eye(3)[[0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]], strict=True
+                )
+            ),
+            p["mass_kg"],
+            tuple(p["com_m"]),
+        )
+        for p in parts.values()
+    ]
+    total = combine_inertias(items)
+    tensor = [
+        [total["ixx"], total["ixy"], total["ixz"]],
+        [total["ixy"], total["iyy"], total["iyz"]],
+        [total["ixz"], total["iyz"], total["izz"]],
+    ]
+    return {
+        "mass_kg": 2.0,
+        "com_m": [0.0, 0.0, 5.0 + offset],
+        "inertia_com_kg_m2": tensor,
+        "parts": parts,
+    }
+
+
+def test_com_tolerance_scales_with_segment_length():
+    # Segment spans 10 m, so atol = 1e-10 * 10 = 1e-9 covers 5e-10.
+    check_parts(_parent_with_com_offset(5e-10))
+
+
+def test_com_tolerance_still_rejects_beyond_scaled_length():
+    with pytest.raises(ValueError, match="recombination"):
+        check_parts(_parent_with_com_offset(2e-9))
+
+
 def test_impossible_ankle_location():
     with pytest.raises(ValueError, match="foot landmarks"):
         build_segments(1.8, 80.0, {"l": (0.06, 0.01, 0.18), "r": (0.06, 0.06, 0.18)})
