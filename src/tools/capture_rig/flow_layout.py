@@ -15,9 +15,21 @@ of somebody else's row, away from the buttons it names.
 from __future__ import annotations
 
 from PyQt6.QtCore import QRect, QSize, Qt
-from PyQt6.QtWidgets import QLayout, QLayoutItem, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLayout, QLayoutItem, QWidget
 
 from src.shared.python.core.contracts import require
+from src.shared.python.theme.layout_metrics import LayoutMetrics
+
+
+def labelled(text: str, control: QWidget) -> QWidget:
+    """``control`` with its label, kept together when the row wraps."""
+    pair = QWidget()
+    row = QHBoxLayout(pair)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(LayoutMetrics.SPACING_SM)
+    row.addWidget(QLabel(text))
+    row.addWidget(control, 1)
+    return pair
 
 
 class FlowLayout(QLayout):
@@ -43,6 +55,19 @@ class FlowLayout(QLayout):
         self._next_starts_line = starts_line
         self.addWidget(widget)
         self._next_starts_line = False
+
+    def insert_widget(self, index: int, widget: QWidget) -> None:
+        """Place ``widget`` before the item at ``index``.
+
+        It never opens a row itself. Before an item that does, it therefore
+        ends the row above, and that item still opens its own.
+        Precondition: ``0 <= index <= count()``.
+        """
+        require(0 <= index <= self.count(), "index out of range", index)
+        self.add_widget(widget)
+        self._items.insert(index, self._items.pop())
+        self._line_starts.insert(index, self._line_starts.pop())
+        self.invalidate()
 
     # -- QLayout plumbing -----------------------------------------------------
     def addItem(self, item: QLayoutItem | None) -> None:  # noqa: N802 (Qt override)

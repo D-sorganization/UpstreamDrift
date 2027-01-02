@@ -10,12 +10,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QSlider, QWidget
+from PyQt6.QtWidgets import QCheckBox, QLabel, QSlider, QWidget
 
 from src.motion_capture.reconstruct.overlay3d import Track
 from src.shared.python.core.process_safety import narrow_catch
+from src.shared.python.theme.layout_metrics import LayoutMetrics
 
 from .control_tips import OVERLAY_TIPS, VARIANT_TIP, apply_tips, explain
+from .flow_layout import FlowLayout, labelled
 from .overlay_render import OverlaySpec
 from .session import SessionMedia
 
@@ -27,7 +29,7 @@ class VariantOverlayBox(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._layout = QHBoxLayout(self)
+        self._layout = FlowLayout(self, spacing=LayoutMetrics.SPACING_SM)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.addWidget(QLabel("Model overlay"))
         self._checks: dict[str, QCheckBox] = {}
@@ -63,9 +65,7 @@ class VariantOverlayBox(QWidget):
         self._layout.addWidget(self.forces)
         self._layout.addWidget(self.torques)
         self._layout.addWidget(self.legend)
-        self._layout.addWidget(QLabel("Scale"))
-        self._layout.addWidget(self.scale_slider)
-        self._layout.addStretch(1)
+        self._layout.addWidget(labelled("Scale", self.scale_slider))
 
     @property
     def force_scale(self) -> float:
@@ -109,7 +109,7 @@ class VariantOverlayBox(QWidget):
             check = QCheckBox(variant.label)
             explain(check, VARIANT_TIP)
             check.toggled.connect(lambda _checked: self.changed.emit())
-            self._layout.insertWidget(insert_idx, check)
+            self._layout.insert_widget(insert_idx, check)
             self._checks[variant.name] = check
             insert_idx += 1
 
