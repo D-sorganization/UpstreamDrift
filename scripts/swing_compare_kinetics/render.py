@@ -38,15 +38,8 @@ def _arrows(package: Package, swings, frames) -> tuple[list, list, float]:
 
     tail, vector = ([sample(pick(s, spec), f) for s, f in zip(swings, frames, strict=True)]
                     for spec in package.arrow or ())
-    sizes = np.concatenate([np.linalg.norm(v, axis=1) for v in vector])
-    # A few late load spikes must not shrink every other arrow to nothing.
-    full = max(float(np.percentile(sizes, 90)), 1e-9)
-    tips = [
-        t + v * (0.9 / full) * np.minimum(1.0, (1.5 / 0.9) * full
-             / np.maximum(np.linalg.norm(v, axis=1), 1e-9))[:, None]
-        for t, v in zip(tail, vector, strict=True)
-    ]
-    return tail, tips, full
+    peak = max(float(np.linalg.norm(v, axis=1).max()) for v in vector)
+    return tail, [t + 1.2 * v / max(peak, 1e-9) for t, v in zip(tail, vector, strict=True)], peak
 
 
 def _traces(fig, grid, package: Package, swings, frames, time) -> list:
@@ -121,7 +114,7 @@ def render_package(
     bones = [_bones(s, f) for s, f in zip(swings, frames, strict=True)]
     arrows = _arrows(package, swings, frames) if package.arrow else None
     if arrows:
-        fig.text(0.02, 0.062, f"Arrow 0.9 m = {arrows[2]:.0f} N, capped at 1.5 m",
+        fig.text(0.02, 0.062, f"Arrow 1.2 m = {arrows[2]:.0f} N (linear, same for both)",
                  fontsize=16)
     moving = [] if panels else _figures(fig, grid, bones)
     pictures = _pictures(fig, panels, swings) if panels else []
