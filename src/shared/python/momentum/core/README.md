@@ -1,0 +1,21 @@
+# Momentum Visuals v1
+
+Use dataclasses.asdict on synthetic_fixture() or physics.compute(...). Only synthetic data may leave the machine.
+Supply uniform seconds, unique names, kg, world COM positions (m), local-to-world rotation matrices and world COM inertias (kg m²).
+Arrays use time then body then Cartesian axes. Preset A assigns lumbar to hips and shoulder girdle to torso.
+Preset B joins legs and hips below the thorax. Custom partitions must cover each body once.
+
+With D the centered degree-five Savitzky–Golay derivative, v = Dr and ω is the axial vector of skew((DR)Rᵀ).
+The odd window approximates 1.92 times sample rate divided by 30 Hz (relative derivative −3 dB), minimum seven.
+Edges use polynomial interpolation. Short windows and low sample rates can miss this bandwidth. Impact rates are smoothed.
+P = Σmv and H(O) = Σ[Iω + (r − O) × mv] in kg m/s and kg m²/s. D acts separately on vectors and magnitudes.
+Each mode uses its maximum including whole. Below 3% hold the previous axis (initial fallback +Z). Trend deadband is 0.2 peak/s.
+
+For a free distal set with only gravity and the interface, F = DP − Mg and M(Q) = DH(COM) + (COM − Q) × F.
+Supply combined cuts with determinable false for closed loops. Never split the wrench. Exclude other contacts via trusted bounds.
+External moment residual is DH(system COM) minus supplied external torque there, in N m. It is diagnostic only.
+All differentiated poses are estimated. Independent hand angles are unavailable from shared grip rotation.
+
+Run python -m pytest tests/shared/python/momentum/core for synthetic verification.
+Absolute limits are 1e-9 for partition, transfer and open-chain balance and 1e-6 for analytic spin.
+These checks do not validate capture calibration, contact forces or post-impact dynamics.
