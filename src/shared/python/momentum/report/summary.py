@@ -26,25 +26,17 @@ class Difference:
 def _difference(trace: Mapping[str, Any], wire: Mapping[str, Any]) -> Difference:
     name, quantity, axis = trace["key"].split(".")
     values = trace["difference_normalised"]
+    end = wire["events"].index("impact")  # the producer scores up to impact
     sample = max(
-        (i for i, v in enumerate(values) if v is not None),
+        (i for i, t in enumerate(wire["phase"]) if t <= end and values[i] is not None),
         key=lambda i: abs(values[i]),
     )
     peak, score = float(values[sample]), float(trace["score"])
-    direction = "higher" if peak > 0 else "lower"
-    cue = "within uncertainty" if score <= 1.0 else direction
-    return Difference(
-        name,
-        quantity,
-        axis,
-        score,
-        peak,
-        trace["normalised_unit"],
-        wire["events"][int(round(wire["phase"][sample]))],
-        cue,
-        bool(trace["determinable"]),
-        bool(trace["estimated"]),
-    )
+    cue = "within uncertainty" if score <= 1.0 else ("lower", "higher")[peak > 0]
+    unit, event = trace["normalised_unit"], int(round(wire["phase"][sample]))
+    flags = bool(trace["determinable"]), bool(trace["estimated"])
+    event_name = wire["events"][event]
+    return Difference(name, quantity, axis, score, peak, unit, event_name, cue, *flags)
 
 
 def rank(wire: Mapping[str, Any]) -> list[Difference]:

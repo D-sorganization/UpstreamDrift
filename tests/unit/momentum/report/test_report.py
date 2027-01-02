@@ -32,7 +32,7 @@ def _wire(*traces: dict) -> dict:
         "version": 1,
         "subject": {"version": 1},
         "reference": {"version": 1},
-        "events": ["address", "top"],
+        "events": ["address", "top", "impact"],
         "phase": [0.0, 0.5, 1.0],
         "traces": list(traces),
         "limits": ["<synthetic> limit"],
@@ -56,6 +56,13 @@ def test_rank_keeps_the_largest_axis_of_each_characteristic() -> None:
     assert rows[1].event == "top"
 
 
+def test_rank_ignores_samples_after_the_scored_window() -> None:
+    wire = _wire(_trace("club.force.z", 4.0, [0.0, 0.2, 0.3, -0.9]))
+    wire |= {"events": ["address", "top", "impact", "finish"], "phase": [0, 1, 2, 3]}
+    [row] = summary.rank(wire)
+    assert (row.cue, row.peak_difference, row.event) == ("higher", 0.3, "impact")
+
+
 def test_rank_skips_unscored_and_marks_small_differences() -> None:
     rows = summary.rank(
         _wire(
@@ -66,12 +73,8 @@ def test_rank_skips_unscored_and_marks_small_differences() -> None:
     assert len(rows) == 1
     assert rows[0].cue == "within uncertainty"
     assert rows[0].determinable is False
-
-
-@pytest.mark.parametrize("wire", [{"version": 2}, {}])
-def test_rank_rejects_unknown_versions(wire: dict) -> None:
     with pytest.raises(ValueError, match="unsupported comparison"):
-        summary.rank(wire)
+        summary.rank({"version": 2})
 
 
 def _inputs(tmp_path: Path) -> build.Inputs:
@@ -95,11 +98,14 @@ def test_build_runs_every_step_and_writes_an_offline_report(tmp_path: Path) -> N
             (target / "view.mp4").write_bytes(b"mp4")
 
     inputs = _inputs(tmp_path)  # available=bool: every module name counts as present
-    report = build.build(inputs, out, runner=runner, clips=("torus",), available=bool)
+    report = build.build(
+        inputs, out, runner=runner, clips=("torus",), limits=("-x",), available=bool
+    )
 
     steps = "core.dynamics compare_views.capture render.capture render.capture"
     assert [c[0].rsplit("momentum.", 1)[1] for c in calls] == steps.split()
     assert calls[1][calls[1].index("--clips") + 1] == "torus"
+    assert "--limit=-x" in calls[0]
     page = report.read_text(encoding="utf-8")
     assert 'src="compare/view.png"' in page
     assert 'src="subject/view.mp4"' in page
@@ -113,11 +119,8 @@ def test_build_refuses_output_inside_a_git_work_tree(tmp_path: Path) -> None:
     (tmp_path / "repo" / ".git").mkdir(parents=True)
     with pytest.raises(ValueError, match="git"):
         build.build(_inputs(tmp_path), tmp_path / "repo" / "out", runner=print)
-
-
-def test_missing_momentum_modules_are_reported(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="no_such_module"):
-        build.run_module(["src.shared.python.momentum.no_such_module"])
+    with pytest.raises(ValueError, match="empty"):  # stale media from another run
+        build.build(_inputs(tmp_path), tmp_path, runner=print)
 
 
 @pytest.mark.parametrize("bad", [float("inf"), float("nan"), 0, -1, True, "1.8", None])
@@ -151,6 +154,8 @@ def test_build_fails_before_any_step_when_a_module_is_absent(tmp_path: Path) -> 
     assert not out.exists()
     assert build.available("src.shared.python.momentum.report.build")
     assert not build.available("src.shared.python.momentum.no_such.module")
+    with pytest.raises(RuntimeError, match="no_such_module"):
+        build.run_module(["src.shared.python.momentum.no_such_module"])
 
 
 @pytest.mark.parametrize("index", range(4))

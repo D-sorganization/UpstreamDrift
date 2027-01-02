@@ -76,10 +76,9 @@ def run_module(args: list[str]) -> None:
 
 def _steps(inputs: Inputs, out: Path, clips: Sequence[str]) -> list[list[str]]:
     subject, reference = str(inputs.subject), str(inputs.reference)
-    comparison = out / "comparison.json"
     compare = [
         f"{_PACKAGE}.compare_views.capture",
-        *("--out", str(out / "compare"), "--comparison", str(comparison)),
+        *("--out", str(out / "compare"), "--comparison", str(out / "comparison.json")),
         *("--subject-pose", subject, "--reference-pose", reference),
         *(("--clips", *clips) if clips else ()),
     ]
@@ -106,17 +105,22 @@ def build(
     *,
     runner: Runner = run_module,
     clips: Sequence[str] = (),
+    limits: Sequence[str] = (),
     available: Callable[[str], bool] = available,
 ) -> Path:
     """Render all media, write ``summary.json`` and return ``report.html``.
 
     Outputs hold private capture results, so ``out`` must not lie inside a git
-    work tree (ValueError). Absent step modules (#18513) raise RuntimeError first.
+    work tree and be empty, so no stale media is embedded (ValueError).
+    Absent step modules (#18513) raise RuntimeError first.
     """
     out = out.resolve()
     if any((folder / ".git").exists() for folder in (out, *out.parents)):
         raise ValueError(f"output must be outside any git work tree: {out}")
+    if out.exists() and any(out.iterdir()):
+        raise ValueError(f"output folder must be empty: {out}")
     dynamics, *renders = steps = _steps(inputs, out, clips)
+    dynamics += [f"--limit={limit}" for limit in limits]
     missing = sorted({step[0] for step in steps if not available(step[0])})
     if missing:
         raise RuntimeError(f"step modules not installed: {', '.join(missing)}")
@@ -124,14 +128,12 @@ def build(
     runner(dynamics)
     wire = json.loads((out / "comparison.json").read_text(encoding="utf-8"))
     for role in ("subject", "reference"):
-        (out / f"{role}_payload.json").write_text(
-            json.dumps(wire[role]), encoding="utf-8"
-        )
+        payload = out / f"{role}_payload.json"
+        payload.write_text(json.dumps(wire[role]), encoding="utf-8")
     for step in renders:
         logger.info("running %s", step[0])
         runner(step)
     rows = rank(wire)
-    (out / "summary.json").write_text(
-        json.dumps([asdict(row) for row in rows], indent=2), encoding="utf-8"
-    )
+    ranked = json.dumps([asdict(row) for row in rows], indent=2)
+    (out / "summary.json").write_text(ranked, encoding="utf-8")
     return write_page(out, rows, wire["limits"], _FOLDERS)
