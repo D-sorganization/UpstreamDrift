@@ -10,7 +10,7 @@ export function addressView(tracks) {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], side = [0, 0];
   const [left, right, club] = ['LUprArm', 'RUprArm', 'Club'].map((name) => tracks.find(({ item }) => item === name));
   let low = null;
-  for (const track of tracks) for (let f = 0; f < track.frames; f++) {
+  for (const track of tracks.flatMap(t=>[t,...(t.club ?? [])])) for (let f = 0; f < track.frames; f++) {
     if (!track.valid[f]) continue;
     const p = track.positions.subarray(3 * f, 3 * f + 3);
     for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }

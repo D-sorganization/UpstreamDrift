@@ -6,6 +6,7 @@
   "font_size": 9.0,
   "title_font_size": 13.5,
   "title": "Flex Comparison: Same Hand Motion",
+  "record_title": "Flex Comparison: Stored Records",
   "grid_alpha": 0.3,
   "height_ratios": [2.0, 2.0, 1.8, 1.6],
   "line_width": 1.6,

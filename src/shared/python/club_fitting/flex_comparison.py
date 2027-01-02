@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from src.shared.python.club_fitting.grip_motion import _positive
+from src.shared.python.club_fitting.record_comparison import FlexComparison
 from src.shared.python.club_fitting.shaft_report import (
     _UNSAFE,
     Metric,
@@ -25,6 +26,7 @@ from src.shared.python.club_fitting.shaft_report import (
     markdown_table,
     metric_rows,
     metric_text,
+    report_limits,
     row_key,
 )
 
@@ -41,6 +43,7 @@ class ComparisonSettings:
     font_size: float
     title_font_size: float
     title: str
+    record_title: str
     grid_alpha: float
     height_ratios: tuple[float, float, float, float]
     line_width: float
@@ -159,20 +162,34 @@ def _table_cells(records: list[dict], s: ComparisonSettings) -> list[list[str]]:
     ]
 
 
-def render_comparison(result: SweepResult, settings: ComparisonSettings):
+def _as_sweep(result: SweepResult | FlexComparison) -> SweepResult:
+    if isinstance(result, FlexComparison):
+        return SweepResult(tuple(dict(row) for row in result.rows), {})
+    return result
+
+
+def render_comparison(
+    result: SweepResult | FlexComparison, settings: ComparisonSettings
+):
     """Agg figure: side and plan views of every flight, the shaft shapes at
     impact (lead and droop side by side) and the table."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
     s = settings
+    title = (
+        f"{s.record_title} — {result.caption}"
+        if isinstance(result, FlexComparison)
+        else s.title
+    )
+    result = _as_sweep(result)
     fig = Figure(figsize=s.page_size_in, dpi=s.dpi, layout="constrained")
     FigureCanvasAgg(fig)
     grid = fig.add_gridspec(4, 2, height_ratios=s.height_ratios)
     side, plan = fig.add_subplot(grid[0, :]), fig.add_subplot(grid[1, :])
     lead, droop = fig.add_subplot(grid[2, 0]), fig.add_subplot(grid[2, 1])
     bottom = fig.add_subplot(grid[3, :])
-    fig.suptitle(s.title, fontsize=s.title_font_size)
+    fig.suptitle(title, fontsize=s.title_font_size)
     _plot_flights(side, plan, result, s)
     _plot_shapes(lead, droop, result, s)
     bottom.axis("off")
@@ -189,13 +206,22 @@ def render_comparison(result: SweepResult, settings: ComparisonSettings):
 
 
 def write_comparison(
-    result: SweepResult, out_dir: Path, settings: ComparisonSettings | None = None
+    result: SweepResult | FlexComparison,
+    out_dir: Path,
+    settings: ComparisonSettings | None = None,
 ) -> list[Path]:
     """Write ``<stem>.png`` (the sheet) and ``<stem>.md`` (its table)."""
     s = settings or load_comparison_settings()
+    limits = report_limits(_as_sweep(result), allow_legacy=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     png, md = out_dir / f"{s.sheet_stem}.png", out_dir / f"{s.sheet_stem}.md"
-    render_comparison(result, s).savefig(png)
-    records = metric_rows(result, s.metrics)
-    md.write_text(markdown_table(records, s.metrics, s.missing_text), encoding="utf-8")
+    fig = render_comparison(result, s)
+    fig.supxlabel(limits.caption, fontsize=s.font_size)
+    fig.savefig(png, metadata={"Description": limits.notes})
+    records = metric_rows(_as_sweep(result), s.metrics)
+    caption = f"{result.caption}\n\n" if isinstance(result, FlexComparison) else ""
+    md.write_text(
+        caption + markdown_table(records, s.metrics, s.missing_text) + limits.notes,
+        encoding="utf-8",
+    )
     return [png, md]

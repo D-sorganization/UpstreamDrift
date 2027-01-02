@@ -35,7 +35,9 @@ logger = logging.getLogger(__name__)
 
 # Rust extension -- the FSP kernels are registered top-level on the
 # ``upstream_physics`` PyO3 module (there is no ``.fsp`` submodule, #16157);
-# a wheel that predates them must warn, not fall back silently.
+# a wheel that predates them must warn, not fall back silently.  Names alone are
+# not enough (#18447): the direction fix changed what the function returns, not
+# its name, so the wheel must also reproduce a known answer.
 
 _RUST_FSP_FUNCTIONS: tuple[str, ...] = (
     "calculate_fsp",
@@ -44,18 +46,44 @@ _RUST_FSP_FUNCTIONS: tuple[str, ...] = (
     "point_to_fsp_distance",
 )
 
+# Vertical plane whose strike line sits 30 degrees from the +X target line.
+_PROBE_DIRECTION_DEG = 30.0
+_PROBE_REL_TOL = 1e-9  # scaled by the reference answer, never absolute
+_PROBE_POINTS: tuple[tuple[float, float, float], ...] = (
+    (0.0, 0.0, 0.0),
+    (math.sqrt(3.0) / 2.0, 0.5, 0.0),
+    (0.0, 0.0, 1.0),
+)
+
+
+def _is_current_fsp_wheel(wheel: Any) -> bool:
+    """Return True when *wheel* has every FSP kernel with the current meaning."""
+    if not all(hasattr(wheel, name) for name in _RUST_FSP_FUNCTIONS):
+        return False
+    try:
+        plane = wheel.calculate_fsp([list(point) for point in _PROBE_POINTS])
+        direction = float(wheel.fsp_direction_deg(plane, [1.0, 0.0, 0.0]))
+    except (TypeError, ValueError, AttributeError):
+        logger.debug("upstream_physics FSP probe raised", exc_info=True)
+        return False
+    return math.isclose(
+        direction, _PROBE_DIRECTION_DEG, rel_tol=_PROBE_REL_TOL, abs_tol=0.0
+    )
+
+
 try:
     import upstream_physics as _rust_fsp  # type: ignore[import]
 
-    if all(hasattr(_rust_fsp, _name) for _name in _RUST_FSP_FUNCTIONS):
+    if _is_current_fsp_wheel(_rust_fsp):
         _RUST_AVAILABLE = True
         logger.debug("upstream_physics FSP Rust extension loaded")
     else:
         _rust_fsp = None  # type: ignore[assignment]
         _RUST_AVAILABLE = False
         logger.warning(
-            "Installed upstream_physics wheel predates the FSP Rust kernels "
-            "-- using NumPy SVD fallback; rebuild via maturin (issue #16157)"
+            "Installed upstream_physics wheel is stale: its FSP Rust kernels are "
+            "missing or outdated -- using NumPy SVD fallback; rebuild via maturin "
+            "(issues #16157, #18447)"
         )
 except ImportError:
     _rust_fsp = None  # type: ignore[assignment]

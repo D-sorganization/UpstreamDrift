@@ -179,6 +179,17 @@ ISB values for a single bend only; combined bends differ and carry an axial
 part. Bounds placed on the coordinates are therefore not bounds on the ISB
 angles. Report both the convention and the axial turn with any comparison.
 
+The matcher's coordinate bounds are derived from the audit's axis limits, which
+are an engineering default and not a measured range. For $R = R_x(c) R_z(f)$ the
+ISB radial deviation is $\arcsin(\sin c \cos f)$ and flexion is
+$-\arctan(\tan f / \cos c)$ on either arm. Deviation limits carry over to $c$.
+The $f$ limits are $\arctan(\tan\theta \cos c_{\max})$ for each flexion limit
+$\theta$, with $c_{\max}$ the larger deviation limit, rounded inward to 0.01
+degrees. No pose in that box passes an axis limit. The coupled flexion and
+deviation ellipse is not a box and is scored per frame, without clipping. The
+bounds hold only on the zero defined here (`matcher_box_deg`,
+`test_wrist_range_single_source_18297.py`).
+
 Changing the zero moves the hand at fixed coordinates: solve the arms again
 against the markers. No marker observes the hand's turn on the grip, so the
 angles inherit the seat of the grip specification and remain model estimates.
@@ -221,9 +232,10 @@ With the forearm twist, cock and extension coordinates $p,c,f$, rolled base
 $B$ and hand-to-joint transform expressed by follower axes $F$ in the hand,
 the physical rotation is $H = B R_y(-p) R_x(c) R_z(f) F^T$.
 The mirrored base and forearm sign changes cancel. The neutral reference is
-the posed cuff direction, using the shortest turn from the original forearm
-line about the wrist centre. The trail turn passes through the fixed weld.
-This proxy cannot establish an anatomical neutral or finger contact.
+the straight hand of `zero_wrists_on_hand_anatomy`: the third metacarpal
+continues the forearm and the thumb side faces the elbow flexion side. It is
+read from the drawn hands, so it establishes neither a measured anatomical
+neutral nor finger contact.
 
 Decompose $B^T H F_{new}$ in intrinsic YXZ order and negate the first
 angle. Reject a middle-angle absolute cosine below $10^{-7}$. At every sample
@@ -240,4 +252,4 @@ An unchanged physical bend can persist after recalibration.
 Reproduce the mirrored, twist, singularity, branch and coordinate-order
 checks with `python -m pytest tests/unit/motion_matching/test_wrist_refit.py`.
 See the rolled chain derivation in `motion_matching/grip_fit.py` and the
-cuff geometry in `motion_matching/execution/skinned_hand_wrists.py`.
+zero in `motion_matching/execution/hand_anatomy_zero.py`.

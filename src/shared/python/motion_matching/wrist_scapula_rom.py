@@ -1,8 +1,11 @@
-"""Evidence-based wrist and scapula range of motion characterisation (#14795).
+"""Wrist and scapula ranges of the matcher, re-exported by ``range_of_motion``.
 
-One source of truth: re-exported into UPPER_RANGES_DEG and HUMAN_RANGES_DEG
-from cited literature: Boone & Azen 1979, Kapandji 2008, AAOS 1994, Hume 2005,
-Ludewig 2009.
+Scapula rows are cited literature ranges (#14795: Kapandji 2008, Ludewig 2009).
+Wrist rows hold no numbers: they are the audit's own limits
+(``anatomical_angles.wrist_rom.HARD_LIMITS_DEG``, an engineering default)
+carried into the model's wrist coordinates, so the matcher cannot accept a bend
+the audit rejects on an axis (#18297). The box is not the coupled envelope:
+score frames with ``wrist_rom.evaluate_rom`` and report what it flags.
 """
 
 from __future__ import annotations
@@ -10,19 +13,23 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from src.shared.python.anatomical_angles.wrist_rom import (
+    LIMIT_SOURCE,
+    matcher_box_deg,
+)
 from src.shared.python.contracts import require
 
-_BA = "Boone & Azen (1979) J Bone Joint Surg Am 61(5):756-759"
-_K1 = "Kapandji (2008) Physiology of the Joints, Vol. 1: The Upper Limb"
 _K2 = "Kapandji (2008) Physiology of the Joints, Vol. 2: Lower Limb & Shoulder"
-_AA = "Greene & Heckman (eds) (1994) Clinical Measurement of Joint Motion AAOS"
-_HU = "Hume et al. (2005) Sports Med 35(5):429-449"
 _LU = "Ludewig et al. (2009) J Orthop Sports Phys Ther 39(2):90-104"
 
 
 @dataclass(frozen=True)
 class WristScapulaRom:
-    """Evidence-backed range of motion for a wrist or scapula coordinate."""
+    """Sourced range of motion for a wrist or scapula coordinate.
+
+    ``capture_observed`` is the extreme reached by earlier capture fits. It is
+    a record, not evidence for the range, and may lie outside it.
+    """
 
     coordinate: str
     motion: str
@@ -33,13 +40,24 @@ class WristScapulaRom:
     margin_deg: float | None = None
     verified_from_primary: bool = False
 
+    @property
+    def capture_excess_deg(self) -> tuple[float, float]:
+        """Degrees by which ``capture_observed`` passes the lower, upper bound."""
+        if self.capture_observed is None:
+            return 0.0, 0.0
+        low, high = self.capture_observed
+        return max(0.0, self.lower_deg - low), max(0.0, high - self.upper_deg)
+
 
 _D, _FE, _DE = "radial/ulnar deviation", "flexion/extension", "depression/elevation"
+_BOX = matcher_box_deg()
+_SRC = (LIMIT_SOURCE,)
+# The observed wrist extremes predate the #18390 anatomical zero.
 _RAW = (
-    ("LWInputX", _D, -60.0, 45.0, (_BA, _K1, _HU), (-49.4, 40.1), 4.9),
-    ("RWInputX", _D, -60.0, 45.0, (_BA, _K1, _HU), (-53.4, 12.8), 6.6),
-    ("LWInputY", _FE, -80.0, 80.0, (_AA, _K1, _BA), (-49.4, 49.3), 30.6),
-    ("RWInputY", _FE, -80.0, 80.0, (_AA, _K1, _BA), (-74.4, 49.3), 5.6),
+    ("LWInputX", _D, *_BOX.deviation, _SRC, (-49.4, 40.1), None),
+    ("RWInputX", _D, *_BOX.deviation, _SRC, (-53.4, 12.8), None),
+    ("LWInputY", _FE, *_BOX.flexion_extension, _SRC, (-49.4, 49.3), None),
+    ("RWInputY", _FE, *_BOX.flexion_extension, _SRC, (-74.4, 49.3), None),
     ("LScapInputX", _DE, -20.0, 35.0, (_K2, _LU), None, 5.0),
     ("RScapInputX", _DE, -35.0, 20.0, (_K2, _LU), (-21.7, 12.5), 13.3),
     ("LScapInputY", "protraction/retraction", -45.0, 45.0, (_K2, _LU), None, 5.0),
@@ -47,7 +65,7 @@ _RAW = (
 )
 
 WRIST_SCAPULA_ROM: dict[str, WristScapulaRom] = {
-    r[0]: WristScapulaRom(r[0], r[1], r[2], r[3], r[4], r[5], r[6]) for r in _RAW
+    r[0]: WristScapulaRom(*r) for r in _RAW
 }
 
 
