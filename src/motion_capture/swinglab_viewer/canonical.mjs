@@ -13,6 +13,7 @@ Object.assign(sun.shadow.camera,{left:-2,right:2,top:2,bottom:-2});sun.shadow.ca
 sun.shadow.bias=-.0004;
 const grid=new THREE.GridHelper(20,40,0x729269,0x729269);
 grid.rotation.x=Math.PI/2;grid.position.z=floor.position.z+.001;scene.add(grid);
+const surfaces=new Map();
 const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
   const g=new THREE.BufferGeometry(), pos=new THREE.Float32BufferAttribute(verts.flat(),3);
   g.setAttribute('position',pos);g.setIndex(faces.flat());g.computeVertexNormals();
@@ -22,11 +23,20 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
     const local=placement({pos:p,quat:q.map(x=>x/Math.hypot(...q))});
     return {body,local:ids?local.invert():local,ids,w};
   });
-  return (world,club)=>{
+  surfaces.set(name,{mesh,pos,faces,parts});
+  return (world,club,implement)=>{
     mesh.visible=club||!/_shaft|_grip|_10_head/.test(name);
     if(parts[0].ids) pos.array.fill(0);
     for(const {body,local,ids,w} of parts){
       const mat=new M().fromArray(world[body]).multiply(local);
+      if(implement&&name.includes('_shaft_link')){
+        mat.fromArray(world[body]).scale(new V(1,implement.ratio,1)).multiply(local);
+      }
+      if(implement&&name.endsWith('_head')&&body===links.at(-1)){
+        const tip=fitSites.Clubhead.pos;
+        const shifted=local.clone().setPosition(vec(local.elements.slice(12,15)).addScaledVector(vec(tip),implement.ratio-1));
+        mat.fromArray(world[body]).multiply(shifted);
+      }
       if(!ids){mesh.matrix.copy(mat);mesh.matrixWorldNeedsUpdate=true;return;}
       const v=new V();
       ids.forEach((id,i)=>{
@@ -37,6 +47,91 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
     pos.needsUpdate=true;g.computeVertexNormals();
   };
 });
+// Join each open forearm boundary to the rim of the hand mesh cap.
+function cuffBridge(side,body){
+  const arm=surfaces.get('body_skin_skin'),hand=surfaces.get('visual_vmesh_0_'+side+'_hand');
+  const ids=new Set(arm.parts.find(p=>p.body===body).ids),edges=new Map();
+  for(const f of arm.faces)f.forEach((a,i)=>{
+    const b=f[(i+1)%3];
+    if(ids.has(a)&&ids.has(b)&&!edges.delete(b+','+a))edges.set(a+','+b,[a,b]);
+  });
+  const ring=cuffLoop([...edges.values()]),cap=hand.pos.count-1;
+  const rim=cuffLoop(hand.faces.filter(f=>f.includes(cap)).map(f=>{
+    const i=f.indexOf(cap);return [f[(i+1)%3],f[(i+2)%3]];
+  }));
+  hand.mesh.geometry.setIndex(hand.faces.filter(f=>!f.includes(cap)).flat());
+  const geometry=new THREE.BufferGeometry(),n=ring.length,m=rim.length;
+  const position=new THREE.Float32BufferAttribute(new Float32Array(3*(n+m)),3);
+  geometry.setAttribute('position',position);geometry.setIndex(bridgeFaces(n,m));
+  const mesh=new THREE.Mesh(geometry,arm.mesh.material);
+  mesh.frustumCulled=false;scene.add(mesh);
+  function band(surface,loop,depth){
+    const neighbors=new Map();
+    for(const face of surface.faces)for(const id of face){
+      if(!neighbors.has(id))neighbors.set(id,new Set());
+      for(const j of face)if(j!==id&&j!==cap)neighbors.get(id).add(j);
+    }
+    const active=new Set(loop);
+    for(let k=0;k<depth;k++)for(const id of [...active]){
+      for(const j of neighbors.get(id))active.add(j);
+    }
+    return [...active].map(id=>[id,[...neighbors.get(id)]]);
+  }
+  const forearm=band(arm,ring,1),palm=band(hand,rim,5);
+  const rest=hand.pos.clone();
+  return ()=>{
+    const a=ring.map(i=>new V().fromBufferAttribute(arm.pos,i));
+    const b=rim.map(id=>new V().fromBufferAttribute(rest,id).applyMatrix4(hand.mesh.matrix));
+    // Minimize total squared seam length over both windings and cyclic offsets.
+    let best=Infinity,indices;
+    for(const sign of [-1,1])for(let j=0;j<m;j++){
+      const at=i=>b[(j+sign*i+m)%m];
+      const cost=a.reduce((sum,v,i)=>sum+v.distanceToSquared(at(Math.round(i*m/n))),0);
+      if(cost<best){
+        best=cost;indices=rim.map((_,i)=>rim[(j+sign*i+m)%m]);
+      }
+    }
+    const inverse=hand.mesh.matrix.clone().invert();
+    // Smooth across the seam and its adjacent skin in a common world frame.
+    const skin=arm.pos,transform=hand.mesh.matrix;
+    const left=new Map(forearm.map(([id])=>[id,new V().fromBufferAttribute(skin,id)]));
+    const right=new Map(palm.map(([id])=>[id,new V().fromBufferAttribute(rest,id).applyMatrix4(transform)]));
+    const pairs=ring.map((id,i)=>[id,indices[Math.round(i*m/n)%m]]);
+    for(let pass=0;pass<16;pass++){
+      const relax=(band,points,get)=>band.map(([id,adj])=>{
+        const sum=new V();
+        for(const j of adj)sum.add(points.get(j)||get(j));
+        return [id,sum.divideScalar(adj.length)];
+      });
+      const l=relax(forearm,left,j=>new V().fromBufferAttribute(skin,j));
+      const r=relax(palm,right,j=>new V().fromBufferAttribute(rest,j).applyMatrix4(transform));
+      for(const [id,p] of l)left.get(id).copy(p);
+      for(const [id,p] of r)right.get(id).copy(p);
+      for(const [i,j] of pairs){
+        const mid=left.get(i).clone().lerp(right.get(j),.5);
+        left.get(i).lerp(mid,.5);right.get(j).lerp(mid,.5);
+      }
+    }
+    left.forEach((v,i)=>skin.setXYZ(i,v.x,v.y,v.z));
+    right.forEach((v,i)=>{
+      const p=v.clone().applyMatrix4(inverse);
+      hand.pos.setXYZ(i,p.x,p.y,p.z);
+    });
+    hand.pos.needsUpdate=true;hand.mesh.geometry.computeVertexNormals();
+    arm.mesh.geometry.computeVertexNormals();
+    [...ring.map(i=>left.get(i)),...indices.map(i=>right.get(i))].forEach((v,i)=>position.setXYZ(i,v.x,v.y,v.z));
+    position.needsUpdate=true;geometry.computeVertexNormals();
+  };
+}
+function bridgeFaces(n,m){
+  const faces=[];
+  for(let i=0,j=0;i<n||j<m;){
+    if((i+1)*m<=(j+1)*n)faces.push(i%n,n+j%m,++i%n);
+    else faces.push(i%n,n+j%m,n+(++j%m));
+  }
+  return faces;
+}
+const bridges=[cuffBridge('lead',closure[1].body),cuffBridge('trail',closure[0].body)];
 let yaw=.18, distance=4.85, sequence=[],rate=120,playing=false;
 const el=id=>document.getElementById(id), seek=el('seek');
 function render(){
@@ -49,8 +144,8 @@ function render(){
 }
 function show(i){
   if(!sequence.length)return;
-  const {pose,club,label}=sequence[i],world=fk(pose).bodies;
-  draw.forEach(fn=>fn(world,club));seek.value=i;el('counter').textContent=(i+1)+' / '+sequence.length;
+  const {pose,club,label,implement}=sequence[i],world=fk(pose,implement).bodies;
+  draw.forEach(fn=>fn(world,club,implement));bridges.forEach(fn=>fn());seek.value=i;el('counter').textContent=(i+1)+' / '+sequence.length;
   el('status').textContent=label;render();
 }
 host.onpointerdown=e=>host.setPointerCapture(e.pointerId);

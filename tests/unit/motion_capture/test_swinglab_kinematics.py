@@ -151,7 +151,7 @@ def test_browser_body_and_frame_poses_match_native_fk(align: bool) -> None:
 
 
 def _compare(values: list[float], xyz: np.ndarray, rotation: np.ndarray) -> None:
-    world = np.reshape(values, (4, 4), order="F")
+    world: np.ndarray = np.reshape(values, (4, 4), order="F")
     assert np.linalg.norm(world[:3, 3] - xyz) < 0.0001
     np.testing.assert_allclose(
         world[:3, :3], rotation.reshape(3, 3), atol=1e-10, rtol=0
@@ -193,14 +193,26 @@ const address={Hip:[0,0,.86],Head:[.26,0,1.5],LW:[.43,.045,.87],RW:[.46,-.04,.82
   Clubhead:[1.12,0,.06]};
 const fit=fitFrame(address,normalizer([address]),seed,24,true);
 assert.ok(fit.gapM<.002 && fit.twistRad<Math.PI/180);
-assert.ok(fit.clubErrorM>0 && fit.segments.Clubhead!==fit.clubErrorM);
+assert.ok(fit.clubErrorM>0 && Math.abs(fit.segments.Clubhead-fit.clubErrorM)<1e-10);
+const {LW,...trailOnly}=address;
+const sample={...address,Clubhead:[.43,.045,.12]};
+const n=normalizer([sample,address,sample]);
+assert.ok(Math.abs(n.implement.length-.75*n.scale)<1e-10);
+const resized=fk(seed,n.implement).frames;
+const point=m=>new THREE.Vector3(...m.slice(12,15));
+assert.ok(Math.abs(point(resized.LW).distanceTo(point(resized.Clubhead))-n.implement.length)<1e-9);
+assert.deepEqual(resized.Grip,model.frames.Grip);
+assert.ok(normalizer([trailOnly]).implement.key==='RW');
+assert.equal(normalizer([frame]).implement,undefined);
+assert.deepEqual(cuffLoop([[1,2],[3,1],[2,3]]),[1,2,3]);
+assert.throws(()=>cuffLoop([[1,2],[2,3]]),/cuff/);
 assert.match(fit.label,/Club adjusted.*face inferred.*wrists prior-dominated/);
 for(const name of ['LWInputX','LWInputY','RWInputX','RWInputY']){
   const [lo,hi]=limits[name],angle=fit.pose[name]*180/Math.PI;
   assert.ok(angle>=lo-1e-10 && angle<=hi+1e-10);
 }
 assert.deepEqual(fitFrame({},normalize,fit.pose,4,true).pose,fit.pose);
-const {LW,...trailOnly}=address;
+
 const partial=fitFrame(trailOnly,normalizer([address]),fit.pose,4,true);
 assert.match(partial.label,/Club adjusted/);
 assert.ok(!('LW' in partial.segments));

@@ -1,6 +1,6 @@
-const [raw,pin,limits,closure,layers,faceAxis]=assets, fk=await loadKinematics(raw,pin,{alignCuffs:true});
+const [raw,pin,limits,closure,layers,faceAxis]=assets, nativeFK=await loadKinematics(raw,pin,{alignCuffs:true});
 const V=THREE.Vector3, M=THREE.Matrix4, scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(36,1,.1,50);
-const {bodies:fitBodies,fitMarkers}=JSON.parse(raw);
+const {bodies:fitBodies,fitMarkers,frames:fitSites}=JSON.parse(raw);
 const jointNames=fitBodies.flatMap(b=>b.joints.map(j=>j.name));
 const weld=closure.map(c=>[c.body,placement(c)]);
 const initial={TranslationInputZ:.88,HipInputY:.3,lumbar_flexion:.12,thoracic_flexion:.15,LSInputY:.95,RSInputY:.95,
@@ -8,7 +8,22 @@ const initial={TranslationInputZ:.88,HipInputY:.3,lumbar_flexion:.12,thoracic_fl
   hip_flexion_r:.58,hip_flexion_l:.58,knee_angle_l:-.42,knee_angle_r:-.42,ankle_angle_l:.14,ankle_angle_r:.14};
 const seed=Object.fromEntries(jointNames.map(k=>[k,initial[k]||0]));
 const vec=p=>new V().fromArray(p);
-const reference=fk(seed);
+const reference=nativeFK(seed);
+const links=fitBodies.filter(b=>b.name.includes('/Shaft Link ')).map(b=>b.name);
+function shaftRoot(bodies){
+  if(links.length!==4)throw Error('Expected four flexible shaft links');
+  return vec(bodies[links[0]].slice(12,15));
+}
+function fk(pose,implement){
+  const world=nativeFK(pose);
+  if(implement){
+    const root=shaftRoot(world.bodies);
+    for(const mat of [world.frames.Clubhead,...links.map(k=>world.bodies[k])]){
+      for(let j=0;j<3;j++)mat[12+j]+=(implement.ratio-1)*(mat[12+j]-root.getComponent(j));
+    }
+  }
+  return world;
+}
 const xyz=k=>(reference.frames[k]||reference.bodies[k]).slice(12,15);
 const wristLever=vec(xyz('Grip')).distanceTo(vec(xyz('LW')));
 const closureLimitM=.002; // refit_gate_receipt.CLOSURE_TOL_MM
@@ -74,8 +89,20 @@ function normalizer(frames){
   const [hand,grip]=weldSites(reference.bodies);
   const trail=vec(xyz('RW')).applyMatrix4(hand.invert()).applyMatrix4(grip);
   const head=vec(xyz('Clubhead'));
-  const reach={LW:head.distanceTo(vec(xyz('LW'))),RW:head.distanceTo(trail)};
-  return Object.assign(normalize,{scale,offsets,reach});
+  const root=shaftRoot(reference.bodies),axis=head.clone().sub(root);
+  for(const [key,origin] of [['LW',vec(xyz('LW'))],['RW',trail]]){
+    const lengths=frames.filter(p=>p[key]&&p.Clubhead).map(p=>
+      scale*vec(p[key]).distanceTo(vec(p.Clubhead))).filter(x=>x>0).sort((a,b)=>a-b);
+    if(!lengths.length)continue;
+    const length=(lengths[lengths.length>>1]+lengths[(lengths.length-1)>>1])/2;
+    const d=root.clone().sub(origin),projection=d.dot(axis)/axis.length();
+    const ratio=(Math.sqrt(length**2-d.lengthSq()+projection**2)-projection)/axis.length();
+    if(ratio>0&&Number.isFinite(ratio)){
+      const restarts=new WeakSet(frames.filter((_,i)=>i%10===0));
+      return Object.assign(normalize,{scale,offsets,restarts,implement:{length,ratio,key}});
+    }
+  }
+  return Object.assign(normalize,{scale,offsets});
 }
 
 // Damped least squares. Solve the positive definite normal equations in place.
@@ -98,7 +125,32 @@ function step(jac,r,prior){
   }
   return delta;
 }
+const targetWeights={Clubhead:8,LE:7,RE:3,Head:8,Hip:4,LW:3,RW:3,LS:4,RS:4};
 function fitFrame(frame,normalize,previous,iterations,club){
+  const fit=trackFrame(frame,normalize,previous,iterations,club);
+  // A contact with a stop can be a transient solver stall. Resume from
+  // that pose with the same bounds and priors before accepting saturation.
+  if(['LWInputX','RWInputX'].some(k=>limits[k].some(deg=>fit.pose[k]===deg*Math.PI/180))){
+    const retry=solveFrame(frame,normalize,fit.pose,iterations,club);
+    if(retry.gapM<=closureLimitM)return retry;
+  }
+  return fit;
+}
+function trackFrame(frame,normalize,previous,iterations,club){
+  const warm=solveFrame(frame,normalize,previous,iterations,club);
+  if(!normalize.implement||!frame.Clubhead)return warm;
+  const score=r=>Math.hypot(...Object.values(r.segments),3*(r.segments.LE||0),3*r.clubErrorM,40*r.gapM,4*r.twistRad);
+  if(previous!==seed&&(score(warm)<.25||!normalize.restarts.has(frame)))return warm;
+
+  const alternatives=[warm];
+  for(const [LFInput,RFInput,LSInputZ,RSInputZ,LWInputY] of [
+    [-1,1,1,-1,-1],[-1,-1,-1,1,-1],[-1,-1,-1,1,1]]){
+    alternatives.push(solveFrame(frame,normalize,
+      {...seed,LFInput,RFInput,LSInputZ,RSInputZ,LWInputY},40,club));
+  }
+  return alternatives.sort((a,b)=>score(a)-score(b))[0];
+}
+function solveFrame(frame,normalize,previous,iterations,club){
   const {cornerA,cornerB,cornerC,...landmarks}=frame;
   let normal;
   if(cornerA&&cornerB&&cornerC){
@@ -107,42 +159,21 @@ function fitFrame(frame,normalize,previous,iterations,club){
     if(!normal.length())normal=null;
   }
   const targets=Object.entries(landmarks).map(([key,p])=>[key,normalize(p),surfaceOffset(frame,key)||normalize.offsets?.[key]]);
-  // Retarget the observed club direction to the fixed driver instead of
-  // shrinking the club with the skeleton or assuming a particular club length.
-  let adjustedClub=false;
-  const anchor=frame.LW?'LW':'RW';
-  const reach=normalize.reach?.[anchor];
-  if(reach&&frame[anchor]&&frame.Clubhead){
-    const wrist=vec(normalize(frame[anchor]));
-    const tip=targets.find(([key])=>key==='Clubhead');
-    const direction=vec(tip[1]).sub(wrist);
-    if(direction.length()){
-      direction.setLength(reach);
-      // The canonical ground datum is z=0. Preserve azimuth and reach
-      // when a shorter implement would drive the fitted head below it.
-      if(wrist.z>0&&wrist.z+direction.z<0&&Math.hypot(direction.x,direction.y)>0){
-        direction.z=0;
-        direction.setLength(Math.sqrt(reach**2-wrist.z**2));
-        direction.z=-wrist.z;
-      }
-      tip[1]=wrist.add(direction).toArray();
-      adjustedClub=true;
-    }
-  }
+  const {implement}=normalize;
   const pose={...previous};
   let closing=false,project=false;
   function errors(weighted){
-    const {frames,bodies}=fk(pose),r=[];
+    const {frames,bodies}=fk(pose,implement),r=[];
     for(const [key,p,site] of targets){
       const body=site?.body||key,offset=site?.offset;
-      const m=frames[body]||bodies[body],w=weighted&&key==='Clubhead'?2:1;
+      const m=frames[body]||bodies[body],w=weighted?(targetWeights[key]||1):1;
       for(let i=0;i<3;i++){
         const shift=offset?offset[0]*m[i]+offset[1]*m[4+i]+offset[2]*m[8+i]:0;
         r.push(w*(m[12+i]+shift-p[i]));
       }
     }
     if(weighted){
-      for(const k of ['LWInputX','LWInputY','RWInputX','RWInputY'])r.push(wristLever*pose[k]);
+      for(const k of ['LWInputX','LWInputY','RWInputX','RWInputY'])r.push((k.endsWith('X')?wristLever*(1+(pose[k]/.16)**4):wristLever)*pose[k]);
       if(normal){
         const n=vec(faceAxis).transformDirection(new M().fromArray(frames.Clubhead));
         r.push(...n.cross(normal).multiplyScalar(.18).toArray());
@@ -159,12 +190,13 @@ function fitFrame(frame,normalize,previous,iterations,club){
   for(let i=0;i<iterations+12&&targets.length;i++){
     project=i>=iterations+8;
     if(i>=iterations+2){
-      const [a,b]=weldSites(fk(pose).bodies);
+      const [a,b]=weldSites(fk(pose,implement).bodies);
       if(siteGap(a,b)<=closureLimitM)break;
     }
     closing=i>=iterations;
     const r=errors(true);
     const jac=jointNames.map(k=>{
+      if(project&&/^[LR]WInputX$/.test(k))return r.map(()=>0);
       const old=pose[k];pose[k]+=.00001;const v=errors(true);pose[k]=old;
       return v.map((x,j)=>(x-r[j])*1e5);
     });
@@ -195,16 +227,27 @@ function fitFrame(frame,normalize,previous,iterations,club){
   }
   const residual=errors(false);
   const segments=Object.fromEntries(targets.map(([key],j)=>[key,Math.hypot(...residual.slice(3*j,3*j+3))]));
-  const final=fk(pose);
+  const final=fk(pose,implement);
   const [hand,grip]=weldSites(final.bodies);
   const gapM=siteGap(hand,grip);
   const rotation=m=>new THREE.Quaternion().setFromRotationMatrix(m);
   const twistRad=rotation(hand).angleTo(rotation(grip));
   const clubErrorM=frame.Clubhead?vec(normalize(frame.Clubhead)).distanceTo(vec(final.frames.Clubhead.slice(12,15))):null;
   const rms=targets.length?Math.round(1000*Math.hypot(...residual)/Math.sqrt(targets.length))+' mm target RMS':'Gap · pose held';
-  const clubLabel=adjustedClub?
-    'Club adjusted (tip discrepancy '+Math.round(1000*clubErrorM/normalize.scale)+' mm)':'Club fitted';
+  const clubLabel=implement&&frame.Clubhead?
+    'Club adjusted (inferred reach, tip discrepancy '+Math.round(1000*clubErrorM/normalize.scale)+' mm)':'Club fitted';
   const source=!club?'No club data':normal?clubLabel+' · face plane adjusted':frame.Clubhead?clubLabel+' · face inferred':'Club and face inferred';
   const warning=gapM>closureLimitM?' · Grip closure unresolved':'';
-  return {pose,club,segments,gapM,twistRad,clubErrorM,label:rms+warning+' · '+source+' · Joint centers inferred · wrists prior-dominated'};
+  return {pose,club,implement,segments,gapM,twistRad,clubErrorM,label:rms+warning+' · '+source+' · Joint centers inferred · wrists prior-dominated'};
+}
+function cuffLoop(edges){
+  const next=new Map(edges),ring=[];
+  let id=edges[0]?.[0];
+  while(next.has(id)){
+    ring.push(id);
+    const following=next.get(id);
+    next.delete(id);id=following;
+  }
+  if(ring.length<3||ring.length!==edges.length||id!==ring[0])throw Error('Invalid wrist cuff');
+  return ring;
 }
