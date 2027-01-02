@@ -163,6 +163,50 @@ def test_window_icon_declares_app_user_model_id(qapp) -> None:
     assert mock_apply.call_args.kwargs.get("app_id") == _APP_USER_MODEL_ID
 
 
+def test_load_window_icon_skips_app_icon_under_offscreen(qapp) -> None:
+    """Regression #18579: ``app.setWindowIcon`` segfaulted the xdist worker.
+
+    Under the offscreen platform there is no taskbar to style, and the
+    application-level ``setWindowIcon`` call is the exact frame in the CI
+    crash stack, so the launcher must not make it. The window-level icon
+    and the AppUserModelID declaration still happen via ``apply_window_icon``.
+    """
+    fake_app = MagicMock()
+    fake_app.platformName.return_value = "offscreen"
+    launcher = SimpleNamespace()
+    with (
+        patch(
+            "src.launchers.upstream_drift_launcher.QApplication.instance",
+            return_value=fake_app,
+        ),
+        patch("src.launchers.upstream_drift_launcher.apply_window_icon") as mock_apply,
+    ):
+        UpstreamDriftLauncher._load_window_icon(launcher)
+
+    mock_apply.assert_called_once()
+    assert mock_apply.call_args.kwargs["app"] is None
+    assert mock_apply.call_args.kwargs["window"] is launcher
+
+
+def test_load_window_icon_applies_app_icon_on_desktop_platforms(qapp) -> None:
+    """Contract guard for #18579: on a real desktop platform the
+    application-level icon is still applied (taskbar identity needs it)."""
+    fake_app = MagicMock()
+    fake_app.platformName.return_value = "windows"
+    launcher = SimpleNamespace()
+    with (
+        patch(
+            "src.launchers.upstream_drift_launcher.QApplication.instance",
+            return_value=fake_app,
+        ),
+        patch("src.launchers.upstream_drift_launcher.apply_window_icon") as mock_apply,
+    ):
+        UpstreamDriftLauncher._load_window_icon(launcher)
+
+    mock_apply.assert_called_once()
+    assert mock_apply.call_args.kwargs["app"] is fake_app
+
+
 def test_init_registry_exception(qapp) -> None:
     with (
         patch_launcher_ui(),
