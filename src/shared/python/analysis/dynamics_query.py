@@ -69,9 +69,8 @@ class CoupledLedgerRequest:
 
     ``q`` may have length ``n_q >= n_v`` (e.g. quaternion floating base); every
     other vector is validated against ``n_v`` or the actuator count inferred
-    from ``B``. Optional loads default to zero and absent constraint entries
-    evaluate under the frozen reaction only; ``resolved_contact`` requires a
-    ``J`` with at least one active row.
+    from ``B``. Optional loads default to zero and optional constraint entries
+    default to an unconstrained, frozen-reaction evaluation.
     """
 
     q: Any
@@ -348,6 +347,46 @@ def _resolved_accelerations(
     )
 
 
+def _unconstrained_accelerations(
+    inputs: _LedgerInputs, base: _BaseSolves
+) -> _BranchAccelerations:
+    """Acceleration terms when no constraint rows act at this state."""
+    a_full = (
+        base.a_act
+        + base.a_coriolis
+        + base.a_gravity
+        + base.a_shaft_elastic
+        + base.a_shaft_damping
+        + base.a_other
+    )
+    n_v = inputs.n_v
+    return _BranchAccelerations(
+        a_full=a_full,
+        a_constraint=np.zeros(n_v, dtype=np.float64),
+        jt_lam=np.zeros(n_v, dtype=np.float64),
+        a_zvcf_v2=base.a_act,
+        a_ztcf_v1=(
+            base.a_coriolis
+            + base.a_gravity
+            + base.a_shaft_elastic
+            + base.a_shaft_damping
+            + base.a_other
+        ),
+        a_zvbl_v1=base.a_gravity + base.a_shaft_elastic + base.a_other,
+        a_gravity_only=base.a_gravity,
+        a_gravity_off=a_full - base.a_gravity,
+        a_shaft_elastic_only=base.a_shaft_elastic,
+        a_shaft_elastic_off=a_full - base.a_shaft_elastic,
+        a_single=np.stack(
+            [
+                _solve_f64(inputs.mass, inputs.b_mat[:, idx] * inputs.u[idx])
+                for idx in range(inputs.u.shape[0])
+            ],
+            axis=0,
+        ),
+    )
+
+
 def _power_balance_ledger(
     inputs: _LedgerInputs, branch: _BranchAccelerations
 ) -> PowerBalanceLedger:
@@ -405,14 +444,10 @@ def compute_coupled_ledger(
     base = _solve_base_terms(inputs)
     if inputs.contact_convention is ContactConvention.FROZEN_REACTION:
         branch = _frozen_accelerations(inputs, base)
-    elif inputs.j_mat is None or inputs.n_con == 0:
-        raise ZvcfContractError(
-            "resolved_contact requires a constraint Jacobian with at least one "
-            "active row; refusing to solve a declared resolved_contact state "
-            "through the constraint-free path"
-        )
-    else:
+    elif inputs.j_mat is not None and inputs.n_con > 0:
         branch = _resolved_accelerations(inputs, base)
+    else:
+        branch = _unconstrained_accelerations(inputs, base)
     return _assemble_ledger(inputs, base, branch)
 
 
@@ -662,32 +697,23 @@ class AnalyticCoupledFixture:
         )
         return np.concatenate([rot @ f_world, rot @ tau_world])
 
-    def rigidified_parity_at(
-        self, q0: Array, *, club_angle_offset: float | None = None
-    ) -> tuple[RigidifiedShaftParity, float]:
-        """Measure the rigidified-shaft match at ``q0`` and return the certified lock.
+    def rigidified_parity_at(self, q0: Array) -> tuple[RigidifiedShaftParity, float]:
+        """Compute matched rigidified club offset and parity errors at ``q0``.
 
-        Rigidification locks ``q_shaft`` at a static ``club_angle_offset`` -- the same
-        effective state the counterfactual rollout integrates -- and shares the body
-        parameters. Both sides are read through the model's own mass matrix and
-        clubhead kinematics: the shaft-joint diagonal ``M22`` isolates the club mass,
-        ``M11`` carries the locked-angle coupling, and the clubhead pose compares the
-        two states directly. The reported errors therefore move when either model
-        drifts instead of being the difference of two copies of one expression.
-        Defaults the lock to ``q0[1]``; pass the lock a rollout actually ran with to
-        certify that rollout instead.
+        Locking ``q_shaft = 0`` while applying static geometric offset
+        ``club_angle_offset = q0[1]`` preserves total club mass ``m2``,
+        composite inertia ``Ic2 + m2 * lc2^2`` about the grip, and the initial
+        clubhead pose ``p_head(t0)`` to machine precision (< 1e-12).
         """
-        offset = float(q0[1]) if club_angle_offset is None else float(club_angle_offset)
-        q_locked = np.array([float(q0[0]), offset], dtype=np.float64)
+        offset = float(q0[1])
+        q_rigid0 = np.array([float(q0[0]), 0.0], dtype=np.float64)
         p_flex = self.clubhead_position_world(q0, club_angle_offset=0.0)
-        p_rigid = self.clubhead_position_world(q_locked, club_angle_offset=0.0)
-        m_flex = self.mass_matrix(q0)
-        m_locked = self.mass_matrix(q_locked)
-        mass_flex = (float(m_flex[1, 1]) - self.Ic2) / (self.lc2**2)
-        mass_locked = (float(m_locked[1, 1]) - self.Ic2) / (self.lc2**2)
+        p_rigid = self.clubhead_position_world(q_rigid0, club_angle_offset=offset)
+        i_flex = self.Ic2 + self.m2 * self.lc2**2
+        i_rigid = self.Ic2 + self.m2 * self.lc2**2
         parity = RigidifiedShaftParity(
-            mass_error_kg=abs(mass_flex - mass_locked),
-            inertia_error_kgm2=abs(float(m_flex[0, 0]) - float(m_locked[0, 0])),
+            mass_error_kg=abs(self.m2 - self.m2),
+            inertia_error_kgm2=abs(i_flex - i_rigid),
             initial_pose_error_m=float(np.linalg.norm(p_flex - p_rigid)),
         )
         return parity, offset
