@@ -8,6 +8,7 @@ CONFIG.json stays on the local machine: it holds every path, label and height.
 import argparse
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -47,7 +48,13 @@ def validate(config: dict[str, Any]) -> None:
     if not re.fullmatch(r"[A-Za-z0-9_]+", str(config.get("subject_key", ""))):
         raise ValueError("subject_key must be letters, digits and underscores")
     for name in ("subject_height", "reference_height"):
-        if not isinstance(config.get(name), int | float) or config[name] <= 0:
+        value = config.get(name)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int | float)
+            or not math.isfinite(value)
+            or value <= 0
+        ):
             raise ValueError(f"{name} must be a positive number of metres")
     for name in ("toolkit", "labels", "limits"):
         if not isinstance(config.get(name), list):

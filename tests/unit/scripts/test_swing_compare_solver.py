@@ -46,7 +46,23 @@ def test_plan_selects_stages(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("key", "value"),
-    [("subject_key", "../x"), ("subject_height", 0), ("toolkit", "a"), ("out", "")],
+    [
+        ("subject_key", "../x"),
+        ("subject_height", 0),
+        ("subject_height", True),
+        ("subject_height", False),
+        ("subject_height", float("nan")),
+        ("subject_height", float("inf")),
+        ("subject_height", float("-inf")),
+        ("subject_height", "1.7"),
+        ("subject_height", None),
+        ("reference_height", True),
+        ("reference_height", float("nan")),
+        ("reference_height", float("inf")),
+        ("reference_height", "1.6"),
+        ("toolkit", "a"),
+        ("out", ""),
+    ],
 )
 def test_plan_rejects_bad_config(tmp_path: Path, key: str, value: object) -> None:
     with pytest.raises(ValueError, match=key):
