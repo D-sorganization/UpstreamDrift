@@ -17,6 +17,10 @@ Conventions (Wu et al. 2005, ISB part II, section 4.3 and 3.4.1)
   positive on both sides.
 * Singularities. At ``|second angle| = 90 deg`` the first and third angles are
   indeterminate: those components are NaN with a reason; the second remains.
+* Conditioning. The first and third Cardan angles amplify errors by about
+  ``1 / cos(ulnar)`` (2x at 60 deg). :func:`ill_conditioned_frames` flags
+  frames at or beyond :data:`ILL_CONDITIONED_ULNAR_DEG`; the flag is
+  diagnostic only and never clamps or smooths the reported angles (#18545).
 """
 
 from __future__ import annotations
@@ -41,6 +45,43 @@ SIDE_SIGN: dict[str, np.ndarray] = {
     "L": np.array([1.0, -1.0, -1.0]),
 }
 _GIMBAL = "gimbal lock: {} indeterminate when |{}| = 90 deg"
+#: ``|ulnar deviation|`` at which the Cardan ZXY amplification of flexion and
+#: the third angle reaches 2x (``1 / cos(60 deg)``); frames at or beyond it are
+#: flagged ill-conditioned (#18545).
+ILL_CONDITIONED_ULNAR_DEG = 60.0
+
+
+def conditioning_amplification(ulnar_deviation_rad: object) -> np.ndarray:
+    """Error amplification ``1 / |cos(ulnar)|`` of the first and third ZXY angles.
+
+    Precondition: ``ulnar_deviation_rad`` is numeric, in radians. Postcondition:
+    a new array ``>= 1`` for finite ``|ulnar| < 90 deg``, ``inf`` at 90 deg, and
+    NaN where the input is NaN; the input is never modified. The read-out is
+    diagnostic: angles are not divided by this factor (#18545).
+    """
+    ulnar = np.asarray(ulnar_deviation_rad, dtype=float)
+    return 1.0 / np.abs(np.cos(ulnar))
+
+
+def ill_conditioned_frames(
+    ulnar_deviation_rad: object, limit_deg: float = ILL_CONDITIONED_ULNAR_DEG
+) -> np.ndarray:
+    """Boolean mask of frames whose ZXY read-out is ill-conditioned (#18545).
+
+    Preconditions: ``limit_deg`` is a non-bool number in ``(0, 90]``;
+    ``ulnar_deviation_rad`` is numeric, in radians. Postcondition: a bool array
+    of the same shape, True where ``|ulnar| >= limit_deg`` or the ulnar angle
+    is non-finite. The angles are never clamped or smoothed.
+    """
+    if isinstance(limit_deg, (bool, np.bool_)) or not isinstance(
+        limit_deg, (int, float, np.number)
+    ):
+        raise TypeError(f"limit_deg must be numeric, not {type(limit_deg).__name__}")
+    limit = float(limit_deg)
+    if not (0.0 < limit <= 90.0):
+        raise ValueError(f"limit_deg must be in (0, 90], got {limit_deg!r}")
+    ulnar = np.asarray(ulnar_deviation_rad, dtype=float)
+    return np.asarray(~np.isfinite(ulnar) | (np.abs(ulnar) >= np.deg2rad(limit)))
 
 
 def check_side(side: object) -> str:
@@ -139,6 +180,15 @@ class WristAngles:
     def axial_rotation_deg(self) -> np.ndarray:
         """Return wrist axial rotation in degrees, preserving indeterminate NaNs."""
         return np.rad2deg(self.axial_rotation_rad)
+
+    @property
+    def ill_conditioned(self) -> np.ndarray:
+        """Per-sample flag: True where ``|ulnar| >= 60 deg`` (#18545).
+
+        Diagnostic only; flexion, ulnar deviation and axial rotation are
+        reported unmodified alongside the flag.
+        """
+        return ill_conditioned_frames(self.ulnar_deviation_rad)
 
 
 @dataclass(frozen=True)

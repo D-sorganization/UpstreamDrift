@@ -182,3 +182,6 @@ export function stepTime(line: Point[], ms: number, direction: -1 | 1): number {
   if (atTick(line, next, ms)) return line[next + direction]?.ms ?? ms;
   return line[next].ms;
 }
+
+export const title = (key: string) =>
+  key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());

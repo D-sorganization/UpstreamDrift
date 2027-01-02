@@ -65,9 +65,24 @@ def check_parts(parent: Record) -> None:
     total = combine_inertias(items)
     expected = np.asarray(parent[_TENSOR])
     actual = np.array([total[k] for k in _KEYS])
+    dimensions = parent.get("dimensions_m")
+    if dimensions:
+        segment_length = float(dimensions[0])
+    elif parts:
+        coords = np.array([part["com_m"] for part in parts] + [parent["com_m"]])
+        segment_length = float(np.max(coords.max(axis=0) - coords.min(axis=0)))
+    else:
+        segment_length = 0.0
+    scaled_atol = 1e-10 * segment_length if segment_length > 0 else 1e-10
+    rounding_floor = (
+        8
+        * np.finfo(float).eps
+        * max(1.0, float(np.abs(np.asarray(parent["com_m"], dtype=float)).max()))
+    )
+    com_atol = max(scaled_atol, rounding_floor)
     if not (
         math.isclose(mass, parent["mass_kg"], rel_tol=1e-9)
-        and np.allclose(com, parent["com_m"], atol=1e-10, rtol=0)
+        and np.allclose(com, parent["com_m"], atol=com_atol, rtol=0)
         and np.allclose(
             actual,
             expected[[0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]],
@@ -165,6 +180,8 @@ def build_segments(
     heel-to-MTP distances. Reject non-mappings with ``TypeError`` and missing
     sides with ``ValueError`` before building any segments.
     """
+    if isinstance(stature_m, (bool, np.bool_)) or isinstance(body_kg, (bool, np.bool_)):
+        raise TypeError("stature_m and body_kg must not be bool")
     if not np.isfinite([stature_m, body_kg]).all() or min(stature_m, body_kg) <= 0:
         raise ValueError("invalid anthropometry")
     if not isinstance(feet, Mapping):

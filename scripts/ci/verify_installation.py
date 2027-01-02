@@ -5,7 +5,7 @@ This script checks that all required dependencies are installed and
 the core modules can be imported successfully.
 
 Usage:
-    python scripts/ci/verify_installation.py [--json]
+    python scripts/ci/verify_installation.py [--json] [--allow-missing-kernel]
 
 Exit codes:
     0 - All critical checks passed
@@ -13,6 +13,9 @@ Exit codes:
 
 Options:
     --json    Output structured JSON result
+    --allow-missing-kernel
+              Report, but do not fail on, an absent upstream_physics wheel
+              (lanes that do not build it). A stale wheel still fails.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import json
 import logging
 import sys
 import warnings
+from collections.abc import Callable
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -69,6 +73,37 @@ def check_vendor_tools(repo_root: Path = _REPO_ROOT) -> tuple[bool, str]:
         f"✗ vendor/ud-tools submodule missing ({vendor_root}); run: "
         f"{VENDOR_SUBMODULE_HINT}",
     )
+
+
+def _load_physics_kernel() -> object | None:
+    """Return the installed ``upstream_physics`` module, or None."""
+    try:
+        return importlib.import_module("upstream_physics")
+    except (ImportError, OSError):
+        return None
+
+
+def check_physics_kernel(
+    load: Callable[[], object | None] = _load_physics_kernel,
+    *,
+    allow_missing: bool = False,
+) -> tuple[bool, str]:
+    """Check the compiled physics kernel the ball flight tools require (#18564).
+
+    Args:
+        load: Returns the kernel module, or None when it cannot be imported.
+        allow_missing: Treat an absent (never a stale) kernel as advisory.
+
+    Returns:
+        ``(ok, message)``; a problem message carries the exact install step.
+    """
+    from src.shared.python.physics.rust_kernel import describe_kernel_problem
+
+    module = load()
+    problem = describe_kernel_problem(module)
+    if problem is None:
+        return True, "✓ upstream_physics kernel is current"
+    return allow_missing and module is None, f"✗ {problem}"
 
 
 def shared_alias_roots() -> tuple[str, ...]:
@@ -351,6 +386,7 @@ def _report(
     py_ok: bool,
     venv_ok: bool,
     vendor_ok: bool,
+    kernel_ok: bool,
     core: list[bool],
     suite: list[bool],
     alias: list[bool],
@@ -359,12 +395,13 @@ def _report(
     """Log the summary (and JSON when requested); return the exit code."""
     passed = sum(core) + sum(suite) + sum(alias)
     total = len(core) + len(suite) + len(alias)
-    all_passed = py_ok and vendor_ok and passed == total
+    all_passed = py_ok and vendor_ok and kernel_ok and passed == total
 
     logger.info("")
     logger.info("=" * 60)
     logger.info("Python version:    %s", "OK" if py_ok else "FAILED")
     logger.info("vendor/ud-tools:   %s", "OK" if vendor_ok else "MISSING")
+    logger.info("Physics kernel:    %s", "OK" if kernel_ok else "FAILED")
     logger.info("Core dependencies: %d/%d passed", sum(core), len(core))
     logger.info("Suite modules:     %d/%d passed", sum(suite), len(suite))
     logger.info("Alias roots:       %d/%d passed", sum(alias), len(alias))
@@ -377,6 +414,7 @@ def _report(
             "python_ok": py_ok,
             "in_virtualenv": venv_ok,
             "vendor_tools_ok": vendor_ok,
+            "physics_kernel_ok": kernel_ok,
             "core_checks": {"passed": sum(core), "total": len(core)},
             "suite_checks": {"passed": sum(suite), "total": len(suite)},
             "alias_root_checks": {"passed": sum(alias), "total": len(alias)},
@@ -435,6 +473,11 @@ def main() -> int:
     vendor_ok, vendor_msg = check_vendor_tools()  # critical for aliased imports
     logger.info(vendor_msg)
 
+    kernel_ok, kernel_msg = check_physics_kernel(
+        allow_missing="--allow-missing-kernel" in sys.argv
+    )
+    logger.info(kernel_msg)
+
     core = _run_core_checks()
     _run_optional_checks()
     _run_model_submodule_hints()
@@ -445,6 +488,7 @@ def main() -> int:
         py_ok=py_ok,
         venv_ok=venv_ok,
         vendor_ok=vendor_ok,
+        kernel_ok=kernel_ok,
         core=core,
         suite=suite,
         alias=alias,

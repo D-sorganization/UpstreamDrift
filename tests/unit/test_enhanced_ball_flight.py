@@ -29,7 +29,7 @@ from src.shared.python.physics.rust_kernel import is_rust_available
 
 pytestmark = pytest.mark.skipif(
     not is_rust_available(),
-    reason="upstream-physics Rust kernel not installed (pip install upstream-drift[rust])",
+    reason="upstream-physics Rust kernel not installed (see CONTRIBUTING.md)",
 )
 
 from src.shared.python.physics.ball_flight_physics import (  # noqa: E402

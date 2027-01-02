@@ -224,6 +224,8 @@ def _to_json_ready(obj: Any) -> Any:
     if isinstance(obj, np.ndarray):
         if obj.dtype.kind in ("i", "u"):
             return [int(v) for v in obj.tolist()]
+        if obj.dtype.kind == "b":
+            return [bool(v) for v in obj.tolist()]
         return [None if math.isnan(float(v)) else float(v) for v in obj.tolist()]
     if isinstance(obj, tuple):
         return [_to_json_ready(v) for v in obj]
@@ -250,7 +252,14 @@ class SwingWristReadoutSettings:
 
 @dataclass(frozen=True)
 class SideWristReadout:
-    """Per-side wrist and forearm series in degrees, absolute and vs. address."""
+    """Per-side wrist and forearm series in degrees, absolute and vs. address.
+
+    ``ill_conditioned`` is the per-frame conditioning flag of the underlying
+    ISB Cardan decomposition (True where ``|ulnar| >= 60 deg``, #18545); it
+    travels unchanged through convention and zero-reference conversion and
+    never clamps or smooths the reported angles. ``None`` only for callers
+    that build the record by hand without conditioning information.
+    """
 
     role: str
     side: str
@@ -265,6 +274,7 @@ class SideWristReadout:
     ulnar_rate_deg_s: np.ndarray | None = None
     pronation_rate_deg_s: np.ndarray | None = None
     address_offset_isb_deg: tuple[float, float, float] | None = None
+    ill_conditioned: np.ndarray | None = None
 
     def as_mapping(self) -> dict[str, Any]:
         """Plain JSON-ready dictionary for this side."""
@@ -285,6 +295,22 @@ class SwingWristReadout:
     observability: str
     convention: WristAngleConvention = WristAngleConvention.ISB
     zero_reference: WristZeroReference = WristZeroReference.NEUTRAL
+
+    @property
+    def ill_conditioned(self) -> np.ndarray:
+        """Per-frame flag: True where the lead or trail read-out is ill-conditioned.
+
+        Postcondition: a bool array aligned with ``frame_index``; all False
+        when neither side carries conditioning information (#18545).
+        """
+        masks = [
+            np.asarray(side.ill_conditioned, dtype=bool)
+            for side in (self.lead, self.trail)
+            if side.ill_conditioned is not None
+        ]
+        if not masks:
+            return np.zeros(len(self.frame_index), dtype=bool)
+        return np.logical_or.reduce(masks)
 
     def as_mapping(self) -> dict[str, Any]:
         """Plain JSON-ready representation of the read-out."""
@@ -486,6 +512,7 @@ def convert_swing_wrist_readout(
             allow_nan=True,
         )
         f, u, p = c["flexion_deg"], c["ulnar_deg"], c["pronation_deg"]
+        flag = None if s.ill_conditioned is None else s.ill_conditioned.copy()
         return SideWristReadout(
             s.role,
             s.side,
@@ -500,6 +527,7 @@ def convert_swing_wrist_readout(
             c["ulnar_rate_deg_s"],
             c["pronation_rate_deg_s"],
             c["address_offset_isb_deg"],
+            flag,
         )
 
     return SwingWristReadout(
@@ -551,7 +579,16 @@ def _side_readout(
     f, u = wf.wrist.flexion_deg, wf.wrist.ulnar_deviation_deg
     p = wf.forearm.pronation_deg
     return SideWristReadout(
-        role, side, f, u, p, f - f[addr], u - u[addr], p - p[addr], obs
+        role,
+        side,
+        f,
+        u,
+        p,
+        f - f[addr],
+        u - u[addr],
+        p - p[addr],
+        obs,
+        ill_conditioned=wf.wrist.ill_conditioned,
     )
 
 
@@ -564,7 +601,9 @@ def swing_wrist_readout(
     """Compute per-frame lead/trail wrist and forearm angles in degrees.
 
     Preconditions: ``spec`` has ``coordinate_order`` and ``joints``; ``q_trajectory``
-    is a finite ``(N, D)`` array. Postcondition: returns :class:`SwingWristReadout`.
+    is a finite ``(N, D)`` array. Postcondition: returns :class:`SwingWristReadout`
+    whose per-side ``ill_conditioned`` flags frames with ``|ulnar| >= 60 deg``;
+    the angles themselves are never clamped or smoothed (#18545).
     """
     if not isinstance(spec, Mapping):
         raise TypeError(f"spec must be a Mapping, got {type(spec).__name__}")

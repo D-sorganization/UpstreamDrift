@@ -13,7 +13,8 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-python = ["pyo3"]
+# abi3: one cp310-abi3 wheel serves every CPython >= 3.10 (#18565).
+python = ["pyo3", "pyo3/abi3-py310"]
 wasm = ["dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
 
 [dependencies]

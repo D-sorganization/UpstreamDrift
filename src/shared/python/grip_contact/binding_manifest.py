@@ -17,6 +17,7 @@ import numpy as np
 
 from src.shared.python.core.handedness import (
     Handedness,
+    subject_handedness,
     validate_handedness,
 )
 from src.shared.python.grip_contact.binding import (
@@ -418,13 +419,16 @@ def build_spec_grip_binding_manifest(
     *,
     model_id: str = "full_body_v1_spec_export",
     model_hash: str | None = None,
-    handedness: str = "right",
+    handedness: str | None = None,
     attachment_mode: str = "contact",
     source: str = "humanoid_character_builder/spec_export",
     consumer: str = "spec_export",
 ) -> dict[str, Any]:
     """Build and validate a ``grip-binding/v1`` manifest for a club-composed spec.
 
+    ``handedness=None`` uses the side ``spec`` declares
+    (:func:`subject_handedness`), so a left-handed spec gets its right hand as
+    the lead hand in every exporter.
     Fails closed with :class:`SchemaFeatureUnavailableError` when ``spec`` does
     not compose a club body and hand-club closure.
     """
@@ -441,7 +445,11 @@ def build_spec_grip_binding_manifest(
             ),
         )
 
-    hand = validate_handedness(handedness)
+    hand = (
+        subject_handedness(spec)
+        if handedness is None
+        else validate_handedness(handedness)
+    )
     if hand == "right":
         side_roles = {"left": "lead", "right": "trail"}
         lead_body, trail_body = "hand_l", "hand_r"
