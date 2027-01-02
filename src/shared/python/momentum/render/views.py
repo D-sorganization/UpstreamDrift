@@ -98,6 +98,8 @@ def _frame(
         (f"{name.title()}  {(values or {}).get(name, '')}".strip(), hex_colour(name))
         for name in context.groups
     )
+    if context.view_label:
+        mode = f"{context.view_label} view. {mode}"
     text = PanelText(title, mode, legend, _notes(context, notes))
     if isinstance(main, Stage):
         camera = context.camera_for(row)

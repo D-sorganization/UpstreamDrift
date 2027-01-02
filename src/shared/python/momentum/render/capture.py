@@ -78,6 +78,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--split-payload", type=Path, help="below/above preset")
     parser.add_argument("--views", nargs="+", choices=sorted(VIEWS))
     parser.add_argument("--clip", action="store_true", help="also write torus.mp4")
+    parser.add_argument("--tilt", action="store_true", help="two-view tilt set")
     args = parser.parse_args(argv)
     if bool(args.pose) != bool(args.payload):
         parser.error("--pose and --payload must be given together")
@@ -92,6 +93,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     contact_sheet(written, columns=3).save(args.out / "contact_sheet.png")
     if args.clip:
         clip(context, args.out / "torus.mp4")
+    if args.tilt:
+        from .tilt_capture import capture as capture_tilt
+
+        capture_tilt(context, args.out / "tilt", frames=150 if args.clip else 0)
 
 
 if __name__ == "__main__":

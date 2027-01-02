@@ -108,6 +108,8 @@ class Context:
     camera: Camera
     framing: NDArray[np.float64]  # points every golfer view must contain
     event_framing: bool = True  # stills frame their own pose; clips must not
+    fixed_half_height_m: float | None = None  # one scale across views
+    view_label: str = ""  # camera name shown beside the reference mode
 
     @classmethod
     def build(cls, pose: PoseTrack, payload: MomentumVisuals | None = None) -> Context:
@@ -174,6 +176,8 @@ class Context:
             camera = replace(self._event_fit(row, size), half_height_m=half)
         else:
             camera = fit_camera(self.framing, self.camera.direction, size, fill=0.72)
+        if self.fixed_half_height_m is not None:
+            camera = replace(camera, half_height_m=self.fixed_half_height_m)
         # Nudge the golfer up, clear of the notes along the bottom edge.
         x, y, z = camera.focus
         return replace(camera, focus=(x, y, z - 0.03 * camera.half_height_m))
