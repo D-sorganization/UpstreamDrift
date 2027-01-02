@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 
@@ -179,14 +180,16 @@ def _figure(stamp: str, note: str, columns: int, width: float):
     return fig, axes[0]
 
 
-def corrected_solids(data, frame: int, segment_set: dict) -> list[dict]:
+def corrected_solids(
+    data: Mapping[str, np.ndarray], frame: int, segment_set: dict
+) -> list[dict]:
     """The corrected volume variant posed on the model skeleton at one frame."""
     names = [str(n) for n in data["joint_names"]]
     joints = dict(zip(names, data["joint_pos"][frame], strict=True))
     hands = {"l": data["lead_hand_com"][frame], "r": data["trail_hand_com"][frame]}
     head = data["body_com"][frame, [str(n) for n in data["body_names"]].index("head")]
-    station = segment_set["foot_landmarks_m"]["l"][1]
-    return vo.place_segments(segment_set["segments"], joints, hands, head, station)
+    stations = {side: segment_set["foot_landmarks_m"][side][1] for side in "lr"}
+    return vo.place_segments(segment_set["segments"], joints, hands, head, stations)
 
 
 def render(archive: Path, golfer: str, out: Path, segments: Path | None) -> list[Path]:

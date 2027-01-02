@@ -6,8 +6,13 @@ All the shapes are convex, so a projected outline is its 2D convex hull.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
+import numpy.typing as npt
 from scipy.spatial import ConvexHull
+
+from src.shared.python.core.contracts import check_finite, check_positive
 
 # (screen right, screen up, towards the camera) in world axes.
 _VIEWS = {
@@ -16,7 +21,33 @@ _VIEWS = {
 }
 
 
-def equivalent_ellipsoid(mass: float, inertia) -> tuple[np.ndarray, np.ndarray]:
+def _array(
+    value: npt.ArrayLike, shape: tuple[int, ...], name: str, *, positive: bool = False
+) -> np.ndarray:
+    """Validate shape and finiteness before geometry arithmetic."""
+    array = np.asarray(value, dtype=float)
+    if (
+        array.shape != shape
+        or not check_finite(array)
+        or (positive and not check_positive(array))
+    ):
+        constraint = "finite and positive" if positive else "finite"
+        raise ValueError(f"{name} must be {constraint} with shape {shape}")
+    return array
+
+
+def _unit(vector: npt.ArrayLike) -> np.ndarray:
+    """Return a finite unit direction; reject zero or non-finite vectors."""
+    vector = _array(vector, (3,), "direction")
+    norm = np.linalg.norm(vector)
+    if not np.isfinite(norm) or norm == 0:
+        raise ValueError("direction must be finite and nonzero")
+    return vector / norm
+
+
+def equivalent_ellipsoid(
+    mass: float, inertia: npt.ArrayLike
+) -> tuple[np.ndarray, np.ndarray]:
     """Return the uniform solid ellipsoid with this mass and central tensor.
 
     Args:
@@ -29,9 +60,8 @@ def equivalent_ellipsoid(mass: float, inertia) -> tuple[np.ndarray, np.ndarray]:
     Raises:
         ValueError: If no physical body has this mass and tensor.
     """
-    tensor = np.asarray(inertia, dtype=float)
-    if tensor.shape != (3, 3) or not mass > 0:
-        raise ValueError("need a positive mass and a 3x3 inertia tensor")
+    tensor = _array(inertia, (3, 3), "inertia tensor")
+    _array(mass, (), "mass", positive=True)
     if not np.allclose(tensor, tensor.T, rtol=1e-6, atol=1e-12):
         raise ValueError("inertia tensor must be symmetric")
     moments, axes = np.linalg.eigh(tensor)
@@ -41,26 +71,39 @@ def equivalent_ellipsoid(mass: float, inertia) -> tuple[np.ndarray, np.ndarray]:
     return np.sqrt(squared), axes
 
 
-def ellipsoid_points(centre, axes, semi, n: int = 48) -> np.ndarray:
+def ellipsoid_points(
+    centre: npt.ArrayLike, axes: npt.ArrayLike, semi: npt.ArrayLike, n: int = 48
+) -> np.ndarray:
     """Sample the surface of an ellipsoid (``axes`` columns are its directions).
 
     Raises:
-        ValueError: If a semi-axis is not positive.
+        ValueError: If coordinates are non-finite or semi-axes are not positive.
     """
-    semi = np.asarray(semi, dtype=float)
-    if semi.shape != (3,) or semi.min() <= 0:
-        raise ValueError("semi-axes must be three positive lengths")
+    semi = _array(semi, (3,), "semi-axes", positive=True)
+    centre = _array(centre, (3,), "centre")
+    axes = _array(axes, (3, 3), "axes")
     lat = np.linspace(-np.pi / 2, np.pi / 2, n // 2 + 1)
     lon = np.linspace(0, 2 * np.pi, n, endpoint=False)
-    lat, lon = np.meshgrid(lat, lon)
+    latitude, longitude = np.meshgrid(lat, lon)
     unit = np.stack(
-        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1
+        [
+            np.cos(latitude) * np.cos(longitude),
+            np.cos(latitude) * np.sin(longitude),
+            np.sin(latitude),
+        ],
+        axis=-1,
     ).reshape(-1, 3)
-    return np.asarray(centre, float) + (unit * semi) @ np.asarray(axes, float).T
+    return centre + (unit * semi) @ axes.T
 
 
 def tapered_solid_points(
-    start, end, lateral, start_section, end_section, n: int = 48, rings: int = 9
+    start: npt.ArrayLike,
+    end: npt.ArrayLike,
+    lateral: npt.ArrayLike,
+    start_section: npt.ArrayLike,
+    end_section: npt.ArrayLike,
+    n: int = 48,
+    rings: int = 9,
 ) -> np.ndarray:
     """Sample a solid with elliptic sections between two end centres.
 
@@ -82,22 +125,22 @@ def tapered_solid_points(
     Raises:
         ValueError: If the length, lateral direction or a section is invalid.
     """
-    start, end = np.asarray(start, float), np.asarray(end, float)
+    start = _array(start, (3,), "start")
+    end = _array(end, (3,), "end")
     long_axis = end - start
     length = np.linalg.norm(long_axis)
-    if length <= 0:
-        raise ValueError("solid needs a positive length")
+    if not np.isfinite(length) or length <= 0:
+        raise ValueError("solid needs a finite positive length")
     long_axis = long_axis / length
-    width_axis = np.asarray(lateral, float)
+    width_axis = _unit(lateral)
     width_axis = width_axis - long_axis * (width_axis @ long_axis)
     norm = np.linalg.norm(width_axis)
     if norm < 1e-9:
         raise ValueError("lateral direction must not be parallel to the long axis")
     width_axis = width_axis / norm
     depth_axis = np.cross(long_axis, width_axis)
-    first, last = np.asarray(start_section, float), np.asarray(end_section, float)
-    if first.shape != (2,) or last.shape != (2,) or min(first.min(), last.min()) <= 0:
-        raise ValueError("sections need a positive full width and depth")
+    first = _array(start_section, (2,), "start section", positive=True)
+    last = _array(end_section, (2,), "end section", positive=True)
     t = np.linspace(0, 1, rings)[:, None]
     if np.isclose(first, last).any():
         diameters = first + t * (last - first)
@@ -116,7 +159,11 @@ def tapered_solid_points(
 
 
 def place_segments(
-    segments, joints, hand_centres, head_centre, ankle_station: float
+    segments: Mapping[str, dict],
+    joints: Mapping[str, npt.ArrayLike],
+    hand_centres: Mapping[str, npt.ArrayLike],
+    head_centre: npt.ArrayLike,
+    ankle_station: float | Mapping[str, float],
 ) -> list[dict]:
     """Pose a corrected segment set on the model's joint centres.
 
@@ -126,13 +173,18 @@ def place_segments(
         joints: Joint name to world position, metres.
         hand_centres: ``"l"``/``"r"`` to a point giving each hand's direction.
         head_centre: Point giving the head's direction from the neck.
-        ankle_station: Distance of the ankle from the heel along the foot, metres.
+        ankle_station: Distance of each ankle from its heel along the foot, metres,
+            keyed by ``"l"``/``"r"``. A scalar applies the same station to both feet.
 
     Returns:
-        One ``{"name", "mass", "points", "size_mm"}`` per segment.
+        One ``{"name", "mass", "points", "size_mm"}`` per segment. Parallel
+        preferred lateral axes use the least-aligned world axis as a fallback;
+        requested length, width and depth are preserved.
 
     Raises:
-        ValueError: If a required segment is missing or a dimension is invalid.
+        ValueError: If a segment is missing, dimensions are not finite positive
+            lengths, coordinates are non-finite, directions are zero, or ankle
+            stations are not finite nonnegative distances.
     """
     sides = ("upper_arm", "forearm", "hand", "thigh", "shank", "foot")
     required = ["pelvis", "lumbar", "thorax", "head"]
@@ -140,20 +192,47 @@ def place_segments(
     missing = sorted(set(required) - set(segments))
     if missing:
         raise ValueError(f"segment set is missing {missing}")
+    dimensions = {
+        name: _array(
+            segments[name]["volume"]["dimensions_m"],
+            (5,),
+            f"{name} dimensions",
+            positive=True,
+        )
+        for name in required
+    }
+    stations = {}
+    for side in "lr":
+        if isinstance(ankle_station, Mapping) and side not in ankle_station:
+            raise ValueError(f"missing {side} ankle station")
+        station = (
+            ankle_station[side] if isinstance(ankle_station, Mapping) else ankle_station
+        )
+        if not np.isfinite(station) or station < 0:
+            raise ValueError("ankle station must be finite and nonnegative")
+        stations[side] = station
 
-    def point(name):
-        return np.asarray(joints[name], float)
+    def point(name: str) -> np.ndarray:
+        return _array(joints[name], (3,), f"{name} joint")
 
-    def unit(vector):
-        return vector / np.linalg.norm(vector)
+    def length(name: str) -> float:
+        return float(dimensions[name][0])
 
-    def length(name):
-        return segments[name]["volume"]["dimensions_m"][0]
-
-    def solid(name, start, direction, lateral, reverse=False):
+    def solid(
+        name: str,
+        start: np.ndarray,
+        direction: npt.ArrayLike,
+        lateral: npt.ArrayLike,
+        reverse: bool = False,
+    ) -> dict:
         volume = segments[name]["volume"]
-        size, w0, d0, w1, d1 = volume["dimensions_m"]
-        near, far = start, start + size * unit(direction)
+        size, w0, d0, w1, d1 = dimensions[name]
+        long_axis = _unit(direction)
+        lateral = _unit(lateral)
+        if np.linalg.norm(lateral - long_axis * (lateral @ long_axis)) < 1e-9:
+            # The hip axis is only a preference; valid limbs can point along it.
+            lateral = np.eye(3)[np.argmin(np.abs(long_axis))]
+        near, far = start, start + size * long_axis
         if reverse:  # the segment's own origin is its far (upper) end
             near, far = far, near
         return {
@@ -171,10 +250,10 @@ def place_segments(
         ("pelvis", point("lumbar") - hips, across),
         ("lumbar", point("thoracic") - point("lumbar"), across),
         ("thorax", point("neck") - point("thoracic"), shoulders),
-        ("head", np.asarray(head_centre, float) - point("neck"), shoulders),
+        ("head", _array(head_centre, (3,), "head centre") - point("neck"), shoulders),
     ):
         placed.append(solid(name, base, direction, lateral, reverse=True))
-        base = base + length(name) * unit(direction)
+        base = base + length(name) * _unit(direction)
     for s in "lr":
         for name, first, second in (
             ("upper_arm", "shoulder", "elbow"),
@@ -186,12 +265,12 @@ def place_segments(
             axis = point(f"{s}_{second}") - start
             placed.append(solid(f"{s}_{name}", start, axis, across))
         wrist = point(f"{s}_wrist")
-        hand_axis = np.asarray(hand_centres[s], float) - wrist
+        hand_axis = _array(hand_centres[s], (3,), f"{s} hand centre") - wrist
         placed.append(solid(f"{s}_hand", wrist, hand_axis, across))
         toe = point(f"{s}_mtp")
-        forward = unit((toe - point(f"{s}_subtalar")) * (1, 1, 0))
+        forward = _unit((toe - point(f"{s}_subtalar")) * (1, 1, 0))
         ankle = point(f"{s}_ankle")
-        heel = np.array([ankle[0], ankle[1], toe[2]]) - ankle_station * forward
+        heel = np.array([ankle[0], ankle[1], toe[2]]) - stations[s] * forward
         placed.append(solid(f"{s}_foot", heel, forward, np.cross((0, 0, 1), forward)))
     return placed
 
