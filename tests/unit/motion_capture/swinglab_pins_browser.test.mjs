@@ -32,7 +32,9 @@ const ghostPixels = (page) => page.evaluate(() => {
     const x = (i / 4) % copy.width, y = Math.floor(i / 4 / copy.width);
     count++; left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
   }
-  return { count, bounds: [left, right, top, bottom] };
+  // Compare the same pixel density as the original 1280x800 full-window canvas.
+  // The canonical page deliberately reserves the header and transport around its stage.
+  return { count, normalizedCount: count * 1280 * 800 / (copy.width * copy.height), bounds: [left, right, top, bottom] };
 });
 
 test('edit Top on both native clocks, reset and clear the ghost on reload', { skip: !playwright() }, async () => {
@@ -78,7 +80,12 @@ test('edit Top on both native clocks, reset and clear the ghost on reload', { sk
     }
     await page.locator('#delivery summary').click();
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.waitForFunction(() => document.getElementById('stage').clientHeight === 800);
+    await page.waitForFunction(() => {
+      const stage = document.getElementById('stage').getBoundingClientRect();
+      return stage.top >= document.getElementById('head').getBoundingClientRect().bottom
+        && stage.bottom <= document.getElementById('tools').getBoundingClientRect().top + 1
+        && stage.height >= 260;
+    });
     for (const id of ['delivery', 'metrics', 'events']) {
       await page.locator(`#${id} summary`).click();
       assert.deepEqual(await opened(), [id], 'one side panel at a time on a desktop too');
@@ -117,7 +124,7 @@ test('the ghost skeleton stays visible through the solid golfer figure', { skip:
     await page.goto(pathToFileURL(html).href);
     await page.getByRole('button', { name: 'Clear' }).click();
     await page.locator('#events summary').click();
-    const pink = async () => (await ghostPixels(page)).count;
+    const pink = async () => (await ghostPixels(page)).normalizedCount;
     assert.equal(await pink(), 0, 'nothing is pink without a ghost');
     // The same recording puts every ghost joint inside the figure.
     await page.locator('#ghostFile').setInputFiles({ name: 'same.rw3', mimeType: 'text/plain', buffer: Buffer.from(generateDemoRW3()) });
@@ -153,7 +160,7 @@ test('the ghost follows the display axes, and new axes keep the pins and the gho
       await page.locator('#ghostPin').waitFor();
       seen.push(await ghostPixels(page));
     }
-    assert.ok(seen[0].count > 1000);
+    assert.ok(seen[0].normalizedCount > 1000);
     seen[0].bounds.forEach((edge, i) => assert.ok(Math.abs(edge - seen[1].bounds[i]) <= 2, `ghost bounds ${seen[0].bounds} and ${seen[1].bounds}`));
 
     await page.locator('#primaryPin').fill('120');

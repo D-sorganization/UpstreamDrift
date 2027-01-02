@@ -40,11 +40,17 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   const el = id => page.locator('#' + id);
   const click = id => el(id).click();
   const text = id => el(id).innerText();
+  // Imports now enter the unified workspace; its transport button also closes it.
+  const enterMix = async () => { if (await el('mix').getAttribute('aria-expanded') !== 'true') await click('mix'); };
+  const leaveMix = async () => {
+    if (await el('mix').getAttribute('aria-expanded') === 'true') await click('mix');
+    if (await el('toggle').getAttribute('aria-expanded') !== 'true') await click('toggle');
+  };
   assert.match(await text('summary'), /240 frames/);
   assert.equal(await el('layers').count(), 1, 'the built viewer offers Motion Layers');
   const pixels = () => pinkPixels(page);
-  await click('mix');
-  assert.match(await text('mixHead'), /Kinematic replay/);
+  await enterMix();
+  assert.match(await text('mixHead'), /Kinematic replay/i);
   await el('linkClocks').uncheck();
   const mixPixels = () => el('scene').screenshot();
   const initial = await mixPixels();
@@ -69,7 +75,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await click('resetClocks');
   assert.equal(await el('bodyClock').inputValue(),'94');
   assert.ok(await el('linkClocks').isChecked());
-  await click('closeMix');
+  await leaveMix();
 
   // A manual Analysis ghost must not leak into isolated poses in Mix.
   await el('reference17937').evaluate(button=>button.click());
@@ -79,12 +85,12 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
       box.checked=on;
       box.dispatchEvent(new Event('change'));
     },split);
-    await click('mix');
+    await enterMix();
     await el('isolate').selectOption('arms');
     const labels = await page.locator('.view-name:visible').allTextContents();
     assert.deepEqual(labels,['Player A · Shaft + face'],'only the primary club label remains');
     assert.equal(await pixels(),0,'manual ghost is hidden in isolated Mix');
-    await click('closeMix');
+    await leaveMix();
     assert.equal(await page.locator('.view-name:visible').count(),split ? 2 : 0);
     assert.ok(await pixels()>0,'manual ghost returns in Analysis');
   }
@@ -98,7 +104,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await el('freezeAt').selectOption('current');
   await click('addTake');
   await el('frame').fill('130');
-  assert.match(await text('layerBanner'), /Kinematic replay/);
+  assert.match(await text('layerBanner'), /Kinematic replay/i);
   const sourcePanels = page.locator('#views > details');
   assert.ok(await sourcePanels.evaluateAll(panels => panels.every(panel => panel.inert)),
     'source-only tools cannot export unlabelled replay frames');
@@ -129,7 +135,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await click('exportLayers');
   const result = JSON.parse(readFileSync(await (await downloaded).path()));
   assert.equal(result.kinematic_replay, true);
-  assert.match(result.notice, /Kinematic replay/);
+  assert.match(result.notice, /Kinematic replay/i);
   assert.equal(result.frames.length, 480);
   assert.equal(result.frames[240].hard_cut, true);
   assert.equal(result.frames[155].positions_m[result.items.indexOf('Club')], null);
@@ -149,10 +155,10 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await page.setViewportSize({width:390, height:844});
   await el('file').setInputFiles(join(folder,'poor.c3d'));
   await page.waitForFunction(() => document.getElementById('summary').textContent.includes('12 frames'));
-  await click('mix');
+  await enterMix();
   assert.ok(await el('bodyClock').isDisabled());
   assert.match(await text('mixMethod'),/rigid.*11/i);
-  await click('closeMix');
+  await leaveMix();
   await click('layers');
   assert.match(await text('layerGate'), /rigid.*11/i);
   assert.deepEqual(await el('layerPreset').evaluate(picker => [...picker.options].map(o => [o.value, o.matches(':disabled')])),
@@ -167,12 +173,12 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await click('closeLayers');
   await el('file').setInputFiles(join(folder,'rigid.c3d'));
   await page.waitForFunction(() => document.getElementById('layerGate').textContent === '');
-  await click('mix');
+  await enterMix();
   await el('linkClocks').uncheck();
   await el('bodyClock').fill('3');
   await el('armClock').fill('8');
   assert.equal(await el('bodyClock').inputValue(),'3');
-  await click('closeMix');
+  await leaveMix();
   await click('layers');
   await el('layerFile').setInputFiles(join(folder,'replay.json'));
   await el('layerBanner').waitFor();
@@ -193,7 +199,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   assert.equal(await el('frame').inputValue(), '23', 'a failed capture import preserves the replay');
   assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
   const scene = await el('scene').boundingBox(), banner = await el('layerBanner').boundingBox();
-  assert.ok(scene.y >= banner.y + banner.height - 1 && scene.height >= 200, 'the banner leaves the golfer visible');
+  assert.ok(scene.y >= banner.y + banner.height - 1 && scene.height >= 200, `the banner leaves the golfer visible: scene ${JSON.stringify(scene)}, banner ${JSON.stringify(banner)}`);
   await click('editTakes');
   await el('layerFile').setInputFiles({name:'wrong.json',mimeType:'application/json',buffer:Buffer.from('{}')});
   await page.waitForFunction(() => document.getElementById('layerError').textContent.length > 0);
@@ -283,12 +289,12 @@ test('local library compares uploads, reports failures and falls back offline', 
     await shown('again with linked clocks');
   }
   await page.selectOption('#layout','overlay');
-  await page.locator('#closeMix').tap();
+  await page.locator('#mix').tap();
   await page.locator('#upAxis').selectOption('+X',{force:true});
   await page.evaluate(()=>document.getElementById('reference17937').click());
   await page.waitForFunction(()=>!document.getElementById('clearGhost').hidden);
   await page.locator('#mix').tap();
-  await page.locator('#closeMix').tap();
+  await page.locator('#mix').tap();
   assert.equal(await page.inputValue('#upAxis'),'+X');
   assert.equal(await page.locator('#clearGhost').evaluate(e=>e.hidden),false);
   slots=['1.rw3','3.rw3'];

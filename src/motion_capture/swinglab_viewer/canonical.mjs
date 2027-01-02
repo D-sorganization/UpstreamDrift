@@ -122,7 +122,7 @@ const draw=layers.map(([name,[color,specular,shine],verts,faces,bones])=>{
       const settings=reference||!hasClub?nativeGrip:gripSettings;
       const {fit,world}=solve(tracks[0].targets,i,settings);
       draw.forEach(fn=>fn(world,fit.club,layered?$('isolate').value:'both',settings));
-      return '55 DOF · '+fit.label;
+      return 'Inferred 55-DOF Pose · '+fit.label;
     },
     layers(distal){layered=Boolean(distal);},
     tint(enabled){paint(enabled?'sides':null);},

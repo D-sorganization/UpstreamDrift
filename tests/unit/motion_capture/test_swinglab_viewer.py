@@ -1,5 +1,7 @@
 """Run the SwingLab viewer's Node suites from pytest (#17902)."""
 
+import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -16,19 +18,25 @@ SUITES = sorted(Path(__file__).resolve().parent.glob("swinglab_*.test.mjs"))
 
 
 @pytest.mark.parametrize("suite", SUITES, ids=lambda path: path.name)
+@pytest.mark.timeout(300)
 def test_swinglab_node_suite(suite: Path) -> None:
     """Each `swinglab_*.test.mjs` file passes under Node's own test runner."""
     node = shutil.which("node")
     assert node, f"Node is required to run {suite.name}"
     proc = subprocess.run(
-        [node, "--test", str(suite)],
+        [node, "--test", "--test-reporter=tap", str(suite)],
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=False,
-        timeout=50,
+        timeout=240,
     )
     assert proc.returncode == 0, f"{proc.stdout}\n{proc.stderr}"
+    if "_browser.test.mjs" in suite.name and os.getenv("SWINGLAB_REQUIRE_BROWSER"):
+        assert re.search(r"^# skipped 0$", proc.stdout, re.MULTILINE), (
+            f"Required browser suite reported skips or no summary: {suite.name}\n"
+            f"{proc.stdout}\n{proc.stderr}"
+        )
 
 
 def test_built_page_passes_the_offline_shell_audit(tmp_path: Path) -> None:

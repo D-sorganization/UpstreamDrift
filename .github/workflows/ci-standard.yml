@@ -1578,6 +1578,17 @@ jobs:
           python="$RUNNER_TEMP/unit-gate-venv/bin/python"
           "$python" -m pip install --force-reinstall --no-deps "$RUNNER_TEMP/unit-gate-wheels"/upstream_physics-*.whl
           "$python" scripts/ci/import_built_rust_wheels.py upstream_physics
+      - name: Setup Node for SwingLab Browser Tests
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+      - name: Install Required SwingLab Browser
+        shell: bash
+        run: |
+          npm ci --prefix tests/browser --no-audit --no-fund
+          tests/browser/node_modules/.bin/playwright install --with-deps chromium
+          echo "NODE_PATH=$GITHUB_WORKSPACE/tests/browser/node_modules" >> "$GITHUB_ENV"
+          echo "SWINGLAB_REQUIRE_BROWSER=1" >> "$GITHUB_ENV"
       - name: Run Green-Suite Unit Gate
         # No `|| true` / `continue-on-error`: any non-skip unit failure must
         # red this job and, via the `quality-gate` aggregate below, block merge.

@@ -574,3 +574,25 @@ test('the analytics bundle uses the 55-coordinate fit for main and reference', (
   assert.ok(page.includes('id="fitStatus"') && page.includes('id="armClock"'));
   assert.ok(!page.includes('function headHeight('));
 });
+
+test('native grip reset leaves saved settings intact until Save', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 844 } });
+    await page.goto(pathToFileURL(html).href);
+    await page.click('#mix');
+    await page.click('#gripPanel summary');
+    await page.selectOption('#leadGrip', '15');
+    await page.click('#saveGrip');
+    await page.click('#resetGrip');
+    assert.equal(await page.inputValue('#leadGrip'), '0');
+    await page.click('#reloadGrip');
+    assert.equal(await page.inputValue('#leadGrip'), '15', 'resetting the view preserves the saved grip');
+    await page.click('#resetGrip');
+    await page.click('#saveGrip');
+    await page.click('#reloadGrip');
+    assert.equal(await page.inputValue('#leadGrip'), '0', 'Save explicitly replaces the saved grip');
+    assert.match(await page.innerText('#fitStatus'), /Inferred|inferred/);
+    assert.ok(await page.isVisible('#fitStatus'), 'fit provenance remains visible with Inspector closed');
+  } finally { await browser.close(); }
+});

@@ -46,6 +46,6 @@ function setupGrip(){
   for(const [id,action] of Object.entries({
     saveGrip:()=>{saveGrip(localStorage,gripSettings);message.textContent='Saved locally.';},
     reloadGrip:()=>apply(reloadGrip(localStorage),'Reloaded.'),
-    resetGrip:()=>{apply(defaultGrip());resetGrip(localStorage);message.textContent='Native grip restored.';}
+    resetGrip:()=>apply(resetGrip(),'Native grip restored. Save to replace saved settings.')
   }))$(id).onclick=()=>{try{action();}catch(error){message.textContent=error.message;}};
 }

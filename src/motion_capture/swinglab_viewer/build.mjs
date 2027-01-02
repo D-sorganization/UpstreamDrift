@@ -12,7 +12,7 @@ const THREE_DIR = path.resolve(HERE, '../../apps/putting_studio/vendor');
 /** Three.js r128, pinned in src/apps/putting_studio/vendor/README.md. */
 const THREE_SHA256 = '9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a2c1ce2';
 /** Dependency order. All modules share one inline scope, so top-level names must be unique. */
-export const MODULES = Object.freeze(['../rw3_viewer/core.mjs', 'metrics.mjs', 'axial.mjs', 'quaternion.mjs', 'traces.mjs', 'gap_fill.mjs', 'trace_view.mjs', 'delivery.mjs', 'backdrop.mjs', 'inspector.mjs', 'trace_drawer.mjs', 'camera_presets.mjs', 'kinematics.mjs', 'pins.mjs', 'planes.mjs', 'compare.mjs', 'coaching.mjs', 'coach_view.mjs', 'cohort.mjs', 'cohort_view.mjs', 'export.mjs', 'app.mjs', 'comparison.mjs']);
+export const MODULES = Object.freeze(['../rw3_viewer/core.mjs', 'metrics.mjs', 'axial.mjs', 'quaternion.mjs', 'traces.mjs', 'gap_fill.mjs', 'trace_view.mjs', 'delivery.mjs', 'backdrop.mjs', 'inspector.mjs', 'trace_drawer.mjs', 'camera_presets.mjs', 'kinematics.mjs', 'pins.mjs', 'planes.mjs', 'compare.mjs', 'coaching.mjs', 'coach_view.mjs', 'cohort.mjs', 'cohort_view.mjs', 'export.mjs', 'playback.mjs', 'app.mjs', 'comparison.mjs']);
 const BUNDLE_MARKER = '<!-- bundle -->';
 const LAYER_MODULES = ['rigid_fit.mjs', 'capture.mjs', 'club.mjs', 'motion_layers.mjs', 'layer_controls.mjs', 'mixer.mjs', 'library.mjs', 'lights.mjs', 'grip.mjs', 'grip_controls.mjs', 'fit.mjs', 'canonical.mjs'];
 

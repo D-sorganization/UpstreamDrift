@@ -18,6 +18,7 @@ button:hover:enabled{background:#2a4452}button:disabled{opacity:.45;cursor:defau
 #drawer{width:230px;max-height:100%;overflow:auto;padding:8px 12px;border-radius:10px;background:#14232cee}summary{cursor:pointer;font-weight:600;min-height:28px}
 fieldset{margin:8px 0 0;padding:0;border:0}legend{padding:0;color:#a9bcc4;font-size:12px}fieldset label{display:flex;align-items:center;gap:6px;min-height:26px}
 #presets button{min-height:30px;padding:3px 8px;font-size:13px}#warning{min-height:0;margin:6px 0 0;color:#ffcf70;font-size:13px}.swatch{width:18px;height:4px;margin-left:auto;border-radius:2px}
+#poseLegend{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);padding:3px 8px;border-radius:6px;background:#0a1217e6;color:#e6eef0;font-size:11px}#poseLegend label{display:flex;align-items:center;gap:4px;min-height:26px}#fitStatus{pointer-events:none}
 #hover{position:absolute;z-index:1;max-width:320px;padding:6px 10px;border-radius:6px;background:#0a1217e6;pointer-events:none;font-size:13px}
 #error{margin:0;padding:0 14px;color:#ff9d8a;background:#14232cee}#bar{flex-wrap:nowrap}#track{flex:1;min-width:120px}
 #frame{display:block;width:100%;margin:0;height:20px;accent-color:#7fd6c2}#rail{display:block;width:calc(100% - 16px);height:12px;margin:0 8px;border-radius:3px;cursor:pointer}
@@ -46,6 +47,7 @@ body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-ba
  #cohort table{font-size:11px}#cohort :is(td,th){padding:6px 2px}#stats strong{font-size:17px}
 }
 #views{align-self:stretch;min-height:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}#hud #views{pointer-events:none}#views>*{pointer-events:auto}
+#views>details{flex-shrink:0}
 #delivery{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
 #delivery[open]{width:314px}#delivery summary{color:#8be4d1;font-weight:650;padding:12px 14px;min-height:44px}
 #setup{padding:0 14px 12px}#setup .row{justify-content:space-between;gap:4px}
@@ -206,7 +208,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 </head>
 <body>
 <div id="startup" role="status">SwingLab · Fitting the Golfer…</div>
-<div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas></div>
+<div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas><aside id="poseLegend" aria-label="Pose Provenance"><div id="fitStatus" role="status"></div><label><input id="markers" type="checkbox" checked>Recorded Skeleton and Club</label></aside></div>
 <dialog id="cohort" aria-labelledby="cohortTitle">
 <div class="row"><h2 id="cohortTitle">Cohort explorer</h2>
 <button id="importCohort">Open JSON</button><input id="cohortFile" type="file" accept=".json" multiple hidden>
@@ -258,7 +260,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <details id="inspector" name="panel">
 <summary>Validation Inspector</summary>
 <div id="checks">
-<label><input id="markers" type="checkbox">Measured Skeleton and Club</label><div id="fitStatus"></div><div id="quality"></div><p id="lengths"></p><p id="triad"></p>
+<div id="quality"></div><p id="lengths"></p><p id="triad"></p>
 <div class="row"><label>Up <select id="upAxis"></select></label><label>Target <select id="targetAxis"></select></label>
 <button id="confirmAxes">Confirm Axes</button></div><p id="signed"></p>
 </div></details>
@@ -348,6 +350,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>
 <section id="workspace" aria-label="Swing and Grip Controls">
 <section id="mixHead" aria-label="Swing workspace">
+<strong>Kinematic Replay · Swing and Grip</strong>
 <div id="libraryRow">
 <label>Swing<select id="primarySwing"></select></label>
 <label>Reference<select id="referenceSwing"></select></label>

@@ -19,11 +19,8 @@ export function reloadGrip(storage) {
   if (text===null) return defaultGrip();
   try { return validateGrip(JSON.parse(text)); } catch { throw new Error('Invalid saved grip settings'); }
 }
-export function resetGrip(storage) {
-  const value=defaultGrip();
-  saveGrip(storage,value);
-  return value;
-}
+/** Reset the live view; only Save may replace persisted settings. */
+export function resetGrip() { return defaultGrip(); }
 
 /** Signed face azimuth (Z up), or null when its horizontal projection is undefined. */
 export function faceAngle(normal,target) {

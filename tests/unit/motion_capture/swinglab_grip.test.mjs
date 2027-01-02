@@ -13,7 +13,7 @@ test('independent settings round trip and reset without aliasing or stale values
   assert.notEqual(defaultGrip(),defaultGrip());
   assert.deepEqual(reloadGrip({getItem:()=>null}),defaultGrip());
   assert.deepEqual(resetGrip(storage),defaultGrip());
-  assert.deepEqual(reloadGrip(storage),defaultGrip());
+  assert.deepEqual(reloadGrip(storage),settings);
 });
 
 test('reject invalid persisted and live controls without changing storage', () => {
