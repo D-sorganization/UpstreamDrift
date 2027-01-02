@@ -107,20 +107,22 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
 /** The drawn canvas alone, read in the task that drew it: WebGL clears its buffer afterwards. */
 const cameraRaster = async (page) => {
   await settleViewer(page);
-  return page.evaluate(() => {
+  const raster = await page.waitForFunction(() => {
     document.getElementById('frame').dispatchEvent(new Event('input'));
     const canvas = document.getElementById('scene');
     const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl || gl.isContextLost() || !canvas.width || !canvas.height) return false;
     // readPixels completes the submitted GPU draw before the buffer is cleared.
     // Hash the exact RGBA raster, retaining strict equality for camera and reset.
     const pixels = new Uint8Array(canvas.width * canvas.height * 4);
     gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     if (!pixels.some((value, i) => value !== pixels[i % 4]))
-      throw new Error('Camera comparison requires a nonblank rendered raster');
+      return false; // A resized or recovering GPU buffer is not camera evidence.
     const dimensions = [canvas.width, canvas.height];
     return crypto.subtle.digest('SHA-256', pixels).then(hash =>
       [...dimensions, ...new Uint8Array(hash)].join(':'));
   });
+  return raster.jsonValue();
 };
 /** PNG capture for image-decoding probes below. */
 const drawn = async (page) => {
