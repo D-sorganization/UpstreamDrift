@@ -68,12 +68,7 @@ class GolferSwingProfileV1:
     def __post_init__(self) -> None:
         if not self.golfer_slug.strip() or self.evidence_tier not in EVIDENCE_TIERS:
             raise ValueError(f"invalid slug or evidence_tier: {self.evidence_tier!r}")
-        if (
-            min(self.dt_s, self.backswing_duration_s, self.downswing_duration_s, self.follow_through_duration_s) <= 0
-            or min(self.address_hold_s, self.transition_pause_s) < 0
-            or not (0.7 <= self.stance_width_shoulder_ratio <= 1.8)
-            or min(self.lead_heel_lift_top_m, self.tee_height_m) < 0
-        ):  # fmt: skip
+        if min(self.dt_s, self.backswing_duration_s, self.downswing_duration_s, self.follow_through_duration_s) <= 0 or min(self.address_hold_s, self.transition_pause_s, self.lead_heel_lift_top_m, self.tee_height_m) < 0 or not (0.7 <= self.stance_width_shoulder_ratio <= 1.8):  # fmt: skip
             raise ValueError(f"invalid numeric field in {self.golfer_slug!r}")
 
 
@@ -118,12 +113,10 @@ def detect_roster_clones(replays: Sequence[Any], *, min_joint_rms_deg: float = 3
             qi, qj = phase_resample(ri.qpos, ri.keyframes), phase_resample(rj.qpos, rj.keyframes)  # fmt: skip
             d = min(qi.shape[1], qj.shape[1])
             jrms = float(np.degrees(np.sqrt(np.mean((qi[:, :d] - qj[:, :d]) ** 2))))
-            ci = phase_resample(ri.clubhead_xyz, ri.keyframes) / float(ri.stature_scale)
-            cj = phase_resample(rj.clubhead_xyz, rj.keyframes) / float(rj.stature_scale)
+            ci, cj = phase_resample(ri.clubhead_xyz, ri.keyframes) / float(ri.stature_scale), phase_resample(rj.clubhead_xyz, rj.keyframes) / float(rj.stature_scale)  # fmt: skip
             fa, fb = ci.ravel() - ci.mean(), cj.ravel() - cj.mean()
             den = float(np.linalg.norm(fa) * np.linalg.norm(fb))
-            corr = 1.0 if den == 0.0 else float(np.dot(fa, fb) / den)
-            crms = float(np.sqrt(np.mean(np.sum((ci - cj) ** 2, axis=1))))
+            corr, crms = (1.0 if den == 0.0 else float(np.dot(fa, fb) / den)), float(np.sqrt(np.mean(np.sum((ci - cj) ** 2, axis=1))))  # fmt: skip
             if jrms < min_joint_rms_deg:
                 raise CloneDetectedError(f"{pair} joint_rms={jrms:.2f} deg")
             if corr > max_club_corr and crms < min_club_rms_m:
@@ -140,5 +133,4 @@ def score_vs_generic_baseline(fitted_metrics: Mapping[str, float], baseline_metr
         raise ValueError("no overlapping benchmark metrics to score")
     fit_n = float(np.sqrt(np.mean([((fitted_metrics[k] - benchmarks[k]["target"]) / max(benchmarks[k]["uncertainty"], 1e-6)) ** 2 for k in keys])))  # fmt: skip
     base_n = float(np.sqrt(np.mean([((baseline_metrics[k] - benchmarks[k]["target"]) / max(benchmarks[k]["uncertainty"], 1e-6)) ** 2 for k in keys])))  # fmt: skip
-    pct = 0.0 if base_n == 0.0 else 100.0 * (base_n - fit_n) / base_n
-    return {"fitted_nrmse": fit_n, "baseline_nrmse": base_n, "improvement_pct": pct, "metric_count": len(keys)}  # fmt: skip
+    return {"fitted_nrmse": fit_n, "baseline_nrmse": base_n, "improvement_pct": 0.0 if base_n == 0.0 else 100.0 * (base_n - fit_n) / base_n, "metric_count": len(keys)}  # fmt: skip
