@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -29,6 +30,21 @@ def ensure_request(request: APIRequest | None) -> APIRequest:
     if request is None:
         raise ValueError("request must be provided")
     return request
+
+
+def require_positive_number(value: Any, field_name: str) -> float:
+    """Return *value* as a finite positive float or raise ValueError.
+
+    Ported from Tools #6695 so both trees reject nonpositive and
+    non-finite mass/density identically.
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"'{field_name}' must be a positive number") from exc
+    if not math.isfinite(number) or number <= 0:
+        raise ValueError(f"'{field_name}' must be a positive number")
+    return number
 
 
 def request_body(request: APIRequest) -> dict[str, Any]:
