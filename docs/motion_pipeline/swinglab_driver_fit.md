@@ -33,13 +33,27 @@ departure from neutral in radians times the reference wrist-to-grip lever in
 metres, retaining native bounds. The initial trail deviation follows the
 address prior in motion matching.
 
-Multiply the X residual by 1 + (X / 0.16 rad)^4 to discourage stop
-saturation smoothly. Keep X fixed in weld-only corrections. If X reaches a stop, repeat the solve once from that pose and retain the
+Multiply each wrist residual by 1 + (angle / scale)^4. The empirical
+scales are 0.16 rad for X and π/4 rad for Y. They discourage stop
+saturation and sharp folds without excluding any legal angle. Keep X fixed in weld-only corrections. If X reaches a stop, repeat the solve once from that pose with twice the X penalty and retain the
 retry only within the existing weld limit. No range changes.
 The viewer removes each hand cap and bridges its perimeter to the forearm
 boundary by minimum squared distance over winding and cyclic offset. Sixteen
-neighbor averaging passes blend one forearm ring and five hand rings into
-the seam. This visual approximation can narrow or fold under sharp flexion.
+neighbor averaging passes blend two forearm rings and five hand rings.
+During the first thirteen passes, rescale both boundary loops about their
+current centroids to preserve each original RMS radius. Restoring radius
+only at the end produced a raised ridge. The final three passes smooth
+the transition. Narrowing and folding can persist at large flexion.
+
+Both hand meshes share the club body. Transform each bind vertex into the
+grip mesh frame and project interior vertices radially to the linear taper
+between its two Z rims. Leave axial overhangs alone. This assumes a circular
+handle and resolves vertex penetration only. It cannot articulate fingers
+or certify triangle contact. The floor uses stance Z zero. Restrict the
+directional shadow depth interval to 1–14 m around the model to avoid
+large depth bias. Neither the soles nor the head are constrained to this
+plane. Shoes can penetrate it and observed distal markers can sit above it.
+Do not infer impact from a shadow.
 
 Fit the original distal cluster directly. A shaft cluster alone cannot locate
 a head. Infer effective implement reach L from the median scaled lead wrist
@@ -58,15 +72,19 @@ normal sign unresolved. Otherwise face orientation is inferred.
 
 Target RMS is the square root of mean squared 3D landmark distance after
 stance normalization. Per-segment distances and hand-site separation are in model metres,
-weld angle in radians. Residual multipliers are 8 for tip and head, 7 for lead elbow,
-4 for hips and shoulders, 3 for trail elbow and wrists and unity elsewhere.
-These empirical IK priorities trade wrist position for elbow and tip accuracy.
+weld angle in radians. Residual multipliers are 20 for the tip, 10 and 7 for lead and trail
+elbows, 9 for head, 5 for hip and grip, 8 and 7 for lead and trail wrists,
+4 for shoulders and unity elsewhere. With neither shoulder nor grip target,
+use 4 for the head, 16 for the trail elbow and 6 for both wrists. This
+reduces dependence on a head proxy when upper-body observations are sparse.
+These empirical choices can trade grip and tip accuracy for elbow tracking.
+The unweighted comparison still uses the original observations.
 A single warm start can lock onto a poor arm branch. At initialization and
 every tenth sample with score at least 0.25, try three additional 40-step
 starts with alternate shoulder, forearm and wrist rotations. Minimize the
-norm of segment distances augmented by three times lead elbow and tip errors,
+norm of segment distances augmented by twice both elbow and grip errors, three times tip error,
 40 times weld distance and four times weld angle. Switching can cause jumps. After the normal fit, increase the translation and rotation-matrix
-residual multipliers from 8 and 0.35 to 40 and 4 for two steps. Starting stiff
+residual multipliers from 16 and 0.7 to 80 and 8 for two steps. Starting stiff
 can trap the arms in the wrong branch. If separation still exceeds the 2 mm
 refit gate, allow six more steps then four weld-only corrections. Report any
 remaining excess. These are numerical penalty weights and iteration caps.

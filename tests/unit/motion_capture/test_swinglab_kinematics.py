@@ -183,6 +183,19 @@ globalThis.THREE=createRequire(import.meta.url)('./src/apps/putting_studio/vendo
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const assets=JSON.parse(readFileSync(0,'utf8'));
 // INSERT_FIT_MODULES
+assert.ok(wristResidual('RWInputY',1)>2*wristLever);
+assert.ok(Math.abs(wristResidual('LWInputY',-1)+wristResidual('RWInputY',1))<1e-12);
+assert.equal(wristResidual('LWInputY',0),0);
+const ring=[new V(1,0,0),new V(0,1,0),new V(-1,0,0),new V(0,-1,0)];
+const shrunken=ring.map(p=>p.clone().multiplyScalar(.25));
+restoreRadius(shrunken,ring);
+assert.ok(shrunken.every(p=>Math.abs(p.length()-1)<1e-10));
+const gripProfile=[new V(.02,0,-1),new V(.01,0,1)];
+const contact=gripContact(gripProfile);
+const inside=contact(new V(.003,.004,0));
+assert.ok(Math.abs(inside.length()-.015)<1e-9);
+assert.deepEqual(contact(new V(.04,0,0)),new V(.04,0,0));
+assert.deepEqual(contact(new V(.001,0,2)),new V(.001,0,2));
 const model=fk(seed);
 const frame=Object.fromEntries(['Hip','tibia_l','tibia_r','talus_l','talus_r'].map(key=>
   [key,(model.frames[key]||model.bodies[key]).slice(12,15).map(x=>2*x)]));

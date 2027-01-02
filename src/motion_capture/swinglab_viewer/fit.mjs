@@ -125,13 +125,13 @@ function step(jac,r,prior){
   }
   return delta;
 }
-const targetWeights={Clubhead:8,LE:7,RE:3,Head:8,Hip:4,LW:3,RW:3,LS:4,RS:4};
+const targetWeights={Clubhead:20,Grip:5,LE:10,RE:7,Head:9,Hip:5,LW:8,RW:7,LS:4,RS:4};
 function fitFrame(frame,normalize,previous,iterations,club){
   const fit=trackFrame(frame,normalize,previous,iterations,club);
   // A contact with a stop can be a transient solver stall. Resume from
   // that pose with the same bounds and priors before accepting saturation.
   if(['LWInputX','RWInputX'].some(k=>limits[k].some(deg=>fit.pose[k]===deg*Math.PI/180))){
-    const retry=solveFrame(frame,normalize,fit.pose,iterations,club);
+    const retry=solveFrame(frame,normalize,fit.pose,iterations,club,true);
     if(retry.gapM<=closureLimitM)return retry;
   }
   return fit;
@@ -139,7 +139,7 @@ function fitFrame(frame,normalize,previous,iterations,club){
 function trackFrame(frame,normalize,previous,iterations,club){
   const warm=solveFrame(frame,normalize,previous,iterations,club);
   if(!normalize.implement||!frame.Clubhead)return warm;
-  const score=r=>Math.hypot(...Object.values(r.segments),3*(r.segments.LE||0),3*r.clubErrorM,40*r.gapM,4*r.twistRad);
+  const score=r=>Math.hypot(...Object.values(r.segments),2*(r.segments.LE||0),2*(r.segments.RE||0),2*(r.segments.Grip||0),3*r.clubErrorM,40*r.gapM,4*r.twistRad);
   if(previous!==seed&&(score(warm)<.25||!normalize.restarts.has(frame)))return warm;
 
   const alternatives=[warm];
@@ -150,7 +150,7 @@ function trackFrame(frame,normalize,previous,iterations,club){
   }
   return alternatives.sort((a,b)=>score(a)-score(b))[0];
 }
-function solveFrame(frame,normalize,previous,iterations,club){
+function solveFrame(frame,normalize,previous,iterations,club,retry=false){
   const {cornerA,cornerB,cornerC,...landmarks}=frame;
   let normal;
   if(cornerA&&cornerB&&cornerC){
@@ -160,28 +160,31 @@ function solveFrame(frame,normalize,previous,iterations,club){
   }
   const targets=Object.entries(landmarks).map(([key,p])=>[key,normalize(p),surfaceOffset(frame,key)||normalize.offsets?.[key]]);
   const {implement}=normalize;
+  // Without shoulders or grip the head sensor has no calibrated offset.
+  const uncalibrated=!frame.LS&&!frame.RS&&!frame.Grip;
+  const priorities=uncalibrated?{...targetWeights,Head:4,RE:16,LW:6,RW:6}:targetWeights;
   const pose={...previous};
   let closing=false,project=false;
   function errors(weighted){
     const {frames,bodies}=fk(pose,implement),r=[];
     for(const [key,p,site] of targets){
       const body=site?.body||key,offset=site?.offset;
-      const m=frames[body]||bodies[body],w=weighted?(targetWeights[key]||1):1;
+      const m=frames[body]||bodies[body],w=weighted?(priorities[key]||1):1;
       for(let i=0;i<3;i++){
         const shift=offset?offset[0]*m[i]+offset[1]*m[4+i]+offset[2]*m[8+i]:0;
         r.push(w*(m[12+i]+shift-p[i]));
       }
     }
     if(weighted){
-      for(const k of ['LWInputX','LWInputY','RWInputX','RWInputY'])r.push((k.endsWith('X')?wristLever*(1+(pose[k]/.16)**4):wristLever)*pose[k]);
+      for(const k of ['LWInputX','LWInputY','RWInputX','RWInputY'])r.push(wristResidual(k,pose[k])*(retry&&k.endsWith('X')?2:1));
       if(normal){
         const n=vec(faceAxis).transformDirection(new M().fromArray(frames.Clubhead));
         r.push(...n.cross(normal).multiplyScalar(.18).toArray());
       }
       if(project)r.length=0;
       const [a,b]=weldSites(bodies).map(m=>m.elements);
-      for(const i of [12,13,14])r.push((closing?40:8)*(a[i]-b[i]));
-      for(const i of [0,1,2,4,5,6,8,9,10])r.push((closing?4:.35)*(a[i]-b[i]));
+      for(const i of [12,13,14])r.push((closing?80:16)*(a[i]-b[i]));
+      for(const i of [0,1,2,4,5,6,8,9,10])r.push((closing?8:.7)*(a[i]-b[i]));
     }
     return r;
   }
@@ -250,4 +253,42 @@ function cuffLoop(edges){
   }
   if(ring.length<3||ring.length!==edges.length||id!==ring[0])throw Error('Invalid wrist cuff');
   return ring;
+}
+
+function wristResidual(key,angle){
+  const scale=key.endsWith('X') ? .16:Math.PI/4;
+  return wristLever*angle*(1+(angle/scale)**4);
+}
+
+// Preserve the average cross section lost to Laplacian smoothing.
+function restoreRadius(points,original){
+  const center=ps=>ps.reduce((a,p)=>a.add(p),new V()).divideScalar(ps.length);
+  const radius=(ps,c)=>Math.hypot(...ps.map(p=>p.distanceTo(c)));
+  const c=center(points),r=radius(points,c);
+  if(!r)throw Error('Collapsed wrist boundary');
+  const scale=radius(original,center(original))/r;
+  for(const p of points)p.sub(c).multiplyScalar(scale).add(c);
+}
+
+// Native grip vertices are a tapered cylinder along mesh-local Z.
+function gripContact(vertices){
+  const ends=[Infinity,-Infinity],radii=[0,0];
+  for(const {z} of vertices){
+    ends[0]=Math.min(ends[0],z);ends[1]=Math.max(ends[1],z);
+  }
+  if(!(ends[1]>ends[0]))throw Error('Missing grip span');
+  for(const {x,y,z} of vertices){
+    const i=z>(ends[0]+ends[1])/2?1:0;
+    radii[i]=Math.max(radii[i],Math.hypot(x,y));
+  }
+  if(!radii.every(r=>r>0))throw Error('Missing grip rim');
+  return p=>{
+    const t=(p.z-ends[0])/(ends[1]-ends[0]),r=Math.hypot(p.x,p.y);
+    const min=radii[0]+t*(radii[1]-radii[0]);
+    if(t>=0&&t<=1&&r<min){
+      if(!r)throw Error('Ambiguous grip contact');
+      p.x*=min/r;p.y*=min/r;
+    }
+    return p;
+  };
 }

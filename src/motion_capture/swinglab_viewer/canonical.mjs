@@ -6,10 +6,11 @@ scene.add(new THREE.HemisphereLight(0xfffaff,0x9da7ae,.72));
 const sun=new THREE.DirectionalLight(0xfff2df,.66);
 sun.position.set(4,-3,6);scene.add(sun);
 const floor=new THREE.Mesh(new THREE.PlaneGeometry(60,60),new THREE.MeshPhongMaterial({color:0x608358}));
-floor.position.z=-.065;scene.add(floor);
+// The stance datum is 85 mm above the model ground plane.
+floor.position.z=0;scene.add(floor);
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 sun.castShadow=floor.receiveShadow=true;sun.shadow.mapSize.set(1024,1024);
-Object.assign(sun.shadow.camera,{left:-2,right:2,top:2,bottom:-2});sun.shadow.camera.updateProjectionMatrix();
+Object.assign(sun.shadow.camera,{left:-2,right:2,top:2,bottom:-2,near:1,far:14});sun.shadow.camera.updateProjectionMatrix();
 sun.shadow.bias=-.0004;
 const grid=new THREE.GridHelper(20,40,0x729269,0x729269);
 grid.rotation.x=Math.PI/2;grid.position.z=floor.position.z+.001;scene.add(grid);
@@ -77,7 +78,20 @@ function cuffBridge(side,body){
     }
     return [...active].map(id=>[id,[...neighbors.get(id)]]);
   }
-  const forearm=band(arm,ring,1),palm=band(hand,rim,5);
+  const forearm=band(arm,ring,2),palm=band(hand,rim,5);
+  // Both hand meshes are bound to the club body. Resolve penetration
+  // once in the handle frame, before storing the undeformed cuff.
+  const grip=surfaces.get('visual_vmesh_0_grip');
+  const [handle]=grip.parts,[binding]=hand.parts;
+  if(handle.body!==binding.body)throw Error('Incompatible hand and grip frames');
+  const toGrip=handle.local.clone().invert().multiply(binding.local);
+  const toHand=toGrip.clone().invert();
+  const contact=gripContact(Array.from({length:grip.pos.count},(_,i)=>new V().fromBufferAttribute(grip.pos,i)));
+  for(let i=0;i<hand.pos.count;i++){
+    const p=new V().fromBufferAttribute(hand.pos,i).applyMatrix4(toGrip);
+    contact(p).applyMatrix4(toHand);
+    hand.pos.setXYZ(i,p.x,p.y,p.z);
+  }
   const rest=hand.pos.clone();
   return ()=>{
     const a=ring.map(i=>new V().fromBufferAttribute(arm.pos,i));
@@ -110,6 +124,10 @@ function cuffBridge(side,body){
       for(const [i,j] of pairs){
         const mid=left.get(i).clone().lerp(right.get(j),.5);
         left.get(i).lerp(mid,.5);right.get(j).lerp(mid,.5);
+      }
+      if(pass<13){
+        restoreRadius(ring.map(i=>left.get(i)),a);
+        restoreRadius(rim.map(i=>right.get(i)),b);
       }
     }
     left.forEach((v,i)=>skin.setXYZ(i,v.x,v.y,v.z));
