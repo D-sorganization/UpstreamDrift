@@ -193,3 +193,48 @@ def iron_tracking_address(
             "blend_duration_s": 1 / TRACKING_CUTOFF_HZ,
         }
     return fixed
+
+
+def seated_iron_spec(spec: dict[str, Any]) -> dict[str, Any]:
+    """Seat the selected mirrored 7-iron grip before solving the address.
+
+    Preserve capture-fitted and already revised models. The stored trail
+    Euler triple is mirrored, whereas GripSpec takes anatomical golf angles.
+    """
+    from src.shared.python.motion_matching.execution.hand_anatomy_zero import (
+        zero_wrists_on_hand_anatomy,
+    )
+    from src.shared.python.motion_matching.execution.skinned_hand_wrists import (
+        apply_skinned_hand_wrists,
+    )
+    from src.shared.python.motion_matching.grip_contract import (
+        GripSpec,
+        HandAngles,
+        grip_spec_to_physical,
+        hand_to_euler,
+        trail_grip_euler,
+    )
+
+    subject = spec.get("subject", {})
+    if (spec.get("club") or {}).get("name") != "iron7" or subject.get(
+        "grip_config"
+    ) is not None:
+        return spec
+    selected = HandAngles(15, 40, 0)
+    lead = hand_to_euler(selected)
+    expected = {"L": lead, "R": trail_grip_euler(lead, selected.alpha_deg)}
+    recorded = subject.get("grip_rotation_deg", {})
+    if not all(
+        side in recorded and np.allclose(recorded[side], target, rtol=0, atol=1e-9)
+        for side, target in expected.items()
+    ):
+        return spec
+    grip = GripSpec(lead=selected, trail=selected)
+    configured = {
+        **spec,
+        "subject": {**subject, "grip_config": grip_spec_to_physical(grip)},
+    }
+    seated = apply_skinned_hand_wrists(configured)
+    seated["subject"]["body_visual_backend"] = "skinned_cc0"
+    seated["provenance"] += "; wrist zero from seated hand anatomy (#18390)"
+    return zero_wrists_on_hand_anatomy(seated)

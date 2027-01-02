@@ -90,7 +90,36 @@ were regenerated from this document. The synthetic M1 export was rebuilt
 from the current driver reference with the synthetic input in
 `test_reduction._synthetic`; only its source-model SHA-256 changed.
 
-## Address Recovery and Static-Seed Comparison
+## Seated Wrist Frames for New Pipeline Runs
+
+The parent records the owner Euler rotations but retains legacy wrist
+origins. Rendering a skinned pair without grip_config uses an independent
+default pose. After foot seeding and before hip calibration, seated_iron_spec
+checks both stored triples against the selected mirrored iron grip above.
+Other capture fits and configured grips keep their frames. Both hands take
+the selected anatomical angles. The trail Euler mirror belongs only to the
+stored transformation.
+
+In club coordinates (metres), set the lead follower origin to the seated
+lead wrist. For trail follower F, desired club-frame wrist W and club weld
+B, set the hand weld A = F W⁻¹ B. Use the seated hand's distal, radial
+and dorsal axes H and corresponding forearm axes U to set the follower
+rotation to H Uᵀ R_base in each carrier. This reuses the skinned wrist
+and anatomical zero calculations (#15253, #18390). Solve the pose again.
+Masses, inertias, weld point B and all limits stay fixed.
+
+For each command below set UD_IRON_GRIP_RUN to the resulting directory
+and run `python -m pytest tests/unit/motion_matching/pipeline/test_iron_grip_frame.py`.
+Require both origins within 1e-12 m of their seated targets, a stable
+anatomical zero, valid provenance and all six native coordinates within
+the existing radian bounds at calibration and loaded replay frame zero.
+Both runs passed these checks and failed physical acceptance. The nominal
+run no longer needs tee recovery. Surface continuity, measured anatomical
+motion and open-loop dynamics remain unqualified. The new outputs are
+local. The following results and regeneration record document the
+pre-correction experiment at 11ada040.
+
+## Historical Address Recovery and Static-Seed Comparison
 
 The initial nominal run failed because the smoothed tracking reference put
 the bottom of the address ball 104.4 mm above the calibrated ground after

@@ -47,6 +47,7 @@ from src.shared.python.motion_matching.pipeline.address import (
 )
 from src.shared.python.motion_matching.pipeline.address_club import (
     iron_tracking_address,
+    seated_iron_spec,
 )
 from src.shared.python.motion_matching.pipeline.address_feet import (
     CANONICAL_FOOT_PROGRESSION,
@@ -1335,6 +1336,16 @@ def _simulate_and_receipt(
     record, sim_q = replay(
         sim, lane, q_track, tracking_backend=tracking, reference_hook=hook
     )
+    if (base_spec.get("club") or {}).get("name") == "iron7":
+        order = list(kin.coordinate_order)
+        cal_res.address_report["wrist_within_bounds"] = {
+            stage: {
+                name: bool(lo <= q[order.index(name)] <= hi)
+                for name, (lo, hi) in wrist_bounds().items()
+                if name in order
+            }
+            for stage, q in (("calibrated", cal_res.address2.q), ("replay", sim_q[0]))
+        }
     finish = finish_feasibility_report(
         sim,
         times_track=lane.times,
@@ -1503,6 +1514,7 @@ def calibrate_run(args: argparse.Namespace) -> CalibratedRun:
         )
         provenance = BaseSpecProvenance.of(base_spec, mode, seed)
         base_spec = seeded
+    base_spec = seated_iron_spec(base_spec)
     if args.bound_wrists and args.free_wrists:
         raise ValueError("--bound-wrists and --free-wrists exclude each other")
     if args.bound_wrists or (fitted_grip(base_spec) and not args.free_wrists):
