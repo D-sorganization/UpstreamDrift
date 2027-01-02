@@ -165,6 +165,12 @@ def test_windows_jobs_check_out_only_what_they_need() -> None:
         assert job["steps"][checkout]["with"]["sparse-checkout"].split()
 
 
+def test_committed_lock_passes_the_root_clutter_guard() -> None:
+    source = REPO_ROOT / "scripts" / "check_root_clutter.py"
+
+    assert '"Cargo.lock"' in source.read_text(encoding="utf-8")
+
+
 def test_committed_lock_is_an_allowed_root_entry() -> None:
     allowlist = REPO_ROOT / "scripts" / "config" / "root_allowlist.json"
 
