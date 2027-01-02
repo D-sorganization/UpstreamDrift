@@ -137,6 +137,10 @@ def test_remote_mode_rejects_unauthenticated_requests(store, monkeypatch) -> Non
 
 
 def test_cli_delegates_to_the_shared_run(tmp_path: Path, calls: list) -> None:
-    assert km.main([str(tmp_path / "b.npz"), str(tmp_path / "k.npz")]) == 0
+    # The shared fake receipt is implausible, so the CLI now reports it through
+    # a non-zero exit code (both codes are pinned in
+    # tests/unit/motion_matching/test_kinetic_match_15685.py) while still
+    # delegating the paths to the shared run.
+    assert km.main([str(tmp_path / "b.npz"), str(tmp_path / "k.npz")]) == 1
     assert calls[0]["bundle"] == tmp_path / "b.npz"
     assert calls[0]["settings_path"] == km.SETTINGS_PATH
