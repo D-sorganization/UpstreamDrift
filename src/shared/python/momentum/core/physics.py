@@ -331,5 +331,5 @@ def compute(
         window,
         bool(options["synthetic"]),
         True,
-        fixed_point=None if fixed_point is None else vec(fixed_point),
+        fixed_point=None if fixed_point is None else vec(np.asarray(fixed_point)),
     )
