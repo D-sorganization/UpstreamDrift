@@ -45,11 +45,14 @@ Performance-critical kernels are implemented in Rust under `rust_core/` and pack
 
 ### Installing Rust Extensions
 
-You can install all 10 Rust extension wheels simultaneously using the `rust` optional extra or pre-built wheels:
+These crates are not published to PyPI and no optional extra installs them. Build them from a checkout (Rust toolchain required):
 
-- **Via Pip Extra**:
+- **Build Into the Active Environment**:
   ```bash
-  pip install -e ".[rust]"
+  python -m pip install maturin
+  for crate in rust_core/*/pyproject.toml; do
+    (cd "$(dirname "$crate")" && python -m maturin develop --release)
+  done
   ```
 - **Via Pre-built Wheels**:
   ```bash

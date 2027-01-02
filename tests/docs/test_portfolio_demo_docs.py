@@ -24,7 +24,8 @@ def test_portfolio_demo_has_reproducible_contract() -> None:
     doc = DEMO_DOC.read_text(encoding="utf-8")
 
     required_phrases = [
-        'python -m pip install -e ".[dev,rust]"',
+        'python -m pip install -e ".[dev]"',
+        "python -m maturin develop --features python",
         "python examples/basic_flight_simulation.py",
         "golf_modeling_demo_output.csv",
         "Measured input",
