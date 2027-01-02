@@ -78,7 +78,7 @@ def preview_errors(data: PreviewData) -> MarkerErrors:
         raise ValueError("no marker sample has both a capture and a model position")
     model = np.nan_to_num(data.frames.model_markers_m)  # unseen entries are masked
     distance = marker_errors(data.frames.target_markers_m, model, seen) * 1000.0
-    rms = [observed_rms(d, s) for d, s in zip(distance, seen, strict=True)]
+    rms = [observed_rms(distance[i], seen[i]) for i in range(len(seen))]
     return MarkerErrors(
         distance,
         float(observed_rms(distance, seen) or 0.0),
