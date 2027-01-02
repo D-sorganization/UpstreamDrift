@@ -1,0 +1,136 @@
+{
+  "fixed_loft": {
+    "flight_sample_counts": {
+      "Draw": 10,
+      "Fade": 10,
+      "Straight": 10
+    },
+    "nominal_outcomes": {
+      "Draw": {
+        "carry_m": 198.781995,
+        "carry_x_m": 198.761217,
+        "carry_y_m": -2.87403,
+        "launch_azimuth_deg": 1.778465,
+        "spin_axis_tilt_deg": 7.751546,
+        "spin_rpm": 2576.440605
+      },
+      "Fade": {
+        "carry_m": 198.781995,
+        "carry_x_m": 198.761217,
+        "carry_y_m": 2.87403,
+        "launch_azimuth_deg": -1.778465,
+        "spin_axis_tilt_deg": -7.751546,
+        "spin_rpm": 2576.440605
+      },
+      "Straight": {
+        "carry_m": 199.510388,
+        "carry_x_m": 199.510388,
+        "carry_y_m": -0.0,
+        "launch_azimuth_deg": -0.0,
+        "spin_axis_tilt_deg": 0.0,
+        "spin_rpm": 2552.961361
+      }
+    },
+    "shot_count": 36,
+    "summary": {
+      "Draw": {
+        "aimed_lateral_sd_m": 8.617519,
+        "aimed_mean_lateral_m": 5.342867,
+        "aimed_target_hit_fraction": 0.833333,
+        "lateral_sd_m": 8.611158,
+        "mean_carry_m": 198.965941,
+        "opposite_curve_fraction": 0.166667,
+        "raw_mean_lateral_m": 2.469133,
+        "raw_target_hit_fraction": 0.916667
+      },
+      "Fade": {
+        "aimed_lateral_sd_m": 8.371076,
+        "aimed_mean_lateral_m": 5.049499,
+        "aimed_target_hit_fraction": 0.833333,
+        "lateral_sd_m": 8.349578,
+        "mean_carry_m": 197.831329,
+        "opposite_curve_fraction": 0.0,
+        "raw_mean_lateral_m": 7.905951,
+        "raw_target_hit_fraction": 0.833333
+      },
+      "Straight": {
+        "aimed_lateral_sd_m": 8.634011,
+        "aimed_mean_lateral_m": 5.283014,
+        "aimed_target_hit_fraction": 0.833333,
+        "lateral_sd_m": 8.634011,
+        "mean_carry_m": 199.110587,
+        "opposite_curve_fraction": 0.0,
+        "raw_mean_lateral_m": 5.283014,
+        "raw_target_hit_fraction": 0.833333
+      }
+    },
+    "target_x_m": 199.510388
+  },
+  "shaft_rotation": {
+    "flight_sample_counts": {
+      "Draw": 10,
+      "Fade": 10,
+      "Straight": 10
+    },
+    "nominal_outcomes": {
+      "Draw": {
+        "carry_m": 133.248549,
+        "carry_x_m": 133.234551,
+        "carry_y_m": 1.931394,
+        "launch_azimuth_deg": 1.851141,
+        "spin_axis_tilt_deg": 2.402113,
+        "spin_rpm": 6046.787596
+      },
+      "Fade": {
+        "carry_m": 133.248549,
+        "carry_x_m": 133.234551,
+        "carry_y_m": -1.931394,
+        "launch_azimuth_deg": -1.851141,
+        "spin_axis_tilt_deg": -2.402113,
+        "spin_rpm": 6046.787596
+      },
+      "Straight": {
+        "carry_m": 133.314135,
+        "carry_x_m": 133.314135,
+        "carry_y_m": -0.0,
+        "launch_azimuth_deg": -0.0,
+        "spin_axis_tilt_deg": 0.0,
+        "spin_rpm": 6041.488727
+      }
+    },
+    "shot_count": 36,
+    "summary": {
+      "Draw": {
+        "aimed_lateral_sd_m": 2.631244,
+        "aimed_mean_lateral_m": 1.577905,
+        "aimed_target_hit_fraction": 1.0,
+        "lateral_sd_m": 2.614178,
+        "mean_carry_m": 132.545299,
+        "opposite_curve_fraction": 0.083333,
+        "raw_mean_lateral_m": 3.498453,
+        "raw_target_hit_fraction": 1.0
+      },
+      "Fade": {
+        "aimed_lateral_sd_m": 2.51833,
+        "aimed_mean_lateral_m": 1.504318,
+        "aimed_target_hit_fraction": 1.0,
+        "lateral_sd_m": 2.536765,
+        "mean_carry_m": 132.464568,
+        "opposite_curve_fraction": 0.0,
+        "raw_mean_lateral_m": -0.415426,
+        "raw_target_hit_fraction": 1.0
+      },
+      "Straight": {
+        "aimed_lateral_sd_m": 2.581932,
+        "aimed_mean_lateral_m": 1.545262,
+        "aimed_target_hit_fraction": 1.0,
+        "lateral_sd_m": 2.581932,
+        "mean_carry_m": 132.569862,
+        "opposite_curve_fraction": 0.0,
+        "raw_mean_lateral_m": 1.545262,
+        "raw_target_hit_fraction": 1.0
+      }
+    },
+    "target_x_m": 133.314135
+  }
+}
